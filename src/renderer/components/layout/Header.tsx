@@ -1,11 +1,20 @@
 import React, { useMemo } from 'react';
-import { useStudioStore } from '../../store/studio-store';
+import { useStudioStore, WorkspaceMode } from '../../store/studio-store';
 import { getSurahByNumber } from '../../../shared/surahs';
 import { getSurahNameLocalized } from '../../../shared/surah-localization';
-import { Film, Sparkles } from 'lucide-react';
+import { Film, Sparkles, Youtube, Video, HelpCircle, Search } from 'lucide-react';
 
 export const Header: React.FC = () => {
-  const { config, totalDurationInFrames, setExportModalOpen, activeTab, setActiveTab } = useStudioStore();
+  const {
+    config,
+    totalDurationInFrames,
+    setExportModalOpen,
+    workspaceMode,
+    setWorkspaceMode,
+    setHelpModalOpen,
+    setCommandPaletteOpen,
+  } = useStudioStore();
+
   const currentSurah = getSurahByNumber(config.surahNumber);
   const surahCode = `surah${String(config.surahNumber).padStart(3, '0')}`;
   const localizedSurahName = getSurahNameLocalized(
@@ -21,8 +30,14 @@ export const Header: React.FC = () => {
 
   const durationSec = (totalDurationInFrames / config.fps).toFixed(1);
 
+  const WORKSPACES: Array<{ id: WorkspaceMode; label: string; icon: React.ElementType }> = [
+    { id: 'video', label: 'Video Editor', icon: Video },
+    { id: 'thumbnail', label: 'Thumbnail Studio', icon: Sparkles },
+    { id: 'publish', label: 'Publish & SEO', icon: Youtube },
+  ];
+
   return (
-    <header className="h-11 border-b border-gray-800/80 bg-gray-950/90 backdrop-blur-md px-4 flex items-center justify-between z-30 select-none flex-shrink-0">
+    <header className="h-12 border-b border-gray-800/80 bg-gray-950/95 backdrop-blur-md px-3.5 flex items-center justify-between z-30 select-none flex-shrink-0">
       {/* Brand & Video Specs (Merged Toolbar) */}
       <div className="flex items-center gap-3">
         <div className="flex items-center gap-2.5">
@@ -37,15 +52,15 @@ export const Header: React.FC = () => {
               }
             }}
           />
-          <span className="text-xs font-bold text-white tracking-wide">
+          <span className="text-xs font-bold text-white tracking-wide hidden sm:inline">
             Quran Video Studio
           </span>
         </div>
 
-        <div className="h-3.5 w-[1px] bg-gray-800" />
+        <div className="h-3.5 w-[1px] bg-gray-800 hidden md:block" />
 
         {/* Real-time Video Canvas Specs */}
-        <div className="flex items-center gap-2 px-2.5 py-0.5 rounded-lg bg-gray-900 border border-gray-800 text-[11px] text-gray-400 font-mono">
+        <div className="hidden lg:flex items-center gap-2 px-2.5 py-0.5 rounded-lg bg-gray-900 border border-gray-800 text-[11px] text-gray-400 font-mono">
           <span className="text-amber-400 font-semibold">{config.aspectRatio}</span>
           <span className="text-gray-600">•</span>
           <span>{compWidth}×{compHeight}</span>
@@ -57,32 +72,65 @@ export const Header: React.FC = () => {
         </div>
       </div>
 
-      {/* Surah Capsule Center Indicator */}
-      <div className="hidden md:flex items-center gap-2.5 px-3 py-1 rounded-full bg-gray-900/90 border border-gray-800 shadow-inner">
-        <span className="surah-calligraphy-title text-xl text-amber-300 leading-none">
-          {surahCode}
-        </span>
-        <div className="h-3.5 w-[1px] bg-gray-700" />
-        <span className="text-xs text-gray-200 font-medium">
-          Surah {localizedSurahName !== currentSurah.nameTransliterated ? `${localizedSurahName} (${currentSurah.nameTransliterated})` : currentSurah.nameTransliterated} • Verses {config.fromAyah}–{config.toAyah}
-        </span>
+      {/* Center 1: Workspace Mode Switcher (DaVinci/Premiere Style) */}
+      <div className="flex items-center gap-1 p-1 bg-gray-900/90 border border-gray-800/90 rounded-xl shadow-inner">
+        {WORKSPACES.map((ws) => {
+          const Icon = ws.icon;
+          const isActive = workspaceMode === ws.id;
+          return (
+            <button
+              key={ws.id}
+              onClick={() => setWorkspaceMode(ws.id)}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all transform active:scale-95 ${
+                isActive
+                  ? 'bg-amber-500 text-black shadow-md shadow-amber-500/20 font-bold'
+                  : 'text-gray-400 hover:text-gray-200 hover:bg-gray-800/60'
+              }`}
+            >
+              <Icon className={`w-3.5 h-3.5 ${isActive ? 'stroke-[2.5]' : 'text-gray-400'}`} />
+              <span>{ws.label}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Action Controls */}
+      {/* Surah Capsule & Actions */}
       <div className="flex items-center gap-2.5">
+        {/* Surah Capsule Center Indicator */}
+        <div className="hidden xl:flex items-center gap-2 px-2.5 py-1 rounded-full bg-gray-900/80 border border-gray-800">
+          <span className="surah-calligraphy-title text-lg text-amber-300 leading-none">
+            {surahCode}
+          </span>
+          <div className="h-3 w-[1px] bg-gray-700" />
+          <span className="text-[11px] text-gray-300 font-medium truncate max-w-[190px]">
+            {localizedSurahName !== currentSurah.nameTransliterated ? localizedSurahName : currentSurah.nameTransliterated} ({config.fromAyah}–{config.toAyah})
+          </span>
+        </div>
+
+        {/* Quick Jump Command Palette Trigger */}
         <button
-          onClick={() => setActiveTab(activeTab === 'thumbnail' ? 'scripture' : 'thumbnail')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold shadow-sm transition-all transform active:scale-95 ${
-            activeTab === 'thumbnail'
-              ? 'bg-amber-500 text-black font-bold border-amber-400 shadow-amber-500/20'
-              : 'bg-gray-900 hover:bg-gray-800 text-amber-300 border-gray-750 hover:border-amber-500/50'
-          }`}
-          title="Create & Customize High-Converting YouTube Thumbnail"
+          type="button"
+          onClick={() => setCommandPaletteOpen(true)}
+          className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gray-900/80 hover:bg-gray-850 border border-gray-800 text-gray-400 hover:text-amber-300 transition text-[11px]"
+          title="Quick Jump to any setting, look, or workspace (Ctrl+K)"
         >
-          <Sparkles className={`w-3.5 h-3.5 ${activeTab === 'thumbnail' ? 'fill-black stroke-none' : 'text-amber-400'}`} />
-          <span>{activeTab === 'thumbnail' ? 'Video Studio' : 'Thumbnail Studio'}</span>
+          <Search className="w-3.5 h-3.5" />
+          <span className="hidden lg:inline">Quick Jump</span>
+          <kbd className="px-1 py-0.5 rounded bg-gray-950 border border-gray-800 text-[9px] font-mono text-gray-400">
+            Ctrl+K
+          </kbd>
         </button>
 
+        {/* Help & Shortcuts Button */}
+        <button
+          onClick={() => setHelpModalOpen(true)}
+          className="p-1.5 rounded-lg bg-gray-900/80 hover:bg-gray-850 border border-gray-800 text-gray-400 hover:text-amber-300 transition"
+          title="Keyboard Shortcuts & Quick Guide (?)"
+        >
+          <HelpCircle className="w-4 h-4" />
+        </button>
+
+        {/* Quick Export Button */}
         <button
           onClick={() => setExportModalOpen(true)}
           className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-black font-bold text-xs shadow-md shadow-amber-500/20 hover:shadow-amber-500/30 transition-all transform active:scale-95"

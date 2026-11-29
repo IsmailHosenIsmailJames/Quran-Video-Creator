@@ -162,24 +162,27 @@ export const VerseSelector: React.FC = () => {
 
         {/* Quick Range Presets */}
         <div className="flex gap-2 pt-1">
-          <button
-            onClick={() => changeAyahRange(1, 1)}
-            className="text-xs px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white transition"
-          >
-            First Ayah (1:1)
-          </button>
-          <button
-            onClick={() => changeAyahRange(1, Math.min(3, currentSurah.totalAyahs))}
-            className="text-xs px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white transition"
-          >
-            Verses 1–3
-          </button>
-          <button
-            onClick={() => changeAyahRange(1, Math.min(7, currentSurah.totalAyahs))}
-            className="text-xs px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white transition"
-          >
-            Full Surah
-          </button>
+          {[
+            { label: 'First Ayah (1:1)', from: 1, to: 1 },
+            { label: 'Verses 1–3', from: 1, to: Math.min(3, currentSurah.totalAyahs) },
+            { label: `Full Surah (${currentSurah.totalAyahs})`, from: 1, to: currentSurah.totalAyahs },
+          ].map((preset) => {
+            const isActive = config.fromAyah === preset.from && config.toAyah === preset.to;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => changeAyahRange(preset.from, preset.to)}
+                className={`text-xs px-2.5 py-1 rounded-lg transition ${
+                  isActive
+                    ? 'bg-amber-500/20 border border-amber-500/60 text-amber-300 font-semibold'
+                    : 'bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white border border-transparent'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 

@@ -1,6 +1,8 @@
 import React, { useEffect } from 'react';
 import { Header } from './components/layout/Header';
 import { StudioLayout } from './components/layout/StudioLayout';
+import { ShortcutsHelpModal } from './components/modals/ShortcutsHelpModal';
+import { CommandPaletteModal } from './components/modals/CommandPaletteModal';
 import { useStudioStore } from './store/studio-store';
 
 export const App: React.FC = () => {
@@ -113,10 +115,70 @@ export const App: React.FC = () => {
     return () => cleanup();
   }, []);
 
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const store = useStudioStore.getState();
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        store.setCommandPaletteOpen(!store.isCommandPaletteOpen);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (store.isCommandPaletteOpen) {
+          store.setCommandPaletteOpen(false);
+          return;
+        }
+        if (store.isHelpModalOpen) {
+          store.setHelpModalOpen(false);
+          return;
+        }
+      }
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl?.tagName === 'INPUT' ||
+        activeEl?.tagName === 'TEXTAREA' ||
+        activeEl?.tagName === 'SELECT' ||
+        activeEl?.isContentEditable
+      ) {
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        store.toggleSidebarCollapsed();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        store.toggleTimelineCollapsed();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        store.setExportModalOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '1') {
+        e.preventDefault();
+        store.setWorkspaceMode('video');
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '2') {
+        e.preventDefault();
+        store.setWorkspaceMode('thumbnail');
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '3') {
+        e.preventDefault();
+        store.setWorkspaceMode('publish');
+      } else if (e.key === '?' || ((e.ctrlKey || e.metaKey) && e.key === '/')) {
+        e.preventDefault();
+        store.setHelpModalOpen(!store.isHelpModalOpen);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, []);
+
   return (
     <div className="flex flex-col h-screen w-screen bg-[#090d16] text-gray-100 overflow-hidden font-sans">
       <Header />
       <StudioLayout />
+      <ShortcutsHelpModal />
+      <CommandPaletteModal />
     </div>
   );
 };

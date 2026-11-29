@@ -41,6 +41,7 @@ export const YouTubeSeoTab: React.FC = () => {
     ayahs,
     reciters,
     setCurrentFrame,
+    setSeoTitle,
     customTimestamp,
   } = useStudioStore();
 
@@ -85,6 +86,11 @@ export const YouTubeSeoTab: React.FC = () => {
       setSelectedTitle(titleOptions[0].text);
     }
   }, [titleOptions]);
+
+  // Publish live title to global store for Publish & SEO preview card
+  useEffect(() => {
+    setSeoTitle(selectedTitle);
+  }, [selectedTitle, setSeoTitle]);
 
   const timestamps = useMemo(
     () =>

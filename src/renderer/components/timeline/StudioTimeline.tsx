@@ -1,7 +1,13 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { PlayerRef } from '@remotion/player';
 import { useStudioStore } from '../../store/studio-store';
-import { BackgroundClip, TransitionType, TextAnimationIn, TextAnimationOut } from '../../../shared/types';
+import {
+  AyahSequenceData,
+  BackgroundClip,
+  TransitionType,
+  TextAnimationIn,
+  TextAnimationOut,
+} from '../../../shared/types';
 import {
   BACKGROUND_PRESETS,
   TEXT_ANIMATION_IN_OPTIONS,
@@ -23,6 +29,7 @@ import {
   MoveRight,
   Sparkles,
   ChevronDown,
+  ChevronUp,
   Gauge,
   X,
   Percent,
@@ -33,7 +40,30 @@ import {
   ZoomIn,
   ZoomOut,
   Magnet,
+  SkipBack,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+
+function getAyahCadenceBars(ayah: AyahSequenceData, maxBars = 14): number[] {
+  if (ayah.isInterstitial || !ayah.words || ayah.words.length === 0) return [];
+  const rawWeights =
+    ayah.segments && ayah.segments.length > 0
+      ? ayah.segments.map((seg) => Math.max(80, seg.endMs - seg.startMs))
+      : ayah.words.map((w) => Math.max(2, w.text.length));
+
+  const count = Math.min(maxBars, rawWeights.length);
+  const sampled: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const startIdx = Math.floor((i * rawWeights.length) / count);
+    const endIdx = Math.max(startIdx + 1, Math.floor(((i + 1) * rawWeights.length) / count));
+    let sum = 0;
+    for (let j = startIdx; j < endIdx; j++) sum += rawWeights[j];
+    sampled.push(sum / (endIdx - startIdx));
+  }
+  const peak = Math.max(1, ...sampled);
+  return sampled.map((v) => Math.round(28 + (v / peak) * 68));
+}
 
 interface StudioTimelineProps {
   playerRef: React.RefObject<PlayerRef>;
@@ -94,6 +124,8 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
     resetBackgroundClips,
     restoreBackgroundClips,
     navigateToTabSection,
+    isTimelineCollapsed,
+    toggleTimelineCollapsed,
   } = useStudioStore();
 
   const currentFrame = storeCurrentFrame ?? propCurrentFrame ?? 0;
@@ -475,6 +507,35 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(4, '0')}`;
   };
 
+  const [isMuted, setIsMuted] = useState(false);
+
+  useEffect(() => {
+    const player = playerRef.current;
+    if (!player) return;
+    setIsMuted(player.isMuted());
+    const onMuteChange = (e: { detail: { isMuted: boolean } }) => {
+      setIsMuted(e.detail.isMuted);
+    };
+    player.addEventListener('mutechange', onMuteChange);
+    return () => {
+      player.removeEventListener('mutechange', onMuteChange);
+    };
+  }, [playerRef, ayahs.length, config.aspectRatio]);
+
+  const handleJumpToStart = useCallback(() => {
+    setCurrentFrame(0);
+    playerRef.current?.seekTo(0);
+  }, [playerRef, setCurrentFrame]);
+
+  const handleToggleMute = useCallback(() => {
+    const player = playerRef.current;
+    if (!player) return;
+    const nextMuted = !player.isMuted();
+    if (nextMuted) player.mute();
+    else player.unmute();
+    setIsMuted(nextMuted);
+  }, [playerRef]);
+
   // Toggle playback
   const handleTogglePlay = useCallback(() => {
     const player = playerRef.current;
@@ -488,13 +549,19 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
     }
   }, [playerRef, setIsPlaying]);
 
-  // Keyboard shortcut listeners (Space: play/pause, Left/Right: step frame)
+  // Keyboard shortcut listeners (Space: play/pause, Left/Right: seek 1s / 5s, Home/End: start / end)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const activeEl = document.activeElement as HTMLElement | null;
       if (
-        document.activeElement?.tagName === 'INPUT' ||
-        document.activeElement?.tagName === 'TEXTAREA'
+        activeEl?.tagName === 'INPUT' ||
+        activeEl?.tagName === 'TEXTAREA' ||
+        activeEl?.tagName === 'SELECT' ||
+        activeEl?.isContentEditable
       ) {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) {
         return;
       }
       if (e.code === 'Space') {
@@ -502,14 +569,25 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
         handleTogglePlay();
       } else if (e.code === 'ArrowLeft') {
         e.preventDefault();
-        const prev = Math.max(0, currentFrame - (e.shiftKey ? fps : 1));
+        const stepFrames = e.shiftKey ? fps * 5 : fps;
+        const prev = Math.max(0, currentFrame - stepFrames);
         setCurrentFrame(prev);
         playerRef.current?.seekTo(prev);
       } else if (e.code === 'ArrowRight') {
         e.preventDefault();
-        const next = Math.min(totalDurationInFrames, currentFrame + (e.shiftKey ? fps : 1));
+        const stepFrames = e.shiftKey ? fps * 5 : fps;
+        const next = Math.min(totalDurationInFrames, currentFrame + stepFrames);
         setCurrentFrame(next);
         playerRef.current?.seekTo(next);
+      } else if (e.code === 'Home') {
+        e.preventDefault();
+        setCurrentFrame(0);
+        playerRef.current?.seekTo(0);
+      } else if (e.code === 'End') {
+        e.preventDefault();
+        const lastFrame = Math.max(0, totalDurationInFrames - 1);
+        setCurrentFrame(lastFrame);
+        playerRef.current?.seekTo(lastFrame);
       }
     };
 
@@ -754,11 +832,102 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
     });
   }, [totalSeconds, zoomLevel]);
 
+  if (isTimelineCollapsed) {
+    return (
+      <div className="w-full flex-shrink-0 bg-gray-950/95 border-t border-gray-800/90 rounded-2xl px-3 py-2 shadow-2xl flex items-center justify-between gap-3 backdrop-blur-md select-none mt-2 relative z-20 animate-fade-in">
+        {/* Play/Pause, Jump Start, Mute & Timecode */}
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={handleJumpToStart}
+            className="w-7 h-7 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-800 text-gray-300 hover:text-white flex items-center justify-center transition"
+            title="Jump to Start (Home)"
+          >
+            <SkipBack className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={handleTogglePlay}
+            className="w-7 h-7 rounded-lg bg-amber-500 hover:bg-amber-400 text-black flex items-center justify-center font-bold shadow-md shadow-amber-500/20 active:scale-95 transition"
+            title="Play / Pause (Space)"
+          >
+            {isPlaying ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
+          </button>
+
+          <button
+            onClick={handleToggleMute}
+            className={`w-7 h-7 rounded-lg border flex items-center justify-center transition ${
+              isMuted
+                ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                : 'bg-gray-900 hover:bg-gray-800 border-gray-800 text-gray-300 hover:text-white'
+            }`}
+            title={isMuted ? 'Unmute Preview Audio' : 'Mute Preview Audio'}
+          >
+            {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+          </button>
+
+          <div className="flex items-center gap-1.5 font-mono text-[11px] bg-gray-900 border border-gray-800 px-2.5 py-1 rounded-lg ml-1">
+            <Clock className="w-3 h-3 text-amber-400" />
+            <span className="text-white font-medium">{formatTime(currentFrame)}</span>
+            <span className="text-gray-600">/</span>
+            <span className="text-gray-400">{formatTime(totalDurationInFrames)}</span>
+            <span className="text-gray-600">•</span>
+            <span className="text-amber-300/80">{currentFrame}f</span>
+          </div>
+        </div>
+
+        {/* Mini Scrubber Bar */}
+        <div
+          ref={timelineTrackRef}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            setIsScrubbing(true);
+            handleSeekToClientX(e.clientX);
+          }}
+          className="flex-1 h-3 rounded-full bg-gray-900 border border-gray-800 cursor-pointer relative overflow-hidden group mx-2"
+          title="Click or drag to scrub playhead"
+        >
+          <div
+            style={{ width: `${playheadPercent}%` }}
+            className="h-full bg-gradient-to-r from-amber-500 to-amber-400 group-hover:from-amber-400 group-hover:to-amber-300 transition-all rounded-full pointer-events-none"
+          />
+        </div>
+
+        {/* Expand Timeline Button */}
+        <div className="flex items-center gap-2 flex-shrink-0">
+          {selectedAyah && (
+            <span className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-lg hidden md:inline">
+              {selectedAyah.ayah === 0 ? 'Bismillah' : `Verse ${selectedAyah.ayah}`}
+            </span>
+          )}
+
+          <button
+            onClick={toggleTimelineCollapsed}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-800 text-amber-400 hover:text-amber-300 transition text-xs font-semibold shadow-sm"
+            title="Expand Full Multi-Track Timeline (Ctrl+T)"
+          >
+            <ChevronUp className="w-3.5 h-3.5" />
+            <span>Show Timeline</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="w-full flex-shrink-0 bg-gray-950/95 border-t border-gray-800/90 rounded-2xl p-3 shadow-2xl flex flex-col gap-2.5 backdrop-blur-md select-none mt-2 relative z-20">
       {/* 1. Timeline Controls Header */}
       <div className="flex items-center justify-between text-xs px-1">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
+          {/* Jump to Start */}
+          <button
+            onClick={handleJumpToStart}
+            className="w-7 h-7 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-800 text-gray-300 hover:text-white flex items-center justify-center transition"
+            title="Jump to Start (Home)"
+          >
+            <SkipBack className="w-3.5 h-3.5" />
+          </button>
+
           {/* Play / Pause Button */}
           <button
             onClick={handleTogglePlay}
@@ -766,6 +935,19 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
             title="Play / Pause (Space)"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
+          </button>
+
+          {/* Mute / Unmute Audio */}
+          <button
+            onClick={handleToggleMute}
+            className={`w-7 h-7 rounded-lg border flex items-center justify-center transition ${
+              isMuted
+                ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                : 'bg-gray-900 hover:bg-gray-800 border-gray-800 text-gray-300 hover:text-white'
+            }`}
+            title={isMuted ? 'Unmute Preview Audio' : 'Mute Preview Audio'}
+          >
+            {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
 
           {/* Timecode & Frame Indicator */}
@@ -915,6 +1097,16 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
               <span>Reset Timeline</span>
             </button>
           )}
+
+          {/* Focus Canvas Toggle Button */}
+          <button
+            onClick={toggleTimelineCollapsed}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-800 text-gray-300 hover:text-amber-300 transition text-[11px] font-medium"
+            title="Collapse timeline to maximize video canvas (Ctrl+T)"
+          >
+            <ChevronDown className="w-3.5 h-3.5 text-amber-400" />
+            <span>Focus Canvas</span>
+          </button>
         </div>
       </div>
 
@@ -1046,6 +1238,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                 const isAyahSelected = selectedAyahNumber === ayah.ayah;
                 const ayahKey = `${ayah.surah}:${ayah.ayah}`;
                 const hasOverride = config.ayahFontOverrides?.[ayahKey] !== undefined;
+                const cadenceBars = ayahPercent >= 1.2 ? getAyahCadenceBars(ayah) : [];
 
                 return (
                   <div
@@ -1064,10 +1257,10 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                       if (ayah.isInterstitial) {
                         navigateToTabSection('scripture', 'scripture-salat-jamaah');
                       } else {
-                        navigateToTabSection('scripture', 'scripture-ayah-list');
+                        navigateToTabSection('typography', `ayah-override-${ayah.surah}-${ayah.ayah}`);
                       }
                     }}
-                    className={`h-full border-r border-black/40 last:border-r-0 px-1 flex items-center justify-between text-[10px] font-mono truncate cursor-pointer transition select-none ${
+                    className={`relative overflow-hidden h-full border-r border-black/40 last:border-r-0 px-1 flex items-center justify-between text-[10px] font-mono truncate cursor-pointer transition select-none ${
                       isAyahSelected
                         ? 'bg-amber-500/40 text-amber-200 ring-2 ring-inset ring-amber-400 z-10 shadow-[0_0_8px_rgba(245,158,11,0.5)] font-bold'
                         : ayah.isInterstitial
@@ -1090,7 +1283,21 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                         : `Verse ${ayah.ayah} (${(ayah.durationInFrames / fps).toFixed(1)}s) - Click to inspect styling`
                     }
                   >
-                    <span className="truncate font-semibold flex items-center gap-1 min-w-0">
+                    {cadenceBars.length > 0 && (
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-x-0 bottom-0 h-2.5 flex items-end gap-[1px] px-0.5 pointer-events-none opacity-35"
+                      >
+                        {cadenceBars.map((heightPct, barIdx) => (
+                          <span
+                            key={barIdx}
+                            style={{ height: `${heightPct}%` }}
+                            className="flex-1 rounded-t-[1px] bg-amber-400/80"
+                          />
+                        ))}
+                      </div>
+                    )}
+                    <span className="relative z-10 truncate font-semibold flex items-center gap-1 min-w-0">
                       <span>
                         {ayah.isInterstitial
                           ? ayah.interstitialTitle?.replace("Rak'ah ", 'R') || 'Card'
@@ -1102,7 +1309,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                         <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse flex-shrink-0" title="Custom styling set" />
                       )}
                     </span>
-                    <span className="text-[9px] text-amber-400/70 hidden sm:inline ml-1 font-mono flex-shrink-0">
+                    <span className="relative z-10 text-[9px] text-amber-400/70 hidden sm:inline ml-1 font-mono flex-shrink-0">
                       {(ayah.durationInFrames / fps).toFixed(1)}s
                     </span>
                   </div>

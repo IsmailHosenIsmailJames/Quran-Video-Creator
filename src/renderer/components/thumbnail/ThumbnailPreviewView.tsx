@@ -10,16 +10,17 @@ import {
   Eye,
   Grid,
   Sparkles,
-  Maximize2,
-  RefreshCw,
-  FolderOpen,
+  Loader2,
 } from 'lucide-react';
+import { captureBackgroundFrameForThumbnail } from '../../utils/capture-video-frame';
 
 export const ThumbnailPreviewView: React.FC = () => {
   const {
     thumbnailConfig,
     updateThumbnailConfig,
     config,
+    currentFrame,
+    totalDurationInFrames,
     reciters,
     customTimestamp,
   } = useStudioStore();
@@ -27,6 +28,7 @@ export const ThumbnailPreviewView: React.FC = () => {
   const canvasRef = useRef<ThumbnailCanvasRef | null>(null);
   const [isCopying, setIsCopying] = useState<boolean>(false);
   const [isDownloading, setIsDownloading] = useState<boolean>(false);
+  const [isCapturing, setIsCapturing] = useState<boolean>(false);
   const [copiedMessage, setCopiedMessage] = useState<string | null>(null);
   const [savedFilePath, setSavedFilePath] = useState<string | null>(null);
 
@@ -93,26 +95,20 @@ export const ThumbnailPreviewView: React.FC = () => {
     }
   };
 
-  // Capture current video frame
-  const handleCaptureVideoFrame = () => {
-    const videoEl = document.querySelector('video') || document.querySelector('.remotion-player-video');
-    if (videoEl instanceof HTMLVideoElement) {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = videoEl.videoWidth || 1280;
-        canvas.height = videoEl.videoHeight || 720;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL('image/png');
-          updateThumbnailConfig({
-            bgType: 'captured-frame',
-            bgCapturedDataUrl: dataUrl,
-          });
-        }
-      } catch (err) {
-        console.error('Failed to capture frame:', err);
+  // Capture current video frame or active background
+  const handleCaptureVideoFrame = async () => {
+    setIsCapturing(true);
+    try {
+      const captured = await captureBackgroundFrameForThumbnail(
+        config,
+        currentFrame,
+        totalDurationInFrames
+      );
+      if (captured) {
+        updateThumbnailConfig(captured);
       }
+    } finally {
+      setIsCapturing(false);
     }
   };
 
@@ -180,13 +176,24 @@ export const ThumbnailPreviewView: React.FC = () => {
               <Grid className="w-3 h-3" />
               <span>Grid</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleCaptureVideoFrame}
+              disabled={isCapturing}
+              className="flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg border bg-gray-900 border-gray-800 text-gray-300 hover:text-amber-300 hover:border-amber-500/50 transition disabled:opacity-60"
+              title="Capture current video frame or background at timeline playhead"
+            >
+              {isCapturing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Camera className="w-3 h-3 text-amber-400" />}
+              <span>Grab Frame</span>
+            </button>
           </div>
         </div>
 
         {/* Action Buttons: Copy, Download PNG, Download JPG */}
         <div className="flex items-center gap-2">
           {savedFilePath && (
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs animate-in fade-in duration-200">
+            <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs animate-fade-in">
               <Check className="w-3.5 h-3.5" />
               <span>Saved!</span>
               <button
@@ -200,7 +207,7 @@ export const ThumbnailPreviewView: React.FC = () => {
           )}
 
           {copiedMessage && (
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs animate-in fade-in duration-200">
+            <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs animate-fade-in">
               <Check className="w-3.5 h-3.5" />
               <span>{copiedMessage}</span>
             </div>

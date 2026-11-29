@@ -7,6 +7,10 @@ module.exports = {
   theme: {
     extend: {
       colors: {
+        gray: {
+          750: '#2d3748',
+          850: '#172033',
+        },
         background: '#090d16',
         card: '#111827',
         border: '#1f293d',

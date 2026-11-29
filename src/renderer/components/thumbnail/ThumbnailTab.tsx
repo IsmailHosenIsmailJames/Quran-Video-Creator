@@ -14,9 +14,6 @@ import {
   Upload,
   Image as ImageIcon,
   Type,
-  Layers,
-  Palette,
-  Eye,
   Sliders,
   Check,
   Star,
@@ -28,10 +25,13 @@ import {
   User,
   Mic,
   RotateCcw,
+  Award,
+  Loader2,
 } from 'lucide-react';
 import { getBengaliSurahTitle, getBengaliReciterName } from '../../../shared/surah-localization';
 import { isSalatJammatManifest } from '../../../shared/types';
 import { extractSalatMetadata } from '../../../shared/youtube-seo-generator';
+import { captureBackgroundFrameForThumbnail } from '../../utils/capture-video-frame';
 
 export const ThumbnailTab: React.FC = () => {
   const {
@@ -39,6 +39,8 @@ export const ThumbnailTab: React.FC = () => {
     updateThumbnailConfig,
     applyThumbnailPreset,
     config,
+    currentFrame,
+    totalDurationInFrames,
     reciters,
     customTimestamp,
   } = useStudioStore();
@@ -57,8 +59,9 @@ export const ThumbnailTab: React.FC = () => {
   );
 
   const [activeSection, setActiveSection] = useState<
-    'presets' | 'reciter' | 'layout' | 'background' | 'scripture' | 'hook' | 'badges' | 'guides'
+    'presets' | 'reciter' | 'layout' | 'background' | 'scripture' | 'hook' | 'badges'
   >('reciter');
+  const [isCapturingFrame, setIsCapturingFrame] = useState(false);
 
   // File picker for custom background image
   const handleSelectCustomImage = async () => {
@@ -86,34 +89,20 @@ export const ThumbnailTab: React.FC = () => {
     }
   };
 
-  // Capture current video player frame
-  const handleCaptureVideoFrame = () => {
-    const playerEl = document.querySelector('video') || document.querySelector('.remotion-player-video');
-    if (playerEl instanceof HTMLVideoElement) {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = playerEl.videoWidth || 1280;
-        canvas.height = playerEl.videoHeight || 720;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(playerEl, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL('image/png');
-          updateThumbnailConfig({
-            bgType: 'captured-frame',
-            bgCapturedDataUrl: dataUrl,
-          });
-        }
-      } catch (err) {
-        console.error('Failed to capture frame from video element:', err);
+  // Capture current video player frame or active background at playhead
+  const handleCaptureVideoFrame = async () => {
+    setIsCapturingFrame(true);
+    try {
+      const captured = await captureBackgroundFrameForThumbnail(
+        config,
+        currentFrame,
+        totalDurationInFrames
+      );
+      if (captured) {
+        updateThumbnailConfig(captured);
       }
-    } else {
-      const currentBg = config.backgroundClips[0]?.source || config.backgroundPath;
-      if (currentBg) {
-        updateThumbnailConfig({
-          bgType: 'custom',
-          bgCustomUrl: currentBg,
-        });
-      }
+    } finally {
+      setIsCapturingFrame(false);
     }
   };
 
@@ -146,11 +135,18 @@ export const ThumbnailTab: React.FC = () => {
         <button
           type="button"
           onClick={handleCaptureVideoFrame}
-          className="w-full mt-2 flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-gray-900/90 hover:bg-gray-850 border border-gray-750 text-amber-300 font-semibold text-xs shadow-sm transition active:scale-98"
-          title="Grab the current visual frame from the video player as your thumbnail background"
+          disabled={isCapturingFrame}
+          className="w-full mt-2 flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-gray-900/90 hover:bg-gray-850 border border-gray-750 text-amber-300 font-semibold text-xs shadow-sm transition active:scale-[0.98] disabled:opacity-60"
+          title="Grab the current visual frame from the video timeline as your thumbnail background"
         >
-          <Camera className="w-3.5 h-3.5" />
-          <span>Capture Video Frame as Background</span>
+          {isCapturingFrame ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Camera className="w-3.5 h-3.5" />
+          )}
+          <span>
+            {isCapturingFrame ? 'Capturing Video Frame...' : 'Capture Video Frame as Background'}
+          </span>
         </button>
       </div>
 
@@ -196,14 +192,15 @@ export const ThumbnailTab: React.FC = () => {
       )}
 
       {/* Sub-Section Navigation Pills */}
-      <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-gray-950 border border-gray-800 text-[11px] font-medium">
+      <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-gray-950 border border-gray-800 text-[11px] font-medium">
         {[
           { id: 'presets', label: 'Presets', icon: Star },
           { id: 'reciter', label: 'Reciter (কারি)', icon: UserCheck },
           { id: 'scripture', label: 'Title & বাংলা', icon: Type },
           { id: 'background', label: 'Backdrop', icon: ImageIcon },
           { id: 'layout', label: 'Layouts', icon: Columns },
-          { id: 'hook', label: 'Hooks & Badges', icon: Sliders },
+          { id: 'hook', label: 'Hooks', icon: Sliders },
+          { id: 'badges', label: 'Badges & Art', icon: Award },
         ].map((item) => {
           const Icon = item.icon;
           const isActive = activeSection === item.id;
@@ -211,15 +208,15 @@ export const ThumbnailTab: React.FC = () => {
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveSection(item.id as any)}
-              className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg transition ${
+              onClick={() => setActiveSection(item.id as typeof activeSection)}
+              className={`flex-1 min-w-[23%] flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg transition ${
                 isActive
                   ? 'bg-amber-500 text-black font-bold shadow-sm'
                   : 'text-gray-400 hover:text-white hover:bg-gray-900'
               }`}
             >
-              <Icon className="w-3 h-3" />
-              <span>{item.label}</span>
+              <Icon className="w-3 h-3 shrink-0" />
+              <span className="truncate">{item.label}</span>
             </button>
           );
         })}
@@ -863,10 +860,15 @@ export const ThumbnailTab: React.FC = () => {
               <button
                 type="button"
                 onClick={handleCaptureVideoFrame}
-                className="flex items-center justify-center gap-1.5 p-2 rounded-lg bg-gray-900 border border-gray-800 hover:border-gray-700 text-xs text-white transition active:scale-98"
+                disabled={isCapturingFrame}
+                className="flex items-center justify-center gap-1.5 p-2 rounded-lg bg-gray-900 border border-gray-800 hover:border-gray-700 text-xs text-white transition active:scale-[0.98] disabled:opacity-60"
               >
-                <Camera className="w-3.5 h-3.5 text-amber-400" />
-                <span>Video Frame</span>
+                {isCapturingFrame ? (
+                  <Loader2 className="w-3.5 h-3.5 text-amber-400 animate-spin" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5 text-amber-400" />
+                )}
+                <span>{isCapturingFrame ? 'Capturing...' : 'Video Frame'}</span>
               </button>
               <button
                 type="button"

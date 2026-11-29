@@ -3,12 +3,14 @@ import { Player, PlayerRef } from '@remotion/player';
 import { QuranVideo } from '../../remotion/compositions/QuranVideo';
 import { useStudioStore } from '../store/studio-store';
 import { QuranVideoCompositionProps } from '../../shared/types';
-import { Loader2 } from 'lucide-react';
+import { Loader2, ShieldCheck, ShieldAlert, Maximize2, Smartphone, Monitor, Square, Radio, Sparkles } from 'lucide-react';
 import { StudioTimeline } from './timeline/StudioTimeline';
+import { isSalatJammatManifest } from '../../shared/types';
 
 export const LivePreview: React.FC = () => {
   const {
     config,
+    updateConfig,
     ayahs,
     totalDurationInFrames,
     isLoading,
@@ -18,11 +20,16 @@ export const LivePreview: React.FC = () => {
     isPlaying,
     setIsPlaying,
     reciters,
+    customTimestamp,
+    isSafeZoneOverlayEnabled,
+    toggleSafeZoneOverlay,
+    navigateToTabSection,
   } = useStudioStore();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<PlayerRef | null>(null);
   const currentFrameRef = useRef<number>(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
     width: 0,
@@ -139,8 +146,225 @@ export const LivePreview: React.FC = () => {
     return { playerWidth: width, playerHeight: height };
   }, [containerSize, compWidth, compHeight]);
 
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  // Determine which segment/verse is currently under the playhead
+  const activePlayheadBadge = useMemo(() => {
+    const fps = config.fps || 30;
+    const isIntroActive = Boolean(
+      config.enableIntroVideo &&
+        (config.introMode === 'custom-video' ? config.introVideoPath : true) &&
+        !(Boolean(config.skipIntroForShorts) && config.aspectRatio === '9:16')
+    );
+    const introFrames = isIntroActive
+      ? Math.max(1, Math.round((config.introVideoDurationSeconds || 4) * fps))
+      : 0;
+
+    const isTitleCardActive = Boolean(
+      config.enableSurahTitleCard &&
+        !(Boolean(config.skipTitleCardForShorts) && config.aspectRatio === '9:16')
+    );
+    const titleCardFrames = isTitleCardActive
+      ? Math.max(1, Math.round((config.titleCardDurationSeconds || 3.5) * fps))
+      : 0;
+
+    const isOutroActive = Boolean(
+      config.enableOutroVideo &&
+        (config.outroMode === 'custom-video' ? config.outroVideoPath : true) &&
+        !(Boolean(config.skipOutroForShorts) && config.aspectRatio === '9:16')
+    );
+    const outroFrames = isOutroActive
+      ? Math.max(1, Math.round((config.outroVideoDurationSeconds || 4.5) * fps))
+      : 0;
+
+    if (currentFrame < introFrames) {
+      return { label: 'Intro Bumper', tab: 'branding' as const, sectionId: 'branding-intro' };
+    }
+    if (currentFrame < introFrames + titleCardFrames) {
+      return { label: 'Surah Title Card', tab: 'branding' as const, sectionId: 'branding-title-card' };
+    }
+    if (outroFrames > 0 && currentFrame >= totalDurationInFrames - outroFrames) {
+      return { label: 'Outro Bumper', tab: 'branding' as const, sectionId: 'branding-outro' };
+    }
+
+    let cursor = introFrames + titleCardFrames;
+    for (const ayah of ayahs) {
+      const end = cursor + (ayah.durationInFrames || 0);
+      if (currentFrame < end) {
+        if (ayah.isInterstitial) {
+          return {
+            label: ayah.interstitialTitle || 'Salat Segment',
+            tab: 'scripture' as const,
+            sectionId: 'scripture-salat-jamaah',
+          };
+        }
+        return {
+          label: ayah.ayah === 0 ? 'Bismillah' : `Verse ${ayah.ayah}`,
+          tab: 'typography' as const,
+          sectionId: `ayah-override-${ayah.surah}-${ayah.ayah}`,
+        };
+      }
+      cursor = end;
+    }
+
+    return null;
+  }, [config, ayahs, currentFrame, totalDurationInFrames]);
+
+  const audioSyncBadge = useMemo(() => {
+    if (isSalatJammatManifest(customTimestamp)) {
+      return { label: "Salat Sync", sectionId: 'audio-ai-alignment', isSynced: true };
+    }
+    if (customTimestamp) {
+      return { label: 'Whisper Sync', sectionId: 'audio-ai-alignment', isSynced: true };
+    }
+    if (config.useRecitationVideoAudio && config.recitationVideoPath) {
+      return { label: 'Video Audio', sectionId: 'audio-source', isSynced: false };
+    }
+    if (config.recitationAudioMode === 'full-surah-file' && config.customAudioPath) {
+      return { label: 'Custom Audio', sectionId: 'audio-source', isSynced: false };
+    }
+    const reciterName = reciters[config.reciterIndex]?.name;
+    return {
+      label: reciterName ? reciterName.split('(')[0].trim() : 'CDN Audio',
+      sectionId: 'audio-source',
+      isSynced: false,
+    };
+  }, [customTimestamp, config, reciters]);
+
+  const toggleFullscreen = useCallback(() => {
+    if (!containerRef.current) return;
+    if (!document.fullscreenElement) {
+      containerRef.current.requestFullscreen().catch((err) => console.error(err));
+    } else {
+      document.exitFullscreen().catch((err) => console.error(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl?.tagName === 'INPUT' ||
+        activeEl?.tagName === 'TEXTAREA' ||
+        activeEl?.tagName === 'SELECT' ||
+        activeEl?.isContentEditable ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey
+      ) {
+        return;
+      }
+      if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        toggleFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [toggleFullscreen]);
+
   return (
     <div className="flex flex-col h-full bg-[#070a12] p-3 relative select-none">
+      {/* Top Floating Canvas Toolbar */}
+      <div className="flex items-center justify-between pb-2 px-1 z-10">
+        <div className="flex items-center gap-1.5">
+          {/* Quick Aspect Ratio Selector */}
+          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-gray-900/90 border border-gray-800 text-xs">
+            {[
+              { id: '16:9' as const, label: '16:9', icon: Monitor },
+              { id: '9:16' as const, label: '9:16', icon: Smartphone },
+              { id: '1:1' as const, label: '1:1', icon: Square },
+            ].map((ratio) => {
+              const Icon = ratio.icon;
+              const isSelected = config.aspectRatio === ratio.id;
+              return (
+                <button
+                  key={ratio.id}
+                  onClick={() => updateConfig({ aspectRatio: ratio.id })}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition ${
+                    isSelected
+                      ? 'bg-amber-500 text-black shadow-sm font-bold'
+                      : 'text-gray-400 hover:text-gray-200 hover:bg-gray-800/60'
+                  }`}
+                  title={`Switch canvas to ${ratio.id}`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{ratio.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Social Media Safe Zone Button (Highlight when in 9:16) */}
+          {config.aspectRatio === '9:16' && (
+            <button
+              onClick={toggleSafeZoneOverlay}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                isSafeZoneOverlayEnabled
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-sm'
+                  : 'bg-gray-900/80 text-gray-400 border-gray-800 hover:text-gray-200'
+              }`}
+              title="Toggle TikTok / Shorts / Reels UI Safe Zone overlay"
+            >
+              {isSafeZoneOverlayEnabled ? (
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <ShieldAlert className="w-3.5 h-3.5 text-gray-400" />
+              )}
+              <span>Safe Zone Guide</span>
+            </button>
+          )}
+        </div>
+
+        {/* Canvas Actions & Live Status */}
+        <div className="flex items-center gap-2 min-w-0">
+          {activePlayheadBadge && (
+            <button
+              type="button"
+              onClick={() =>
+                navigateToTabSection(activePlayheadBadge.tab, activePlayheadBadge.sectionId)
+              }
+              className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-[10px] font-semibold text-amber-300 transition"
+              title="Click to inspect or customize active playhead item"
+            >
+              <Sparkles className="w-3 h-3 text-amber-400" />
+              <span className="truncate max-w-[120px]">{activePlayheadBadge.label}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => navigateToTabSection('audio', audioSyncBadge.sectionId)}
+            className={`hidden xl:flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-medium transition ${
+              audioSyncBadge.isSynced
+                ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
+                : 'bg-gray-900/80 hover:bg-gray-800 border-gray-800 text-gray-300'
+            }`}
+            title="Click to configure recitation audio & alignment"
+          >
+            <Radio className={`w-3 h-3 ${audioSyncBadge.isSynced ? 'text-emerald-400' : 'text-amber-400'}`} />
+            <span className="truncate max-w-[130px]">{audioSyncBadge.label}</span>
+          </button>
+
+          <span className="text-[11px] font-mono text-gray-500 hidden lg:inline">
+            {compWidth}×{compHeight} • {config.fps}fps
+          </span>
+          <button
+            onClick={toggleFullscreen}
+            className="p-1.5 rounded-lg bg-gray-900/80 hover:bg-gray-850 border border-gray-800 text-gray-400 hover:text-white transition"
+            title="Maximize Canvas Fullscreen (F)"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
       {/* Main Canvas Container */}
       <div
         ref={containerRef}
@@ -179,7 +403,10 @@ export const LivePreview: React.FC = () => {
                 width: '100%',
                 height: '100%',
               }}
-              controls
+              controls={isFullscreen}
+              clickToPlay
+              doubleClickToFullscreen
+              spaceKeyToPlayOrPause={false}
               autoPlay={false}
               loop
             />
@@ -187,6 +414,40 @@ export const LivePreview: React.FC = () => {
             <div className="flex flex-col items-center justify-center p-12 text-center text-gray-500">
               <Loader2 className="w-8 h-8 animate-spin mb-3 text-amber-400" />
               <p className="text-sm font-medium">Loading scripture sequence...</p>
+            </div>
+          )}
+
+          {/* Social Media Safe Zone Overlay (9:16 Shorts / Reels / TikTok) */}
+          {config.aspectRatio === '9:16' && isSafeZoneOverlayEnabled && (
+            <div className="absolute inset-0 pointer-events-none z-30 flex flex-col justify-between">
+              {/* Top Header Blocked Zone (Search, Sounds) */}
+              <div className="h-[14%] bg-red-500/15 border-b border-dashed border-red-500/40 p-2 flex items-start justify-center">
+                <span className="text-[10px] font-mono text-red-300 bg-red-950/80 px-2 py-0.5 rounded border border-red-500/30">
+                  ⚠️ Blocked by Shorts / TikTok Header
+                </span>
+              </div>
+
+              {/* Middle Safe Zone Guide */}
+              <div className="flex-1 flex justify-between items-center px-2">
+                <div className="h-full w-full border-2 border-dashed border-emerald-400/60 rounded-xl flex items-center justify-center">
+                  <span className="text-[10px] font-mono text-emerald-300 bg-emerald-950/80 px-2 py-0.5 rounded border border-emerald-500/30 opacity-75">
+                    ✓ Optimal Scripture & Subtitles Safe Zone
+                  </span>
+                </div>
+                {/* Right UI Icons Zone (Like, Comment, Share) */}
+                <div className="w-[18%] h-[60%] -ml-[18%] bg-red-500/15 border-l border-dashed border-red-500/40 p-1 flex items-center justify-center">
+                  <span className="text-[9px] font-mono text-red-300 bg-red-950/80 px-1 py-0.5 rounded border border-red-500/30 [writing-mode:vertical-lr] rotate-180">
+                    ⚠️ Like & Share Icons
+                  </span>
+                </div>
+              </div>
+
+              {/* Bottom Caption Blocked Zone */}
+              <div className="h-[22%] bg-red-500/15 border-t border-dashed border-red-500/40 p-2 flex items-end justify-center">
+                <span className="text-[10px] font-mono text-red-300 bg-red-950/80 px-2 py-0.5 rounded border border-red-500/30">
+                  ⚠️ Blocked by Caption, Handle & Audio Bar
+                </span>
+              </div>
             </div>
           )}
 

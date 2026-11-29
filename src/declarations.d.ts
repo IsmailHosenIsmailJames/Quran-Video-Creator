@@ -4,5 +4,5 @@ declare module 'seek-bzip' {
 }
 
 interface Window {
-  electronAPI: import('./src/preload').ElectronAPI;
+  electronAPI: import('./preload').ElectronAPI;
 }

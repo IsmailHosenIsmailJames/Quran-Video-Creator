@@ -23,6 +23,7 @@ import {
   SCRIPT_FONT_MAP,
   SCRIPT_LINE_HEIGHT_MAP,
 } from '../../shared/constants';
+import { VIDEO_STYLE_PRESETS } from '../../shared/video-presets';
 import {
   ThumbnailConfig,
   ThumbnailPresetId,
@@ -36,6 +37,18 @@ import {
   convertAyahToRelativeSegments,
   convertBasmalaToRelativeSegments,
 } from '../../shared/custom-timestamp-utils';
+
+export type WorkspaceMode = 'video' | 'thumbnail' | 'publish';
+export type TypographySubView = 'arabic' | 'translations' | 'overrides';
+export type StudioTabId =
+  | 'scripture'
+  | 'typography'
+  | 'subtitles'
+  | 'visuals'
+  | 'audio'
+  | 'branding'
+  | 'thumbnail'
+  | 'youtube';
 
 interface StudioState {
   config: VideoTemplateConfig;
@@ -53,10 +66,23 @@ interface StudioState {
   translatorsSecondary: string[];
   reciters: ReciterInfo[];
 
-  activeTab: 'scripture' | 'subtitles' | 'visuals' | 'audio' | 'branding' | 'thumbnail' | 'youtube';
+  workspaceMode: WorkspaceMode;
+  activeTab: StudioTabId;
+  typographySubView: TypographySubView;
+  isSidebarCollapsed: boolean;
+  sidebarWidth: number;
+  isTimelineCollapsed: boolean;
+  searchFilterQuery: string;
+  isProMode: boolean;
+  activeVideoPresetId: string | null;
+  isSafeZoneOverlayEnabled: boolean;
+  previewQuality: 'full' | 'half' | 'quarter';
+  isHelpModalOpen: boolean;
+  isCommandPaletteOpen: boolean;
   isExportModalOpen: boolean;
   isThumbnailModalOpen: boolean;
   thumbnailConfig: ThumbnailConfig;
+  seoTitle: string;
 
   // Custom AI / Whisper Alignment Data (Single Surah or Salat Jama'ah)
   customTimestamp: UnifiedTimestampManifest | null;
@@ -64,9 +90,26 @@ interface StudioState {
   customTimestampError: string | null;
 
   // Actions
-  setActiveTab: (tab: 'scripture' | 'subtitles' | 'visuals' | 'audio' | 'branding' | 'thumbnail' | 'youtube') => void;
+  setWorkspaceMode: (mode: WorkspaceMode) => void;
+  setActiveTab: (tab: StudioTabId) => void;
+  setTypographySubView: (subView: TypographySubView) => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleSidebarCollapsed: () => void;
+  setSidebarWidth: (width: number) => void;
+  setTimelineCollapsed: (collapsed: boolean) => void;
+  toggleTimelineCollapsed: () => void;
+  setSearchFilterQuery: (query: string) => void;
+  setProMode: (isPro: boolean) => void;
+  toggleProMode: () => void;
+  applyVideoStylePreset: (presetId: string) => void;
+  toggleSafeZoneOverlay: () => void;
+  setSafeZoneOverlayEnabled: (enabled: boolean) => void;
+  setPreviewQuality: (quality: 'full' | 'half' | 'quarter') => void;
+  setHelpModalOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+  setSeoTitle: (title: string) => void;
   navigateToTabSection: (
-    tab: 'scripture' | 'subtitles' | 'visuals' | 'audio' | 'branding' | 'thumbnail' | 'youtube',
+    tab: StudioTabId,
     sectionId?: string
   ) => void;
   setExportModalOpen: (open: boolean) => void;
@@ -154,18 +197,109 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   translatorsSecondary: ['Saheeh_International.json.txt'],
   reciters: [],
 
+  workspaceMode: 'video',
   activeTab: 'scripture',
+  typographySubView: 'arabic',
+  isSidebarCollapsed: false,
+  sidebarWidth: 440,
+  isTimelineCollapsed: false,
+  searchFilterQuery: '',
+  isProMode: false,
+  activeVideoPresetId: 'royal-gold',
+  isSafeZoneOverlayEnabled: false,
+  previewQuality: 'full',
+  isHelpModalOpen: false,
+  isCommandPaletteOpen: false,
   isExportModalOpen: false,
   isThumbnailModalOpen: false,
   thumbnailConfig: DEFAULT_THUMBNAIL_CONFIG,
+  seoTitle: '',
 
   customTimestamp: null,
   customTimestampPath: null,
   customTimestampError: null,
 
-  setActiveTab: (activeTab) => set({ activeTab }),
+  setWorkspaceMode: (mode) => {
+    if (mode === 'thumbnail') {
+      set({ workspaceMode: 'thumbnail', activeTab: 'thumbnail' });
+    } else if (mode === 'publish') {
+      set({ workspaceMode: 'publish', activeTab: 'youtube' });
+    } else {
+      const currentTab = get().activeTab;
+      const validVideoTabs = ['scripture', 'typography', 'subtitles', 'visuals', 'audio', 'branding'];
+      const nextTab = validVideoTabs.includes(currentTab) ? currentTab : 'scripture';
+      set({ workspaceMode: 'video', activeTab: nextTab as StudioTabId });
+    }
+  },
+  setActiveTab: (activeTab) => {
+    let mode: WorkspaceMode = get().workspaceMode;
+    let nextSubView = get().typographySubView;
+    if (activeTab === 'thumbnail') {
+      mode = 'thumbnail';
+    } else if (activeTab === 'youtube') {
+      mode = 'publish';
+    } else {
+      mode = 'video';
+      if (activeTab === 'subtitles') {
+        nextSubView = 'translations';
+      }
+    }
+    set({ activeTab, workspaceMode: mode, typographySubView: nextSubView });
+  },
+  setTypographySubView: (typographySubView) => set({ typographySubView }),
+  setSidebarCollapsed: (isSidebarCollapsed) => set({ isSidebarCollapsed }),
+  toggleSidebarCollapsed: () => set((state) => ({ isSidebarCollapsed: !state.isSidebarCollapsed })),
+  setSidebarWidth: (sidebarWidth) => set({ sidebarWidth: Math.max(340, Math.min(640, sidebarWidth)) }),
+  setTimelineCollapsed: (isTimelineCollapsed) => set({ isTimelineCollapsed }),
+  toggleTimelineCollapsed: () => set((state) => ({ isTimelineCollapsed: !state.isTimelineCollapsed })),
+  setSearchFilterQuery: (searchFilterQuery) => set({ searchFilterQuery }),
+  setProMode: (isProMode) => set({ isProMode }),
+  toggleProMode: () => set((state) => ({ isProMode: !state.isProMode })),
+  applyVideoStylePreset: (presetId) => {
+    const preset = VIDEO_STYLE_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    get().updateConfig(preset.config);
+    set({ activeVideoPresetId: presetId });
+  },
+  toggleSafeZoneOverlay: () => set((state) => ({ isSafeZoneOverlayEnabled: !state.isSafeZoneOverlayEnabled })),
+  setSafeZoneOverlayEnabled: (isSafeZoneOverlayEnabled) => set({ isSafeZoneOverlayEnabled }),
+  setPreviewQuality: (previewQuality) => set({ previewQuality }),
+  setHelpModalOpen: (isHelpModalOpen) => set({ isHelpModalOpen }),
+  setCommandPaletteOpen: (isCommandPaletteOpen) => set({ isCommandPaletteOpen }),
+  setSeoTitle: (seoTitle) => set({ seoTitle }),
   navigateToTabSection: (tab, sectionId) => {
-    set({ activeTab: tab });
+    let mode: WorkspaceMode = get().workspaceMode;
+    if (tab === 'thumbnail') mode = 'thumbnail';
+    else if (tab === 'youtube') mode = 'publish';
+    else mode = 'video';
+
+    let nextSubView = get().typographySubView;
+    let shouldEnablePro = get().isProMode;
+    if ((tab === 'typography' || tab === 'subtitles') && sectionId) {
+      if (sectionId.startsWith('ayah-typography-overrides') || sectionId.startsWith('ayah-override-')) {
+        nextSubView = 'overrides';
+        shouldEnablePro = true;
+      } else if (sectionId.startsWith('translations-') || sectionId.startsWith('subtitle-box-')) {
+        nextSubView = 'translations';
+      } else if (sectionId.startsWith('arabic-')) {
+        nextSubView = 'arabic';
+        if (sectionId === 'arabic-chunking') {
+          shouldEnablePro = true;
+        }
+      }
+    } else if (tab === 'subtitles') {
+      nextSubView = 'translations';
+    } else if (tab === 'visuals' && sectionId === 'visuals-transitions') {
+      shouldEnablePro = true;
+    }
+
+    set({
+      activeTab: tab,
+      workspaceMode: mode,
+      isSidebarCollapsed: false,
+      typographySubView: nextSubView,
+      isProMode: shouldEnablePro,
+    });
     if (sectionId && typeof window !== 'undefined') {
       let attempts = 0;
       const interval = setInterval(() => {
@@ -234,7 +368,28 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setIsPlaying: (isPlaying) => set({ isPlaying }),
 
   updateConfig: (partial) => {
-    set((state) => ({ config: { ...state.config, ...partial } }));
+    const stylePresetKeys: Array<keyof VideoTemplateConfig> = [
+      'selectedQuranFont',
+      'arabicTextColor',
+      'arabicActiveColor',
+      'arabicActiveGlow',
+      'textScaleMultiplier',
+      'showTranslationContainer',
+      'animationIn',
+      'animationOut',
+      'showWaveform',
+      'waveformType',
+      'waveformColor',
+      'waveformColorSecondary',
+      'overlayOpacity',
+      'vignetteIntensity',
+      'aspectRatio',
+    ];
+    const touchesStylePreset = stylePresetKeys.some((k) => partial[k] !== undefined);
+    set((state) => ({
+      config: { ...state.config, ...partial },
+      activeVideoPresetId: touchesStylePreset ? null : state.activeVideoPresetId,
+    }));
 
     // Determine whether this config update modifies the scripture verse content
     const requiresScriptureReload =
