@@ -4,7 +4,129 @@ import {
   QuranWord,
   AyahSequenceData,
   AyahChunk,
+  WordSegment,
+  ArabicShadowStrength,
 } from './types';
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  if (!hex || typeof hex !== 'string') return null;
+  const clean = hex.trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+    return [
+      parseInt(clean[0] + clean[0], 16),
+      parseInt(clean[1] + clean[1], 16),
+      parseInt(clean[2] + clean[2], 16),
+    ];
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  }
+  return null;
+}
+
+/** Smoothly mixes two hex colors by t in [0, 1]. */
+export function mixHexColors(fromHex: string, toHex: string, t: number): string {
+  const ratio = Math.max(0, Math.min(1, t));
+  if (ratio <= 0.005) return fromHex;
+  if (ratio >= 0.995) return toHex;
+  const a = parseHexRgb(fromHex);
+  const b = parseHexRgb(toHex);
+  if (!a || !b) return ratio >= 0.5 ? toHex : fromHex;
+  const r = Math.round(a[0] + (b[0] - a[0]) * ratio);
+  const g = Math.round(a[1] + (b[1] - a[1]) * ratio);
+  const bl = Math.round(a[2] + (b[2] - a[2]) * ratio);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${bl.toString(16).padStart(2, '0')}`;
+}
+
+/** Separates clean Arabic word glyphs from trailing Waqf stop marks for collision-free RTL spacing. */
+export function splitWordAndWaqf(word: QuranWord): { wordBody: string; waqfMark?: string } {
+  const baseText = (word.text || '')
+    .replace(/\uFDF0/g, 'ۖ')
+    .replace(/\uFDF1/g, 'ۚ')
+    .replace(/[\uFD00-\uFDFF]/g, '')
+    .trim();
+
+  if (word.waqfMark) {
+    return { wordBody: baseText, waqfMark: word.waqfMark };
+  }
+
+  const waqfMatch = baseText.match(/[\s\u200C\u200D]*([\u0615\u06D6-\u06DC\u06EC]+)$/);
+  if (waqfMatch && waqfMatch.index !== undefined && waqfMatch.index > 0) {
+    const wordBody = baseText.slice(0, waqfMatch.index).trim();
+    if (wordBody) {
+      return { wordBody, waqfMark: waqfMatch[1] };
+    }
+  }
+  return { wordBody: baseText, waqfMark: undefined };
+}
+
+/** Computes active word transition weight [0..1] for smooth multi-frame highlight fades. */
+export function computeWordHighlightStrength(
+  wordIndex: number,
+  segments: WordSegment[] | undefined,
+  currentMs: number,
+  activeWordIndex: number,
+  transitionMs: number = 110
+): number {
+  if (!segments || segments.length === 0) return 0;
+  if (transitionMs <= 5) {
+    return wordIndex === activeWordIndex ? 1 : 0;
+  }
+
+  if (wordIndex === activeWordIndex) {
+    const activeSeg =
+      segments.find(
+        (s) => s.wordIndex === wordIndex && currentMs >= s.startMs && currentMs <= s.endMs
+      ) ||
+      segments
+        .filter((s) => s.wordIndex === wordIndex && s.endMs <= currentMs)
+        .pop();
+    if (!activeSeg) return 1;
+    const dur = Math.max(40, activeSeg.endMs - activeSeg.startMs);
+    const fadeIn = Math.min(transitionMs, dur * 0.45);
+    const elapsed = Math.max(0, currentMs - activeSeg.startMs);
+    return Math.max(0.2, Math.min(1, elapsed / Math.max(16, fadeIn)));
+  }
+
+  // Smooth cool-down tail when word just finished speaking
+  const justEnded = segments
+    .filter(
+      (s) =>
+        s.wordIndex === wordIndex &&
+        s.endMs <= currentMs &&
+        currentMs - s.endMs < transitionMs
+    )
+    .pop();
+  if (!justEnded) return 0;
+  return Math.max(0, Math.min(1, 1 - (currentMs - justEnded.endMs) / transitionMs));
+}
+
+/** Builds clean multi-layer drop shadow CSS paired with optional active neon glow. */
+export function getArabicShadowCss(
+  strength: ArabicShadowStrength | undefined,
+  activeColor: string,
+  highlightStrength: number,
+  enableGlow: boolean
+): string {
+  const baseShadow =
+    strength === 'soft'
+      ? '0 2px 8px rgba(0,0,0,0.55)'
+      : strength === 'deep'
+      ? '0 2px 4px rgba(0,0,0,0.92), 0 4px 16px rgba(0,0,0,0.78), 0 0 28px rgba(0,0,0,0.55)'
+      : '0 2px 10px rgba(0,0,0,0.75), 0 0 18px rgba(0,0,0,0.45)';
+
+  if (!enableGlow || highlightStrength <= 0.05) {
+    return baseShadow;
+  }
+
+  const outerBlur = Math.round(24 * highlightStrength);
+  const innerBlur = Math.round(10 * highlightStrength);
+  return `0 0 ${outerBlur}px ${activeColor}, 0 0 ${innerBlur}px ${activeColor}, ${baseShadow}`;
+}
 
 export interface ComputedFontSizes {
   arabicFontSize: number;
@@ -281,15 +403,24 @@ export function computeAyahChunks(
     // Check 1: Quranic Waqf Sign in word
     const hasWaqf = Boolean(
       w.hasWaqf ||
+      w.waqfMark ||
       /[\u06D6-\u06DC\u06EC\u0615\u06D5]/.test(w.text) ||
       /[\uFD00-\uFDFF]/.test(w.text)
     );
 
-    // Check 2: Audio breath pause from reciter segments (>= 350ms gap)
-    const curSeg = segments.find((s) => s.wordIndex === w.word);
-    const nextSeg = segments.find((s) => s.wordIndex === w.word + 1);
-    const pauseGap = curSeg && nextSeg ? nextSeg.startMs - curSeg.endMs : 0;
-    const isAudioPause = pauseGap >= 350;
+    // Check 2: Audio breath pause from reciter segments (>= 350ms gap), repeat-aware across intervals
+    let maxPauseGap = 0;
+    const curSegs = segments.filter((s) => s.wordIndex === w.word);
+    const nextSegs = segments.filter((s) => s.wordIndex === w.word + 1);
+    if (curSegs.length > 0 && nextSegs.length > 0) {
+      for (const curSeg of curSegs) {
+        const followingNext = nextSegs.find((ns) => ns.startMs >= curSeg.endMs);
+        if (followingNext) {
+          maxPauseGap = Math.max(maxPauseGap, followingNext.startMs - curSeg.endMs);
+        }
+      }
+    }
+    const isAudioPause = maxPauseGap >= 350;
 
     // Conditions to split:
     // A) At least 4 words in current chunk AND (has Waqf or audio pause)
@@ -343,20 +474,30 @@ export function computeAyahChunks(
     ? splitTranslationIntoClauses(ayahData.secondaryTranslation, chunkWordGroups.length)
     : Array(chunkWordGroups.length).fill(ayahData.secondaryTranslation || '');
 
-  // Calculate timestamps for each chunk
+  // Calculate repeat-aware timestamps sequentially for each chunk
+  const findChronologicalSegment = (wordIndex: number, minStartMs: number) => {
+    const matches = segments.filter((s) => s.wordIndex === wordIndex);
+    if (matches.length === 0) return undefined;
+    return (
+      matches.find((s) => s.startMs >= minStartMs - 150) ||
+      matches[matches.length - 1]
+    );
+  };
+
   const chunks: AyahChunk[] = [];
   for (let c = 0; c < chunkWordGroups.length; c++) {
     const group = chunkWordGroups[c];
     const firstWord = group[0];
     const lastWord = group[group.length - 1];
 
-    // Determine start timestamp
+    // Determine start timestamp chronologically after previous chunk
     let chunkStartMs = 0;
     if (c === 0) {
       chunkStartMs = 0;
     } else {
-      const firstSeg = segments.find((s) => s.wordIndex === firstWord.word);
-      chunkStartMs = firstSeg ? firstSeg.startMs : chunks[c - 1].endMs;
+      const prevEnd = chunks[c - 1].endMs;
+      const firstSeg = findChronologicalSegment(firstWord.word, prevEnd);
+      chunkStartMs = firstSeg ? Math.max(prevEnd, firstSeg.startMs) : prevEnd;
     }
 
     // Determine end timestamp (extends to next chunk start, or end of Ayah)
@@ -364,11 +505,11 @@ export function computeAyahChunks(
     if (c < chunkWordGroups.length - 1) {
       const nextGroup = chunkWordGroups[c + 1];
       const nextFirstWord = nextGroup[0];
-      const nextFirstSeg = segments.find((s) => s.wordIndex === nextFirstWord.word);
+      const nextFirstSeg = findChronologicalSegment(nextFirstWord.word, chunkStartMs);
       if (nextFirstSeg) {
-        chunkEndMs = nextFirstSeg.startMs;
+        chunkEndMs = Math.max(chunkStartMs + 250, nextFirstSeg.startMs);
       } else {
-        const lastSeg = segments.find((s) => s.wordIndex === lastWord.word);
+        const lastSeg = findChronologicalSegment(lastWord.word, chunkStartMs);
         chunkEndMs = lastSeg ? lastSeg.endMs + 300 : chunkStartMs + 3000;
       }
     } else {

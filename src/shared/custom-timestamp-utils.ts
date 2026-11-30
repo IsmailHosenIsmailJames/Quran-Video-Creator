@@ -2,7 +2,9 @@ import {
   WhisperTimestampManifest,
   WhisperAyahTiming,
   WhisperWordTiming,
+  WhisperTimelineSegment,
   WhisperPreambleItem,
+  WhisperPreamble,
   WordSegment,
   SalatJammatManifest,
   WhisperSalatSegment,
@@ -14,6 +16,80 @@ export interface ParseResult {
   success: boolean;
   data?: UnifiedTimestampManifest;
   error?: string;
+}
+
+function parseTimelineSegments(rawSegments: any): WhisperTimelineSegment[] | undefined {
+  if (!Array.isArray(rawSegments) || rawSegments.length === 0) return undefined;
+  const parsed = rawSegments
+    .map((seg: any) => ({
+      word_index: Number(seg.word_index || 1),
+      text_uthmani: seg.text_uthmani ? String(seg.text_uthmani).trim() : undefined,
+      start_ms: Number(seg.start_ms || 0),
+      end_ms: Number(seg.end_ms || 0),
+      is_repeat: Boolean(seg.is_repeat),
+    }))
+    .filter((seg: any) => !isNaN(seg.start_ms) && !isNaN(seg.end_ms) && seg.end_ms >= seg.start_ms);
+  return parsed.length > 0 ? parsed : undefined;
+}
+
+function parsePreambleWords(rawWords: any): WhisperWordTiming[] | undefined {
+  if (!Array.isArray(rawWords) || rawWords.length === 0) return undefined;
+  const parsed: WhisperWordTiming[] = [];
+  for (let w = 0; w < rawWords.length; w++) {
+    const rawWord = rawWords[w];
+    const wStartMs = Number(rawWord.start_ms);
+    const wEndMs = Number(rawWord.end_ms);
+    if (isNaN(wStartMs) || isNaN(wEndMs)) continue;
+
+    let intervals: WhisperWordTiming['intervals'] = undefined;
+    if (Array.isArray(rawWord.intervals) && rawWord.intervals.length > 0) {
+      intervals = rawWord.intervals
+        .map((intv: any) => ({
+          start_ms: Number(intv.start_ms || 0),
+          end_ms: Number(intv.end_ms || 0),
+          is_repeat: Boolean(intv.is_repeat),
+        }))
+        .filter((intv: any) => !isNaN(intv.start_ms) && !isNaN(intv.end_ms) && intv.end_ms >= intv.start_ms);
+    }
+
+    parsed.push({
+      word_index: Number(rawWord.word_index ?? w + 1),
+      text_uthmani: String(rawWord.text_uthmani || '').trim(),
+      start_ms: wStartMs,
+      end_ms: wEndMs,
+      intervals,
+    });
+  }
+  return parsed.length > 0 ? parsed : undefined;
+}
+
+function parsePreambleItem(rawItem: any): WhisperPreambleItem | null {
+  if (!rawItem || typeof rawItem !== 'object') return null;
+  const words = parsePreambleWords(rawItem.words);
+  const timelineSegments = parseTimelineSegments(rawItem.timeline_segments);
+  const startMs = Number(rawItem.start_ms || 0);
+  const endMs = Number(rawItem.end_ms || 0);
+  const durationMs = Number(rawItem.duration_ms) || Math.max(0, endMs - startMs);
+
+  return {
+    text: String(rawItem.text || ''),
+    start_ms: startMs,
+    end_ms: endMs,
+    duration_ms: durationMs,
+    word_count: words?.length || (rawItem.word_count ? Number(rawItem.word_count) : undefined),
+    words,
+    timeline_segments: timelineSegments,
+  };
+}
+
+function parsePreambleMeta(rawPreamble: any): WhisperPreamble | undefined {
+  if (!rawPreamble || typeof rawPreamble !== 'object') return undefined;
+  return {
+    has_istiadha: Boolean(rawPreamble.has_istiadha),
+    istiadha: parsePreambleItem(rawPreamble.istiadha),
+    has_basmala: Boolean(rawPreamble.has_basmala),
+    basmala: parsePreambleItem(rawPreamble.basmala),
+  };
 }
 
 /**
@@ -190,28 +266,7 @@ export function validateAndParseTimestampJson(rawInput: string | unknown): Parse
     model_choice: parsed.model_choice ? String(parsed.model_choice) : undefined,
     device: parsed.device ? String(parsed.device) : undefined,
     compute_type: parsed.compute_type ? String(parsed.compute_type) : undefined,
-    preamble: parsed.preamble
-      ? {
-          has_istiadha: Boolean(parsed.preamble.has_istiadha),
-          istiadha: parsed.preamble.istiadha
-            ? {
-                text: String(parsed.preamble.istiadha.text || ''),
-                start_ms: Number(parsed.preamble.istiadha.start_ms || 0),
-                end_ms: Number(parsed.preamble.istiadha.end_ms || 0),
-                duration_ms: Number(parsed.preamble.istiadha.duration_ms || 0),
-              }
-            : null,
-          has_basmala: Boolean(parsed.preamble.has_basmala),
-          basmala: parsed.preamble.basmala
-            ? {
-                text: String(parsed.preamble.basmala.text || ''),
-                start_ms: Number(parsed.preamble.basmala.start_ms || 0),
-                end_ms: Number(parsed.preamble.basmala.end_ms || 0),
-                duration_ms: Number(parsed.preamble.basmala.duration_ms || 0),
-              }
-            : null,
-        }
-      : undefined,
+    preamble: parsePreambleMeta(parsed.preamble),
     ayahs: validatedAyahs,
   };
 
@@ -376,28 +431,7 @@ function validateSalatJammatManifest(parsed: any): ParseResult {
       start_ms: startMs,
       end_ms: endMs,
       duration_ms: durationMs,
-      preamble: rawSeg.preamble
-        ? {
-            has_istiadha: Boolean(rawSeg.preamble.has_istiadha),
-            istiadha: rawSeg.preamble.istiadha
-              ? {
-                  text: String(rawSeg.preamble.istiadha.text || ''),
-                  start_ms: Number(rawSeg.preamble.istiadha.start_ms || 0),
-                  end_ms: Number(rawSeg.preamble.istiadha.end_ms || 0),
-                  duration_ms: Number(rawSeg.preamble.istiadha.duration_ms || 0),
-                }
-              : null,
-            has_basmala: Boolean(rawSeg.preamble.has_basmala),
-            basmala: rawSeg.preamble.basmala
-              ? {
-                  text: String(rawSeg.preamble.basmala.text || ''),
-                  start_ms: Number(rawSeg.preamble.basmala.start_ms || 0),
-                  end_ms: Number(rawSeg.preamble.basmala.end_ms || 0),
-                  duration_ms: Number(rawSeg.preamble.basmala.duration_ms || 0),
-                }
-              : null,
-          }
-        : undefined,
+      preamble: parsePreambleMeta(rawSeg.preamble),
       ayahs: validatedAyahs,
     });
   }
@@ -475,47 +509,94 @@ export function convertAyahToRelativeSegments(
 }
 
 /**
- * Creates relative word segments for the Bismillah preface (Ayah 0) from preamble data.
- * If individual word timestamps exist (from recitation_processor), uses exact acoustic intervals.
- * Otherwise, applies realistic phonetic weighting (Bism: 15%, Allahi: 25%, Al-Rahmani: 30%, Al-Rahim: 30%)
- * respecting basmala.start_ms rather than blindly highlighting from 0ms.
+ * Creates relative word segments for a preamble phrase (Isti'adha or Basmala) from preamble data.
+ * Prioritizes chronological timeline_segments (including repeats) or word-level acoustic timestamps
+ * from recitation_processor, falling back to syllabic weighting when word timestamps are absent.
+ */
+export function convertPreambleToRelativeSegments(
+  preamble: WhisperPreambleItem,
+  speed: number = 1.0,
+  baseOffsetMs: number = 0,
+  kind: 'bismillah' | 'taawwudh' = 'bismillah'
+): WordSegment[] {
+  const safeSpeed = Math.max(0.5, Math.min(2.0, speed));
+  const rawSegments: WordSegment[] = [];
+
+  // 1. Chronological timeline_segments (supports exact acoustic timing + repetitions)
+  if (Array.isArray(preamble.timeline_segments) && preamble.timeline_segments.length > 0) {
+    for (const seg of preamble.timeline_segments) {
+      rawSegments.push({
+        wordIndex: seg.word_index,
+        startMs: Math.max(0, Math.round((seg.start_ms - baseOffsetMs) / safeSpeed)),
+        endMs: Math.max(0, Math.round((seg.end_ms - baseOffsetMs) / safeSpeed)),
+      });
+    }
+    rawSegments.sort((a, b) => a.startMs - b.startMs);
+    return rawSegments;
+  }
+
+  // 2. Word-level intervals / timestamps
+  if (Array.isArray(preamble.words) && preamble.words.length > 0) {
+    for (const w of preamble.words) {
+      if (Array.isArray(w.intervals) && w.intervals.length > 0) {
+        for (const intv of w.intervals) {
+          rawSegments.push({
+            wordIndex: w.word_index,
+            startMs: Math.max(0, Math.round((intv.start_ms - baseOffsetMs) / safeSpeed)),
+            endMs: Math.max(0, Math.round((intv.end_ms - baseOffsetMs) / safeSpeed)),
+          });
+        }
+      } else {
+        rawSegments.push({
+          wordIndex: w.word_index,
+          startMs: Math.max(0, Math.round((w.start_ms - baseOffsetMs) / safeSpeed)),
+          endMs: Math.max(0, Math.round((w.end_ms - baseOffsetMs) / safeSpeed)),
+        });
+      }
+    }
+    rawSegments.sort((a, b) => a.startMs - b.startMs);
+    return rawSegments;
+  }
+
+  // 3. Phonetic interpolation fallback
+  const startOffsetMs = Math.max(0, Math.round(((preamble.start_ms || 0) - baseOffsetMs) / safeSpeed));
+  const endOffsetMs = Math.max(
+    startOffsetMs + 100,
+    Math.round(((preamble.end_ms || preamble.duration_ms || 0) - baseOffsetMs) / safeSpeed)
+  );
+  const recitationDurationMs = endOffsetMs - startOffsetMs;
+
+  const weights =
+    kind === 'taawwudh'
+      ? [0.18, 0.20, 0.12, 0.25, 0.25] // A'uzu (18%), Billahi (20%), mina (12%), ash-Shaytani (25%), ar-Rajeem (25%)
+      : [0.15, 0.25, 0.30, 0.30]; // Bism (15%), Allahi (25%), Al-Rahmani (30%), Al-Rahim (30%)
+
+  const segments: WordSegment[] = [];
+  let cursor = startOffsetMs;
+  for (let i = 0; i < weights.length; i++) {
+    const nextCursor =
+      i === weights.length - 1
+        ? endOffsetMs
+        : Math.min(endOffsetMs, cursor + Math.round(recitationDurationMs * weights[i]));
+    segments.push({
+      wordIndex: i + 1,
+      startMs: cursor,
+      endMs: Math.max(cursor + 40, nextCursor),
+    });
+    cursor = segments[segments.length - 1].endMs;
+  }
+  return segments;
+}
+
+/**
+ * Backward-compatible alias for Bismillah preface word segments.
  */
 export function convertBasmalaToRelativeSegments(
   basmala: WhisperPreambleItem,
   speed: number = 1.0,
   baseOffsetMs: number = 0
 ): WordSegment[] {
-  const safeSpeed = Math.max(0.5, Math.min(2.0, speed));
-
-  // 1. If individual word timings exist from Whisper alignment, use exact acoustic timestamps
-  if (Array.isArray(basmala.words) && basmala.words.length > 0) {
-    return basmala.words.map((w) => ({
-      wordIndex: w.word_index,
-      startMs: Math.max(0, Math.round((w.start_ms - baseOffsetMs) / safeSpeed)),
-      endMs: Math.max(0, Math.round((w.end_ms - baseOffsetMs) / safeSpeed)),
-    }));
-  }
-
-  // 2. Intelligent phonetic interpolation fallback
-  const startOffsetMs = Math.max(0, Math.round(((basmala.start_ms || 0) - baseOffsetMs) / safeSpeed));
-  const endOffsetMs = Math.max(
-    startOffsetMs + 100,
-    Math.round(((basmala.end_ms || basmala.duration_ms || 0) - baseOffsetMs) / safeSpeed)
-  );
-  const recitationDurationMs = endOffsetMs - startOffsetMs;
-
-  // Syllabic distribution: Bism (15%), Allahi (25%), Al-Rahmani (30%), Al-Rahim (30%)
-  const w1End = startOffsetMs + Math.round(recitationDurationMs * 0.15);
-  const w2End = startOffsetMs + Math.round(recitationDurationMs * 0.40);
-  const w3End = startOffsetMs + Math.round(recitationDurationMs * 0.70);
-  const w4End = endOffsetMs;
-
-  return [
-    { wordIndex: 1, startMs: startOffsetMs, endMs: w1End },
-    { wordIndex: 2, startMs: w1End, endMs: w2End },
-    { wordIndex: 3, startMs: w2End, endMs: w3End },
-    { wordIndex: 4, startMs: w3End, endMs: w4End },
-  ];
+  return convertPreambleToRelativeSegments(basmala, speed, baseOffsetMs, 'bismillah');
 }
 
 /**

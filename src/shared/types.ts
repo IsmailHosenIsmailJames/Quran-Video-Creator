@@ -7,8 +7,10 @@ export interface QuranWord {
   surah: number;
   ayah: number;
   word: number;        // 1-based index within the Ayah
-  text: string;        // Vocalized Arabic word or Ayah marker glyph
+  text: string;        // Vocalized Arabic word or Ayah numeral
   hasWaqf?: boolean;   // Whether this word carries a waqf pause sign or presentation form stop
+  waqfMark?: string;   // Extracted Unicode waqf glyph(s) rendered with safe RTL spacing
+  isAyahEnd?: boolean; // True when token represents the verse-end marker
 }
 
 export interface AyahChunk {
@@ -110,7 +112,9 @@ export interface WhisperPreambleItem {
   start_ms: number;
   end_ms: number;
   duration_ms: number;
+  word_count?: number;
   words?: WhisperWordTiming[];
+  timeline_segments?: WhisperTimelineSegment[];
 }
 
 export interface WhisperPreamble {
@@ -220,6 +224,9 @@ export interface AyahSequenceData {
   segments: WordSegment[];
   audioStartMs?: number;
   audioEndMs?: number;
+  preambleType?: 'taawwudh' | 'bismillah';
+  isSeparatePreambleAudio?: boolean; // True when audioUrl is standalone (not part of continuous full-surah audio)
+  preamblePlaybackRate?: number;     // Playback rate for standalone preamble audio (default 1.0)
   isInterstitial?: boolean;
   interstitialTitle?: string;
   interstitialSubtitle?: string;
@@ -297,6 +304,17 @@ export type TitleCardPresetId =
   | 'minimal-noir'
   | 'sacred-medina';
 
+export type PreambleAnimationStyle =
+  | 'calligraphy-reveal'
+  | 'royal-tughra'
+  | 'illuminated-arch'
+  | 'celestial-glow'
+  | 'minimal-sacred'
+  | 'classic-verse';
+
+export type TaawwudhAudioSource = 'qari' | 'custom-audio' | 'embedded';
+export type BismillahAudioSource = 'main-qari' | 'specific-qari' | 'custom-audio' | 'embedded';
+
 export type WaveformType =
   | 'smooth-wave'
   | 'mirrored-bars'
@@ -306,12 +324,40 @@ export type WaveformType =
   | 'dotted-matrix'
   | 'minimal-line-pulse';
 
+export type AyahEndMarkerStyle = 'ornate' | 'plain' | 'hidden';
+export type ArabicHighlightStyle = 'glow' | 'tint' | 'focus-dim' | 'underline';
+export type ArabicShadowStrength = 'soft' | 'crisp' | 'deep';
+export type ExportQualityPreset = 'fast' | 'balanced' | 'master';
+
+export interface AudioWaveformEnvelope {
+  sampleRateHz: number;
+  durationSeconds: number;
+  amplitudesB64: string; // Base64 Uint8Array [0..255] quantized RMS envelope
+}
+
 export interface VideoTemplateConfig {
   // Scripture Selection
   surahNumber: number;
   fromAyah: number;
   toAyah: number;
+  includeTaawwudh?: boolean;
+  taawwudhAudioSource?: TaawwudhAudioSource;
+  taawwudhReciterIndex?: number;
+  taawwudhCustomAudioPath?: string;
+  taawwudhCustomAudioDurationSeconds?: number;
+  taawwudhCustomAudioFileName?: string;
+  taawwudhEmbeddedDurationSeconds?: number;
   includeBismillah?: boolean;
+  bismillahAudioSource?: BismillahAudioSource;
+  bismillahReciterIndex?: number;
+  bismillahCustomAudioPath?: string;
+  bismillahCustomAudioDurationSeconds?: number;
+  bismillahCustomAudioFileName?: string;
+  bismillahEmbeddedDurationSeconds?: number;
+  preambleAnimationStyle?: PreambleAnimationStyle;
+  preambleThemeColor?: string;
+  preambleShowTranslation?: boolean;
+  preambleShowKaraoke?: boolean;
   recitationMode?: 'single-surah' | 'salat-jammat';
   salatSegments?: WhisperSalatSegment[];
 
@@ -323,6 +369,13 @@ export interface VideoTemplateConfig {
   arabicTextColor: string;
   arabicActiveColor: string;
   arabicActiveGlow: boolean;
+  arabicHighlightStyle?: ArabicHighlightStyle;
+  arabicActiveScale?: number;             // 1.00 to 1.12 (1.00 = no size jump)
+  arabicHighlightTransitionMs?: number;   // 0 to 300ms smooth transition
+  arabicPauseBridgeMs?: number;           // 0 to 1200ms inter-word pause bridge
+  arabicShadowStrength?: ArabicShadowStrength;
+  arabicTextScrim?: number;               // 0.0 to 0.6 localized contrast scrim
+  ayahEndMarkerStyle?: AyahEndMarkerStyle;
 
   // Per-Ayah Custom Font Size Overrides (Key: `${surah}:${ayah}`)
   ayahFontOverrides?: Record<string, AyahFontOverride>;
@@ -456,6 +509,9 @@ export interface VideoTemplateConfig {
   // Video Output
   fps: 30 | 60;
   resolution: '1080p' | '4k' | '720p';
+  exportQuality?: ExportQualityPreset;
+  useHardwareEncoder?: boolean;
+  customExportFileName?: string;
 }
 
 export type QuranVideoCompositionProps = {
@@ -464,6 +520,7 @@ export type QuranVideoCompositionProps = {
   totalDurationInFrames: number;
   reciterInfo?: ReciterInfo;
   mediaServerPort?: number;
+  fullAudioWaveformEnvelope?: AudioWaveformEnvelope;
   [key: string]: unknown;
 };
 

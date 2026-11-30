@@ -81,7 +81,24 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   surahNumber: 1,
   fromAyah: 1,
   toAyah: 7,
+  includeTaawwudh: false,
+  taawwudhAudioSource: 'qari',
+  taawwudhReciterIndex: undefined,
+  taawwudhCustomAudioPath: undefined,
+  taawwudhCustomAudioDurationSeconds: undefined,
+  taawwudhCustomAudioFileName: undefined,
+  taawwudhEmbeddedDurationSeconds: 4.5,
   includeBismillah: true,
+  bismillahAudioSource: 'main-qari',
+  bismillahReciterIndex: 0,
+  bismillahCustomAudioPath: undefined,
+  bismillahCustomAudioDurationSeconds: undefined,
+  bismillahCustomAudioFileName: undefined,
+  bismillahEmbeddedDurationSeconds: 5.0,
+  preambleAnimationStyle: 'calligraphy-reveal',
+  preambleThemeColor: '#F59E0B',
+  preambleShowTranslation: true,
+  preambleShowKaraoke: true,
   recitationMode: 'single-surah',
   salatSegments: undefined,
 
@@ -93,6 +110,13 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   arabicTextColor: '#FFFFFF',
   arabicActiveColor: '#FBBF24', // Amber/gold
   arabicActiveGlow: true,
+  arabicHighlightStyle: 'glow',
+  arabicActiveScale: 1.05,
+  arabicHighlightTransitionMs: 110,
+  arabicPauseBridgeMs: 650,
+  arabicShadowStrength: 'crisp',
+  arabicTextScrim: 0,
+  ayahEndMarkerStyle: 'ornate',
 
   // Per-Ayah Custom Font Size Overrides
   ayahFontOverrides: {},
@@ -241,7 +265,88 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   // Video Output
   fps: 30,
   resolution: '1080p',
+  exportQuality: 'balanced',
+  useHardwareEncoder: true,
 };
+
+export interface TypographyLookPreset {
+  id: string;
+  name: string;
+  description: string;
+  accentColor: string;
+  config: Partial<VideoTemplateConfig>;
+}
+
+export const TYPOGRAPHY_LOOK_PRESETS: TypographyLookPreset[] = [
+  {
+    id: 'soft-cream-gold',
+    name: 'Soft Cream Gold',
+    description: 'Clean warm-gold highlight with crisp drop shadows, zero scale jump, and minimalist clean line',
+    accentColor: '#FDE68A',
+    config: {
+      arabicTextColor: '#FFFFFF',
+      arabicActiveColor: '#FDE68A',
+      arabicActiveGlow: false,
+      arabicHighlightStyle: 'tint',
+      arabicActiveScale: 1.0,
+      arabicHighlightTransitionMs: 140,
+      arabicShadowStrength: 'deep',
+      arabicTextScrim: 0.16,
+      ayahEndMarkerStyle: 'hidden',
+    },
+  },
+  {
+    id: 'royal-amber-glow',
+    name: 'Royal Amber Glow',
+    description: 'Warm golden highlight with radiant halo, ornate circular verse medallion, and gentle emphasis',
+    accentColor: '#FBBF24',
+    config: {
+      arabicTextColor: '#FFFFFF',
+      arabicActiveColor: '#FBBF24',
+      arabicActiveGlow: true,
+      arabicHighlightStyle: 'glow',
+      arabicActiveScale: 1.05,
+      arabicHighlightTransitionMs: 110,
+      arabicShadowStrength: 'crisp',
+      arabicTextScrim: 0,
+      ayahEndMarkerStyle: 'ornate',
+    },
+  },
+  {
+    id: 'focus-dim-emerald',
+    name: 'Calm Focus Dim',
+    description: 'Resting words softly dim so only the recited phrase commands clarity without neon bloom',
+    accentColor: '#34D399',
+    config: {
+      arabicTextColor: '#F8FAFC',
+      arabicActiveColor: '#6EE7B7',
+      arabicActiveGlow: false,
+      arabicHighlightStyle: 'focus-dim',
+      arabicActiveScale: 1.02,
+      arabicHighlightTransitionMs: 150,
+      arabicShadowStrength: 'crisp',
+      arabicTextScrim: 0.12,
+      ayahEndMarkerStyle: 'ornate',
+    },
+  },
+  {
+    id: 'editorial-underline',
+    name: 'Scholarly Underline',
+    description: 'Subtle crisp underline beam tracking the active word without altering glyph geometry',
+    accentColor: '#F59E0B',
+    config: {
+      arabicTextColor: '#FFFFFF',
+      arabicActiveColor: '#FCD34D',
+      arabicActiveGlow: false,
+      arabicHighlightStyle: 'underline',
+      arabicActiveScale: 1.0,
+      arabicHighlightTransitionMs: 120,
+      arabicShadowStrength: 'deep',
+      arabicTextScrim: 0.1,
+      ayahEndMarkerStyle: 'ornate',
+    },
+  },
+];
 
 export const INTRO_PRESET_OPTIONS = [
   {
@@ -373,3 +478,71 @@ export const TEXT_ANIMATION_OUT_OPTIONS = [
   { id: 'scale-down' as const, name: 'Subtle Zoom Out', description: 'Gentle scale down while fading out' },
   { id: 'none' as const, name: 'Instant Cut', description: 'Instant disappearance with zero delay' },
 ];
+
+export const PREAMBLE_ANIMATION_OPTIONS = [
+  {
+    id: 'calligraphy-reveal' as const,
+    name: '24K Thuluth Brush',
+    description: 'Sweeping Kashida Thuluth vector with golden Qalam contour draw, RTL ink reveal & specular sheen',
+    accentColor: '#F59E0B',
+    previewKey: 'bismillahKashida' as const,
+  },
+  {
+    id: 'royal-tughra' as const,
+    name: 'Royal Dome Tughra',
+    description: 'Arched Ottoman Tughra dome crest with 12-point rotating Shamseh sun-star & filigree wings',
+    accentColor: '#FBBF24',
+    previewKey: 'bismillahTughra' as const,
+  },
+  {
+    id: 'illuminated-arch' as const,
+    name: 'Sacred Mihrab Arch',
+    description: 'Classical Balanced Thuluth inside a self-drawing pointed Mihrab arch & octagonal corner medallions',
+    accentColor: '#10B981',
+    previewKey: 'bismillahThuluth' as const,
+  },
+  {
+    id: 'celestial-glow' as const,
+    name: 'Celestial Khatam Rays',
+    description: 'Interlaced vertical Thuluth emblem framed by rotating Khatam rings, volumetric light shafts & starlight',
+    accentColor: '#38BDF8',
+    previewKey: 'bismillahMedallion' as const,
+  },
+  {
+    id: 'minimal-sacred' as const,
+    name: 'Diwani Frosted Studio',
+    description: 'Long-tail Diwani sweep over sleek dark frosted glass with anamorphic horizon light beams',
+    accentColor: '#E2E8F0',
+    previewKey: 'bismillahDiwani' as const,
+  },
+  {
+    id: 'classic-verse' as const,
+    name: 'Classic Verse Style',
+    description: 'Standard Quranic font words matching regular Ayahs with word-by-word karaoke highlight',
+    accentColor: '#FBBF24',
+    previewKey: null,
+  },
+];
+
+export const TA_AWWUDH_ARABIC_WORDS = [
+  'أَعُوذُ',
+  'بِاللَّهِ',
+  'مِنَ',
+  'الشَّيْطَانِ',
+  'الرَّجِيمِ',
+];
+
+export const TA_AWWUDH_TRANSLATIONS: Record<string, string> = {
+  en: 'I seek refuge with Allah from Satan, the accursed.',
+  bn: 'আমি বিতাড়িত শয়তান থেকে আল্লাহর নিকট আশ্রয় প্রার্থনা করছি।',
+  ur: 'میں اللہ کی پناہ مانگتا ہوں شیطان مردود سے۔',
+  hi: 'मैं धुतकारे हुए शैतान से अल्लाह की पनाह माँगता हूँ।',
+  id: 'Aku berlindung kepada Allah dari godaan setan yang terkutuk.',
+  ms: 'Aku berlindung kepada Allah daripada syaitan yang direjam.',
+  tr: 'Kovulmuş şeytandan Allah’a sığınırım.',
+  fr: 'Je cherche refuge auprès d’Allah contre Satan le maudit.',
+  de: 'Ich suche Zuflucht bei Allah vor dem verfluchten Satan.',
+  es: 'Me refugio en Allah del maldito Satanás.',
+  ru: 'Прибегаю к защите Аллаха от проклятого шайтана.',
+  ar: 'أعوذ بالله من الشيطان الرجيم',
+};

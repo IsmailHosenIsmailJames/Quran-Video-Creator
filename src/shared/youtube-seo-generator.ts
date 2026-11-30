@@ -546,7 +546,9 @@ export function calculateYouTubeTimestamps(
       const surahMeta = getSurahByNumber(ayah.surah);
       const surahEn = surahMeta?.nameTransliterated || `Surah ${ayah.surah}`;
 
-      if (ayah.ayah === 0) {
+      if (ayah.ayah === -1) {
+        label = isBn ? 'তাআউয (আউযুবিল্লাহ)' : "Ta'awwudh (A'uzu Billah)";
+      } else if (ayah.ayah === 0) {
         label = isSalat
           ? isBn
             ? `সূরা ${surahBn} - বিসমিল্লাহ`

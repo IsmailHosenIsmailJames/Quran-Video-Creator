@@ -372,6 +372,12 @@ export function getAyahLabelLocalized(ayahNumber: number, langOrCode?: string | 
   const code = normalizeLanguageCode(langOrCode);
   const meta = LOCALIZATION_META_MAP[code] || LOCALIZATION_META_MAP['en'];
 
+  if (ayahNumber === -1) {
+    if (code === 'bn') return 'তাআউয';
+    if (code === 'ar' || code === 'ur' || code === 'fa') return 'الاستعاذة';
+    return "Ta'awwudh";
+  }
+
   if (ayahNumber === 0) {
     return meta.bismillah;
   }
