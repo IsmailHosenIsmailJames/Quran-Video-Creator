@@ -46,6 +46,19 @@ export interface SessionCheckResult {
   outputPath: string;
 }
 
+function stableStringify(value: unknown): string {
+  if (value === null || value === undefined) return 'null';
+  if (typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined && k !== 'customExportFileName')
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`;
+}
+
 class RenderSessionManager {
   private getBaseDir(): string {
     const base = app
@@ -67,19 +80,13 @@ class RenderSessionManager {
     totalDurationInFrames: number,
     outputPath: string
   ): { sessionId: string; sessionKey: string } {
-    // Generate deterministic key including core visual and layout parameters
+    // Hash all render-affecting fields deterministically so edits to clips,
+    // styles, colors, translations, waveforms, or quality invalidate stale checkpoints.
     const safeOutput = path.resolve(outputPath).replace(/\\/g, '/');
     const sessionKey = [
       safeOutput,
-      `surah_${config.surahNumber}`,
-      `ayahs_${config.fromAyah}_${config.toAyah}`,
-      `reciter_${config.reciterIndex}`,
-      `res_${config.resolution}`,
-      `fps_${config.fps || 30}`,
-      `aspect_${config.aspectRatio || '16:9'}`,
       `frames_${totalDurationInFrames}`,
-      `bg_${config.backgroundType}_${config.backgroundPath || ''}`,
-      `font_${config.arabicFontSize}_${config.primaryFontSize}`,
+      `cfg_${stableStringify(config)}`,
     ].join('|');
 
     const sessionId = crypto.createHash('sha256').update(sessionKey).digest('hex').substring(0, 24);

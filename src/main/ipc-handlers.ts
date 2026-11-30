@@ -46,6 +46,10 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     return recitationService.getAyahAudioData(reciterIndex, surah, ayah);
   });
 
+  ipcMain.handle('recitation:get-taawwudh-audio', async (_, reciterIndex: number) => {
+    return recitationService.getTaawwudhAudioData(reciterIndex);
+  });
+
   ipcMain.handle('recitation:get-ayah-range-audio', async (_, reciterIndex: number, surah: number, fromAyah: number, toAyah: number) => {
     return recitationService.getAyahRangeAudioData(reciterIndex, surah, fromAyah, toAyah);
   });
@@ -202,6 +206,71 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     return result.filePath;
   });
 
+  ipcMain.handle('dialog:save-project', async (_, projectJson: string, defaultFileName: string) => {
+    try {
+      const lastProjectDir = settingsService.getLastDirectory('export');
+      let defaultPath = defaultFileName || 'Quran_Project.qvc';
+      if (lastProjectDir && fs.existsSync(lastProjectDir)) {
+        defaultPath = path.join(lastProjectDir, path.basename(defaultPath));
+      }
+
+      const result = await dialog.showSaveDialog(mainWindow, {
+        title: 'Save Studio Project (.qvc)',
+        defaultPath,
+        filters: [
+          { name: 'Quran Video Creator Project', extensions: ['qvc'] },
+          { name: 'JSON File', extensions: ['json'] },
+        ],
+      });
+
+      if (result.canceled || !result.filePath) return null;
+      await fs.promises.writeFile(result.filePath, projectJson, 'utf-8');
+      const dir = path.dirname(result.filePath);
+      if (dir && fs.existsSync(dir)) {
+        settingsService.setLastDirectory('export', dir);
+      }
+      return result.filePath;
+    } catch (err) {
+      console.error('Failed to save project file:', err);
+      return null;
+    }
+  });
+
+  ipcMain.handle('dialog:open-project', async () => {
+    try {
+      const defaultPath = settingsService.getLastDirectory('export') || undefined;
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Open Studio Project (.qvc)',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Quran Video Creator Project', extensions: ['qvc', 'json'] },
+          { name: 'All Files', extensions: ['*'] },
+        ],
+        defaultPath,
+      });
+
+      if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+        return null;
+      }
+
+      const chosen = result.filePaths[0];
+      const dir = path.dirname(chosen);
+      if (dir && fs.existsSync(dir)) {
+        settingsService.setLastDirectory('export', dir);
+      }
+
+      const content = await fs.promises.readFile(chosen, 'utf-8');
+      return {
+        filePath: chosen,
+        fileName: path.basename(chosen),
+        data: JSON.parse(content),
+      };
+    } catch (err) {
+      console.error('Failed to open project file:', err);
+      return null;
+    }
+  });
+
   ipcMain.handle('thumbnail:save-image', async (_, dataUrl: string, defaultFileName: string) => {
     try {
       const lastExportDir = settingsService.getLastDirectory('export');
@@ -290,6 +359,10 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       console.error('Failed to probe media duration:', err);
       return 0;
     }
+  });
+
+  ipcMain.handle('audio:waveform-envelope', async (_, filePath: string) => {
+    return recitationService.getWaveformEnvelope(filePath);
   });
 
   // 5. Video Rendering

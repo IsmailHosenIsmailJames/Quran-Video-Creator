@@ -8,6 +8,7 @@ import {
   RenderProgressPayload,
   RenderSessionCheckResult,
   ScriptType,
+  AudioWaveformEnvelope,
 } from '../shared/types';
 import { ThumbnailConfig } from '../shared/thumbnail-types';
 
@@ -53,6 +54,8 @@ const api = {
     ayah: number
   ): Promise<AyahAudioData> =>
     ipcRenderer.invoke('recitation:get-ayah-audio', reciterIndex, surah, ayah),
+  getTaawwudhAudioData: (reciterIndex: number): Promise<AyahAudioData> =>
+    ipcRenderer.invoke('recitation:get-taawwudh-audio', reciterIndex),
   getAyahRangeAudioData: (
     reciterIndex: number,
     surah: number,
@@ -70,6 +73,10 @@ const api = {
     ipcRenderer.invoke('dialog:select-json-file'),
   selectSavePath: (defaultFileName: string): Promise<string | null> =>
     ipcRenderer.invoke('dialog:select-save-path', defaultFileName),
+  saveProjectFile: (projectJson: string, defaultFileName: string): Promise<string | null> =>
+    ipcRenderer.invoke('dialog:save-project', projectJson, defaultFileName),
+  openProjectFile: (): Promise<{ filePath: string; fileName: string; data: any } | null> =>
+    ipcRenderer.invoke('dialog:open-project'),
   showInFolder: (filePath: string): Promise<void> =>
     ipcRenderer.invoke('file:show-in-folder', filePath),
   fileExists: (filePath: string): Promise<boolean> =>
@@ -78,6 +85,8 @@ const api = {
     ipcRenderer.invoke('file:read-text', filePath),
   probeMediaDuration: (filePath: string): Promise<number> =>
     ipcRenderer.invoke('media:probe-duration', filePath),
+  getAudioWaveformEnvelope: (filePath: string): Promise<AudioWaveformEnvelope | null> =>
+    ipcRenderer.invoke('audio:waveform-envelope', filePath),
   saveThumbnailImage: (dataUrl: string, defaultFileName: string): Promise<string | null> =>
     ipcRenderer.invoke('thumbnail:save-image', dataUrl, defaultFileName),
   copyImageToClipboard: (dataUrl: string): Promise<{ success: boolean; error?: string }> =>

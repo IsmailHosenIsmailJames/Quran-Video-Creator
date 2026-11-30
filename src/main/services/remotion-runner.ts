@@ -243,6 +243,21 @@ class RemotionRunnerService {
     return devPath;
   }
 
+  private async fileHasAudioStream(filePath: string): Promise<boolean> {
+    try {
+      if (!filePath || !fs.existsSync(filePath)) return false;
+      const { Input, FilePathSource, ALL_FORMATS } = require('mediabunny');
+      const input = new Input({
+        formats: ALL_FORMATS,
+        source: new FilePathSource(filePath),
+      });
+      const audioTracks = await input.getAudioTracks();
+      return Array.isArray(audioTracks) && audioTracks.length > 0;
+    } catch {
+      return false;
+    }
+  }
+
   private async generateMasterAudioFastPath({
     config,
     ayahs,
@@ -260,34 +275,11 @@ class RemotionRunnerService {
     cleanMediaFilePath: (p?: string | null) => string;
     cancelSignal?: any;
   }): Promise<boolean> {
-    const effectiveAudioPath =
-      config.useRecitationVideoAudio && config.recitationVideoPath
-        ? config.recitationVideoPath
-        : config.customAudioPath;
-
-    const isFullAudioMode = Boolean(
-      effectiveAudioPath &&
-      (config.recitationAudioMode === 'full-surah-file' ||
-        config.hasCustomTimestamp ||
-        (config.useRecitationVideoAudio && Boolean(config.recitationVideoPath)))
-    );
-
-    if (!isFullAudioMode || !effectiveAudioPath) {
-      console.log('[RemotionRunner] Master audio fast-path: Non-full-audio mode, falling back to standard audio renderer.');
-      return false;
-    }
-
-    const cleanAudioPath = cleanMediaFilePath(effectiveAudioPath);
-    if (!cleanAudioPath || !fs.existsSync(cleanAudioPath)) {
-      console.warn('[RemotionRunner] Master audio fast-path: Source audio file not found on disk:', cleanAudioPath);
-      return false;
-    }
-
     const fps = config.fps || 30;
     const isIntroActive = Boolean(
       config.enableIntroVideo &&
-      (config.introMode === 'custom-video' ? config.introVideoPath : true) &&
-      !(Boolean(config.skipIntroForShorts) && config.aspectRatio === '9:16')
+        (config.introMode === 'custom-video' ? config.introVideoPath : true) &&
+        !(Boolean(config.skipIntroForShorts) && config.aspectRatio === '9:16')
     );
     const introDurationInFrames = isIntroActive
       ? Math.max(1, Math.round((config.introVideoDurationSeconds || 4) * fps))
@@ -295,66 +287,226 @@ class RemotionRunnerService {
 
     const isTitleCardActive = Boolean(
       config.enableSurahTitleCard &&
-      !(Boolean(config.skipTitleCardForShorts) && config.aspectRatio === '9:16')
+        !(Boolean(config.skipTitleCardForShorts) && config.aspectRatio === '9:16')
     );
     const titleCardDurationInFrames = isTitleCardActive
       ? Math.max(1, Math.round((config.titleCardDurationSeconds || 3.5) * fps))
       : 0;
-    const scriptureStartFrame = introDurationInFrames + titleCardDurationInFrames;
 
+    const isOutroActive = Boolean(
+      config.enableOutroVideo &&
+        (config.outroMode === 'custom-video' ? config.outroVideoPath : true) &&
+        !(Boolean(config.skipOutroForShorts) && config.aspectRatio === '9:16')
+    );
+    const outroDurationInFrames = isOutroActive
+      ? Math.max(1, Math.round((config.outroVideoDurationSeconds || 4.5) * fps))
+      : 0;
+
+    const scriptureStartFrame = introDurationInFrames + titleCardDurationInFrames;
+    const outroStartFrame = Math.max(0, totalDurationInFrames - outroDurationInFrames);
+    const totalDurationSeconds = totalDurationInFrames / fps;
     const speed = config.recitationSpeed || 1.0;
 
-    let fullAudioStartFromFrame = 0;
-    if (ayahs && ayahs.length > 0) {
-      const firstAyah = ayahs[0];
-      const offsetMs = firstAyah.audioStartMs || 0;
-      const isBeginning = firstAyah.ayah === 0 || firstAyah.ayah === 1;
-      if (isBeginning && (config.fromAyah === 1 || !firstAyah.audioStartMs)) {
-        fullAudioStartFromFrame = 0;
-      } else {
-        fullAudioStartFromFrame = Math.max(0, Math.round((offsetMs / 1000) * fps * speed));
+    // Collect optional unmuted custom intro/outro video audio streams safely
+    const extraAudioClips: Array<{
+      path: string;
+      delayMs: number;
+      durationSec: number;
+      playbackRate: number;
+    }> = [];
+    if (
+      isIntroActive &&
+      config.introMode === 'custom-video' &&
+      !config.introMuted &&
+      config.introVideoPath
+    ) {
+      const cleanIntro = cleanMediaFilePath(config.introVideoPath);
+      if (cleanIntro && (await this.fileHasAudioStream(cleanIntro))) {
+        extraAudioClips.push({
+          path: cleanIntro,
+          delayMs: 0,
+          durationSec: introDurationInFrames / fps,
+          playbackRate: 1.0,
+        });
+      }
+    }
+    if (
+      isOutroActive &&
+      config.outroMode === 'custom-video' &&
+      !config.outroMuted &&
+      config.outroVideoPath
+    ) {
+      const cleanOutro = cleanMediaFilePath(config.outroVideoPath);
+      if (cleanOutro && (await this.fileHasAudioStream(cleanOutro))) {
+        extraAudioClips.push({
+          path: cleanOutro,
+          delayMs: Math.round((outroStartFrame / fps) * 1000),
+          durationSec: outroDurationInFrames / fps,
+          playbackRate: 1.0,
+        });
       }
     }
 
-    const delayMs = Math.round((scriptureStartFrame / fps) * 1000);
-    const startOffsetSeconds = fullAudioStartFromFrame > 0 ? fullAudioStartFromFrame / (fps * speed) : 0;
-    const totalDurationSeconds = totalDurationInFrames / fps;
+    const effectiveAudioPath =
+      config.useRecitationVideoAudio && config.recitationVideoPath
+        ? config.recitationVideoPath
+        : config.customAudioPath;
+
+    const isFullAudioMode = Boolean(
+      effectiveAudioPath &&
+        (config.recitationAudioMode === 'full-surah-file' ||
+          config.hasCustomTimestamp ||
+          (config.useRecitationVideoAudio && Boolean(config.recitationVideoPath)))
+    );
+
+    const buildAtempoChain = (rate: number): string[] => {
+      const chain: string[] = [];
+      if (Math.abs(rate - 1.0) > 0.005) {
+        let remaining = rate;
+        while (remaining > 2.0) {
+          chain.push('atempo=2.0');
+          remaining /= 2.0;
+        }
+        while (remaining < 0.5) {
+          chain.push('atempo=0.5');
+          remaining /= 0.5;
+        }
+        chain.push(`atempo=${remaining.toFixed(4)}`);
+      }
+      return chain;
+    };
 
     const outDir = path.dirname(audioOutputPath);
     if (!fs.existsSync(outDir)) {
       fs.mkdirSync(outDir, { recursive: true });
     }
 
+    const timedClips: Array<{
+      path: string;
+      delayMs: number;
+      durationSec?: number;
+      playbackRate: number;
+      startOffsetSec?: number;
+    }> = [...extraAudioClips];
+
+    if (isFullAudioMode && effectiveAudioPath) {
+      const cleanAudioPath = cleanMediaFilePath(effectiveAudioPath);
+      if (!cleanAudioPath || !fs.existsSync(cleanAudioPath)) {
+        console.warn('[RemotionRunner] Master audio fast-path: Source audio missing:', cleanAudioPath);
+        return false;
+      }
+
+      let cursorFrame = scriptureStartFrame;
+      let separatePreambleFrames = 0;
+      for (const a of ayahs || []) {
+        const dur = Math.max(1, a.durationInFrames || 0);
+        if (a.isSeparatePreambleAudio) {
+          separatePreambleFrames += dur;
+          if (a.audioUrl) {
+            const cleanPreamblePath = cleanMediaFilePath(a.audioUrl);
+            if (!cleanPreamblePath || !fs.existsSync(cleanPreamblePath)) {
+              console.warn('[RemotionRunner] Master audio fast-path: Preamble audio missing:', cleanPreamblePath);
+              return false;
+            }
+            timedClips.push({
+              path: cleanPreamblePath,
+              delayMs: Math.round((cursorFrame / fps) * 1000),
+              durationSec: dur / fps,
+              playbackRate: a.preamblePlaybackRate ?? 1.0,
+            });
+          }
+        }
+        cursorFrame += dur;
+      }
+
+      let fullAudioStartFromFrame = 0;
+      if (ayahs && ayahs.length > 0) {
+        const firstMainAyah = ayahs.find((a) => !a.isSeparatePreambleAudio) || ayahs[0];
+        const offsetMs = firstMainAyah.audioStartMs || 0;
+        const isBeginning =
+          firstMainAyah.ayah === -1 || firstMainAyah.ayah === 0 || firstMainAyah.ayah === 1;
+        if (!(isBeginning && (config.fromAyah === 1 || !firstMainAyah.audioStartMs))) {
+          fullAudioStartFromFrame = Math.max(0, Math.round((offsetMs / 1000) * fps * speed));
+        }
+      }
+
+      timedClips.push({
+        path: cleanAudioPath,
+        delayMs: Math.round(((scriptureStartFrame + separatePreambleFrames) / fps) * 1000),
+        playbackRate: speed,
+        startOffsetSec: fullAudioStartFromFrame > 0 ? fullAudioStartFromFrame / (fps * speed) : 0,
+      });
+    } else {
+      // Online CDN / per-ayah mode fast-path when all segments exist on disk (up to 45 segments)
+      const audioItems = (ayahs || []).filter((a) => !a.isInterstitial && Boolean(a.audioUrl));
+      if (audioItems.length === 0 || audioItems.length > 45) {
+        return false;
+      }
+
+      let cursorFrame = scriptureStartFrame;
+      for (const a of ayahs || []) {
+        const dur = Math.max(1, a.durationInFrames || 0);
+        if (!a.isInterstitial && a.audioUrl) {
+          const cleanSegmentPath = cleanMediaFilePath(a.audioUrl);
+          if (!cleanSegmentPath || !fs.existsSync(cleanSegmentPath)) {
+            return false;
+          }
+          const isPreamble = Boolean(a.preambleType || a.ayah === -1 || a.ayah === 0);
+          timedClips.push({
+            path: cleanSegmentPath,
+            delayMs: Math.round((cursorFrame / fps) * 1000),
+            durationSec: dur / fps,
+            playbackRate: a.preamblePlaybackRate ?? (isPreamble ? 1.0 : speed),
+          });
+        }
+        cursorFrame += dur;
+      }
+    }
+
+    if (timedClips.length === 0) return false;
+
     const ffmpegArgs: string[] = ['-hide_banner', '-y'];
 
-    if (startOffsetSeconds > 0) {
-      ffmpegArgs.push('-ss', startOffsetSeconds.toFixed(4));
-    }
-
-    ffmpegArgs.push('-i', cleanAudioPath);
-    ffmpegArgs.push('-vn'); // Discard embedded video/cover-art streams (e.g. attached pics in MP3)
-
-    const audioFilters: string[] = [];
-    if (Math.abs(speed - 1.0) > 0.005) {
-      let remaining = speed;
-      while (remaining > 2.0) {
-        audioFilters.push('atempo=2.0');
-        remaining /= 2.0;
+    if (timedClips.length === 1 && !timedClips[0].durationSec) {
+      const clip = timedClips[0];
+      if (clip.startOffsetSec && clip.startOffsetSec > 0) {
+        ffmpegArgs.push('-ss', clip.startOffsetSec.toFixed(4));
       }
-      while (remaining < 0.5) {
-        audioFilters.push('atempo=0.5');
-        remaining /= 0.5;
-      }
-      audioFilters.push(`atempo=${remaining.toFixed(4)}`);
+      ffmpegArgs.push('-i', clip.path, '-vn');
+      const filters: string[] = [...buildAtempoChain(clip.playbackRate)];
+      if (clip.delayMs > 0) filters.push(`adelay=${clip.delayMs}:all=1`);
+      filters.push('apad');
+      ffmpegArgs.push('-af', filters.join(','));
+    } else {
+      const filterChains: string[] = [];
+      const mixLabels: string[] = [];
+
+      timedClips.forEach((clip, idx) => {
+        if (clip.startOffsetSec && clip.startOffsetSec > 0) {
+          ffmpegArgs.push('-ss', clip.startOffsetSec.toFixed(4));
+        }
+        ffmpegArgs.push('-i', clip.path);
+
+        const steps: string[] = [...buildAtempoChain(clip.playbackRate)];
+        if (clip.durationSec && clip.durationSec > 0) {
+          steps.push(`atrim=0:${clip.durationSec.toFixed(4)}`, 'asetpts=PTS-STARTPTS');
+        }
+        steps.push('aresample=48000', 'aformat=sample_fmts=fltp:channel_layouts=stereo');
+        if (clip.delayMs > 0) {
+          steps.push(`adelay=${clip.delayMs}:all=1`);
+        }
+        const label = `c${idx}`;
+        filterChains.push(`[${idx}:a]${steps.join(',')}[${label}]`);
+        mixLabels.push(`[${label}]`);
+      });
+
+      const combineOp =
+        mixLabels.length === 1
+          ? `${mixLabels[0]}apad[outa]`
+          : `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=0:normalize=0,apad[outa]`;
+      filterChains.push(combineOp);
+      ffmpegArgs.push('-filter_complex', filterChains.join(';'), '-map', '[outa]');
     }
-
-    if (delayMs > 0) {
-      audioFilters.push(`adelay=${delayMs}:all=1`);
-    }
-
-    audioFilters.push('apad');
-
-    ffmpegArgs.push('-af', audioFilters.join(','));
 
     // Remotion's custom bundled FFmpeg requires explicit muxer format for audio containers
     if (audioOutputPath.endsWith('.m4a') || audioOutputPath.endsWith('.mp4')) {
@@ -374,7 +526,7 @@ class RemotionRunnerService {
     );
 
     console.log(
-      `[RemotionRunner] Executing native FFmpeg master audio fast-path: scriptureStartFrame=${scriptureStartFrame}, delayMs=${delayMs}, startOffset=${startOffsetSeconds}s, speed=${speed}, totalDuration=${totalDurationSeconds}s`
+      `[RemotionRunner] Executing native FFmpeg master audio fast-path: clips=${timedClips.length}, mode=${isFullAudioMode ? 'full' : 'cdn'}, speed=${speed}, totalDuration=${totalDurationSeconds}s`
     );
 
     await RenderInternals.callFf({
@@ -657,10 +809,17 @@ class RemotionRunnerService {
         customAudioPath: config.customAudioPath
           ? localMediaServer.getMediaUrl(config.customAudioPath)
           : undefined,
+        bismillahCustomAudioPath: config.bismillahCustomAudioPath
+          ? localMediaServer.getMediaUrl(config.bismillahCustomAudioPath)
+          : undefined,
+        taawwudhCustomAudioPath: config.taawwudhCustomAudioPath
+          ? localMediaServer.getMediaUrl(config.taawwudhCustomAudioPath)
+          : undefined,
         recitationVideoPath: sanitizedRecitationVideoPath,
       };
 
       // Ensure all recitation audio tracks are cached locally on disk before rendering begins
+      const cachedLocalAyahs: AyahSequenceData[] = [];
       const sanitizedAyahs: AyahSequenceData[] = [];
       const totalAyahs = (ayahs || []).length;
       for (let i = 0; i < totalAyahs; i++) {
@@ -675,11 +834,35 @@ class RemotionRunnerService {
           let destPath = localAudio;
           if (isRemote) {
             const reciters = recitationService.getReciters();
-            const reciter = reciters[config.reciterIndex] || reciters[0];
-            const cacheDir = recitationService.getAudioCacheDir(reciter);
-            const surahPadded = String(ayah.surah).padStart(3, '0');
-            const ayahPadded = String(ayah.ayah).padStart(3, '0');
-            destPath = path.join(cacheDir, `${surahPadded}${ayahPadded}.mp3`);
+            if (ayah.ayah === -1) {
+              const tIdx =
+                config.taawwudhReciterIndex !== undefined
+                  ? config.taawwudhReciterIndex
+                  : config.reciterIndex;
+              const tReciter = reciters[tIdx] || reciters[0];
+              const cacheDir = recitationService.getAudioCacheDir(
+                localAudio.includes('Alafasy_128kbps') ? null : tReciter
+              );
+              destPath = path.join(
+                cacheDir,
+                localAudio.includes('Alafasy_128kbps') ? 'audhubillah_alafasy.mp3' : 'audhubillah.mp3'
+              );
+            } else if (ayah.ayah === 0) {
+              const bIdx =
+                config.bismillahAudioSource === 'specific-qari' &&
+                config.bismillahReciterIndex !== undefined
+                  ? config.bismillahReciterIndex
+                  : config.reciterIndex;
+              const bReciter = reciters[bIdx] || reciters[0];
+              const cacheDir = recitationService.getAudioCacheDir(bReciter);
+              destPath = path.join(cacheDir, '001001.mp3');
+            } else {
+              const reciter = reciters[config.reciterIndex] || reciters[0];
+              const cacheDir = recitationService.getAudioCacheDir(reciter);
+              const surahPadded = String(ayah.surah).padStart(3, '0');
+              const ayahPadded = String(ayah.ayah).padStart(3, '0');
+              destPath = path.join(cacheDir, `${surahPadded}${ayahPadded}.mp3`);
+            }
           }
 
           let isCached = false;
@@ -700,6 +883,10 @@ class RemotionRunnerService {
           }
         }
 
+        cachedLocalAyahs.push({
+          ...ayah,
+          audioUrl: localAudio,
+        });
         sanitizedAyahs.push({
           ...ayah,
           audioUrl: localMediaServer.getMediaUrl(localAudio),
@@ -709,12 +896,30 @@ class RemotionRunnerService {
       const reciters = recitationService.getReciters();
       const reciter = reciters[config.reciterIndex];
 
+      const effectiveRawAudioPath =
+        config.useRecitationVideoAudio && config.recitationVideoPath
+          ? cleanMediaFilePath(config.recitationVideoPath)
+          : config.customAudioPath
+          ? cleanMediaFilePath(config.customAudioPath)
+          : '';
+      const isFullAudioEnvNeeded = Boolean(
+        config.showWaveform &&
+          effectiveRawAudioPath &&
+          (config.recitationAudioMode === 'full-surah-file' ||
+            config.hasCustomTimestamp ||
+            (config.useRecitationVideoAudio && Boolean(config.recitationVideoPath)))
+      );
+      const fullAudioWaveformEnvelope = isFullAudioEnvNeeded
+        ? await recitationService.getWaveformEnvelope(effectiveRawAudioPath)
+        : null;
+
       const inputProps: QuranVideoCompositionProps = {
         config: sanitizedConfig,
         ayahs: sanitizedAyahs,
         totalDurationInFrames,
         reciterInfo: reciter,
         mediaServerPort: localMediaServer.getPort(),
+        fullAudioWaveformEnvelope: fullAudioWaveformEnvelope || undefined,
       };
 
       // 1. Resolve browser and compositor binaries
@@ -750,22 +955,57 @@ class RemotionRunnerService {
 
       const cpuCount = require('os').cpus().length || 4;
       const is4K = config.resolution === '4k';
+      const is720p = config.resolution === '720p';
+      const exportQuality = config.exportQuality || 'balanced';
+      const preferHwEncoder =
+        config.useHardwareEncoder !== false && exportQuality !== 'master';
 
-      // Maximize CPU utilization on multi-core processors (e.g. Apple Silicon M4 with 10 cores)
-      // Reserve 1-2 cores for system responsiveness, Electron UI, and FFmpeg multiplexer, utilizing the rest for parallel browser rendering
+      // Maximize CPU utilization on multi-core processors
       const concurrency = is4K
         ? Math.max(2, Math.min(cpuCount, Math.max(2, cpuCount - 3)))
         : Math.max(2, Math.min(cpuCount, Math.max(2, cpuCount - 2)));
 
-      // Dedicated parallel threads for Remotion compositor to decode OffthreadVideo frames.
-      // Default in Remotion is only 2, which starves multi-threaded browser rendering
       const offthreadVideoThreads = Math.max(4, Math.min(8, Math.floor(cpuCount * 0.6)));
 
-      // Fast encoding preset: 'veryfast' cuts H.264 CPU compression overhead by 50%+ with visually identical quality
-      const x264Preset = 'veryfast';
+      const x264Preset =
+        exportQuality === 'fast'
+          ? 'ultrafast'
+          : exportQuality === 'master'
+          ? 'medium'
+          : 'veryfast';
+
+      const crfValue = is4K
+        ? exportQuality === 'fast'
+          ? 22
+          : exportQuality === 'master'
+          ? 15
+          : 18
+        : is720p
+        ? exportQuality === 'fast'
+          ? 26
+          : exportQuality === 'master'
+          ? 19
+          : 23
+        : exportQuality === 'fast'
+        ? 25
+        : exportQuality === 'master'
+        ? 18
+        : 22;
+
+      const hwBitrate = is4K
+        ? exportQuality === 'fast'
+          ? '24M'
+          : '36M'
+        : is720p
+        ? exportQuality === 'fast'
+          ? '4.5M'
+          : '6.5M'
+        : exportQuality === 'fast'
+        ? '8M'
+        : '13M';
 
       console.log(
-        `[RemotionRunner] Configured render performance: cpuCount=${cpuCount}, concurrency=${concurrency}, offthreadVideoThreads=${offthreadVideoThreads}, x264Preset=${x264Preset}, gl=${process.platform === 'darwin' ? 'angle' : 'default'}`
+        `[RemotionRunner] Configured render performance: cpuCount=${cpuCount}, concurrency=${concurrency}, offthreadVideoThreads=${offthreadVideoThreads}, quality=${exportQuality}, hw=${preferHwEncoder}, x264Preset=${x264Preset}, gl=${process.platform === 'darwin' ? 'angle' : 'default'}`
       );
 
       // 3. Audio Synchronization Track (Rendered once up front for continuous sync)
@@ -785,7 +1025,7 @@ class RemotionRunnerService {
           try {
             fastPathOk = await this.generateMasterAudioFastPath({
               config,
-              ayahs,
+              ayahs: cachedLocalAyahs,
               totalDurationInFrames,
               audioOutputPath: audioPath,
               binariesDirectory,
@@ -901,10 +1141,18 @@ class RemotionRunnerService {
           outputLocation: chunkVideoPath,
           frameRange: [chunk.startFrame, chunk.endFrame],
           inputProps: inputProps as unknown as Record<string, unknown>,
-          crf: is4K ? 18 : 22,
+          ...(preferHwEncoder
+            ? {
+                hardwareAcceleration: 'if-possible' as const,
+                videoBitrate: hwBitrate,
+              }
+            : {
+                hardwareAcceleration: 'disable' as const,
+                crf: crfValue,
+                x264Preset,
+              }),
           concurrency,
           offthreadVideoThreads,
-          x264Preset,
           cancelSignal,
           browserExecutable,
           binariesDirectory,

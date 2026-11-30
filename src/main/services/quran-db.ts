@@ -30,34 +30,59 @@ class QuranDatabaseService {
   }
 
   private cleanWord(word: QuranWord, totalWordsInAyah: number): QuranWord {
-    let cleanedText = word.text;
+    let cleanedText = word.text || '';
     const isLastWord = word.word === totalWordsInAyah;
+
+    // Preserve explicit Koranic stop signs before stripping proprietary QPC glyph forms
+    cleanedText = cleanedText.replace(/\uFDF0/g, 'ۖ').replace(/\uFDF1/g, 'ۚ');
 
     // Detect Waqf marks before stripping proprietary ligatures:
     // 1) QPC Nastaleeq Presentation Forms-A ligature codes (0xFD00 - 0xFDFF)
     // 2) Standard Quranic Waqf Unicode (0x06D6 to 0x06DC, 0x06EC, 0x0615)
-    const hasPresentationFormWaqf = /[\uFD00-\uFDFF]/.test(word.text);
-    const hasStandardWaqf = /[\u06D6-\u06DC\u06EC\u0615]/.test(word.text);
+    const hasPresentationFormWaqf = /[\uFD00-\uFDFF]/.test(word.text || '');
+    const hasStandardWaqf = /[\u06D6-\u06DC\u06EC\u0615]/.test(cleanedText);
     const hasWaqf = hasPresentationFormWaqf || hasStandardWaqf;
 
     // 1. Remove Arabic Presentation Forms-A ligature codes (0xFD00 - 0xFDFF)
-    // which are used as proprietary waqf glyphs in qpc-nastaleeq.db and cause fallback to "ضحي"
+    // which are used as proprietary glyphs in qpc-nastaleeq.db and cause fallback glyphs
     cleanedText = cleanedText.replace(/[\uFD00-\uFDFF]/g, '').trim();
 
-    // 2. If it is the last word (Ayah number marker) and contains PUA characters (0xE000 - 0xF8FF)
-    // or if cleaning made it empty, replace with standard clean Arabic numeral
+    // 2. If it is the last word (Ayah number marker) and contains PUA characters (0xE000 - 0xF8FF),
+    // pure digits, or small end marks, mark isAyahEnd and normalize to clean Arabic numeral
     if (isLastWord) {
-      // Check if it's purely digits or has PUA
       const hasPUA = /[\uE000-\uF8FF]/.test(cleanedText);
-      if (!cleanedText || hasPUA) {
-        cleanedText = this.toArabicDigits(word.ayah);
+      const isAyahMarkerToken =
+        !cleanedText ||
+        hasPUA ||
+        /^[٠-٩0-9\u06DF-\u06E1\s]+$/.test(cleanedText);
+      if (isAyahMarkerToken) {
+        return {
+          ...word,
+          text: this.toArabicDigits(word.ayah),
+          hasWaqf: false,
+          isAyahEnd: true,
+        };
+      }
+    }
+
+    // 3. Separate trailing Unicode Waqf / pause glyph(s) so UI renderers can pad them away
+    // from the following RTL word (prevents IndoPak stop signs colliding with next Alif/Lam)
+    let waqfMark: string | undefined;
+    const waqfMatch = cleanedText.match(/[\s\u200C\u200D]*([\u0615\u06D6-\u06DC\u06EC]+)$/);
+    if (waqfMatch && waqfMatch.index !== undefined && waqfMatch.index > 0) {
+      const bodyOnly = cleanedText.slice(0, waqfMatch.index).trim();
+      if (bodyOnly) {
+        cleanedText = bodyOnly;
+        waqfMark = waqfMatch[1];
       }
     }
 
     return {
       ...word,
       text: cleanedText || word.text,
-      hasWaqf,
+      hasWaqf: hasWaqf || Boolean(waqfMark),
+      waqfMark,
+      isAyahEnd: false,
     };
   }
 
