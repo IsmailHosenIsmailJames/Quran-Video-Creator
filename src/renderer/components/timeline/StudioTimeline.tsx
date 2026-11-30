@@ -326,8 +326,8 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
       const lastAyah = overlapping[overlapping.length - 1]?.ayah;
       const ayahRangeLabel = firstAyah && lastAyah
         ? (firstAyah.ayah === lastAyah.ayah
-            ? (firstAyah.ayah === 0 ? 'Bism.' : `v.${firstAyah.ayah}`)
-            : (firstAyah.ayah === 0 ? `Bism.–v.${lastAyah.ayah}` : `v.${firstAyah.ayah}–v.${lastAyah.ayah}`))
+            ? (firstAyah.ayah === -1 ? "A'uzu" : firstAyah.ayah === 0 ? 'Bism.' : `v.${firstAyah.ayah}`)
+            : (firstAyah.ayah === -1 ? `A'uzu–v.${lastAyah.ayah}` : firstAyah.ayah === 0 ? `Bism.–v.${lastAyah.ayah}` : `v.${firstAyah.ayah}–v.${lastAyah.ayah}`))
         : '';
 
       return {
@@ -897,7 +897,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
         <div className="flex items-center gap-2 flex-shrink-0">
           {selectedAyah && (
             <span className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-lg hidden md:inline">
-              {selectedAyah.ayah === 0 ? 'Bismillah' : `Verse ${selectedAyah.ayah}`}
+              {selectedAyah.ayah === -1 ? "Ta'awwudh" : selectedAyah.ayah === 0 ? 'Bismillah' : `Verse ${selectedAyah.ayah}`}
             </span>
           )}
 
@@ -1242,7 +1242,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
 
                 return (
                   <div
-                    key={ayahKey}
+                    key={`${ayahKey}_${index}`}
                     style={{ width: `${ayahPercent}%` }}
                     onMouseDown={(e) => {
                       e.stopPropagation();
@@ -1278,6 +1278,8 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                               ? 'Card Visible'
                               : 'Card Hidden'
                           }`
+                        : ayah.ayah === -1
+                        ? `Ta'awwudh (${(ayah.durationInFrames / fps).toFixed(1)}s) - Click to inspect styling`
                         : ayah.ayah === 0
                         ? `Bismillah (${(ayah.durationInFrames / fps).toFixed(1)}s) - Click to inspect styling`
                         : `Verse ${ayah.ayah} (${(ayah.durationInFrames / fps).toFixed(1)}s) - Click to inspect styling`
@@ -1301,6 +1303,8 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                       <span>
                         {ayah.isInterstitial
                           ? ayah.interstitialTitle?.replace("Rak'ah ", 'R') || 'Card'
+                          : ayah.ayah === -1
+                          ? "A'uzu"
                           : ayah.ayah === 0
                           ? 'Bism.'
                           : `v.${ayah.ayah}`}
@@ -1879,7 +1883,14 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
             {/* Verse Identifier */}
             <div className="flex items-center gap-1.5 font-semibold text-amber-400 bg-amber-500/10 px-2.5 py-1.5 rounded-lg border border-amber-500/20">
               <Type className="w-4 h-4 text-amber-400" />
-              <span>{selectedAyah.ayah === 0 ? 'Bismillah' : `Verse ${selectedAyah.ayah}`} Styling</span>
+              <span>
+                {selectedAyah.ayah === -1
+                  ? "Ta'awwudh"
+                  : selectedAyah.ayah === 0
+                  ? 'Bismillah'
+                  : `Verse ${selectedAyah.ayah}`}{' '}
+                Styling
+              </span>
               {hasAyahOverride && (
                 <span className="text-[10px] bg-amber-500/30 text-amber-300 px-1.5 py-0.5 rounded font-normal">
                   Custom
@@ -2068,7 +2079,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
               <button
                 onClick={() => resetAyahFontOverride(selectedAyah.surah, selectedAyah.ayah)}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white transition text-[11px] border border-gray-700"
-                title={`Reset ${selectedAyah.ayah === 0 ? 'Bismillah' : 'this verse'} to global font size and animation defaults`}
+                title={`Reset ${selectedAyah.ayah === -1 ? "Ta'awwudh" : selectedAyah.ayah === 0 ? 'Bismillah' : 'this verse'} to global font size and animation defaults`}
               >
                 <RotateCcw className="w-3.5 h-3.5 text-gray-400" />
                 <span>Reset to Default</span>

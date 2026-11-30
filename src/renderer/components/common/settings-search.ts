@@ -21,6 +21,13 @@ export const SETTINGS_SEARCH_INDEX: SearchIndexEntry[] = [
   {
     tab: 'scripture',
     tabLabel: 'Scripture',
+    sectionId: 'scripture-bismillah-opening',
+    title: "Ta'awwudh & Bismillah Opening Animation",
+    keywords: 'bismillah taawwudh auzu billah istiadha basmala custom audio qari opening animation calligraphy thuluth tughra diwani mihrab arch',
+  },
+  {
+    tab: 'scripture',
+    tabLabel: 'Scripture',
     sectionId: 'scripture-audio-summary',
     title: 'Active Recitation & Sync Summary',
     keywords: 'reciter qari audio voice active sync timing',
@@ -31,7 +38,7 @@ export const SETTINGS_SEARCH_INDEX: SearchIndexEntry[] = [
     tabLabel: 'Typography',
     sectionId: 'arabic-font-family',
     title: 'Arabic Font, Scale & Karaoke Colors',
-    keywords: 'arabic font family quran size line spacing karaoke active color glow neon scale mobile auto fit',
+    keywords: 'arabic font family quran size line spacing karaoke active color glow neon tint dim underline scale shadow scrim medallion ayah marker waqf preset mobile auto fit',
   },
   {
     tab: 'typography',
@@ -106,6 +113,13 @@ export const SETTINGS_SEARCH_INDEX: SearchIndexEntry[] = [
     sectionId: 'audio-source',
     title: 'Recitation Voice & Audio Source',
     keywords: 'reciter qari cdn custom audio mp3 wav speed 0.75 1.25 recitation video audio audition',
+  },
+  {
+    tab: 'audio',
+    tabLabel: 'Audio',
+    sectionId: 'audio-preamble',
+    title: "Ta'awwudh & Bismillah Opening Audio",
+    keywords: 'bismillah taawwudh auzu billah custom audio qari opening length',
   },
   {
     tab: 'audio',

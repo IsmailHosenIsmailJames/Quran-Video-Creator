@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useStudioStore } from '../../store/studio-store';
-import { RenderProgressPayload, RenderSessionCheckResult } from '../../../shared/types';
+import { RenderProgressPayload, RenderSessionCheckResult, ExportQualityPreset, VideoTemplateConfig, AyahSequenceData } from '../../../shared/types';
 import { getSurahByNumber } from '../../../shared/surahs';
 import { getTranslationBookName } from '../../../shared/surah-localization';
 import { generateYouTubeDescription } from '../../../shared/youtube-seo-generator';
@@ -17,7 +17,32 @@ import {
   Check,
   Youtube,
   Zap,
+  Cpu,
+  Smartphone,
 } from 'lucide-react';
+
+function calcDurationFramesForConfig(cfg: VideoTemplateConfig, items: AyahSequenceData[]): number {
+  const fps = cfg.fps || 30;
+  const introFrames =
+    cfg.enableIntroVideo &&
+    (cfg.introMode === 'custom-video' ? cfg.introVideoPath : true) &&
+    !(Boolean(cfg.skipIntroForShorts) && cfg.aspectRatio === '9:16')
+      ? Math.max(1, Math.round((cfg.introVideoDurationSeconds || 4) * fps))
+      : 0;
+  const titleFrames =
+    cfg.enableSurahTitleCard &&
+    !(Boolean(cfg.skipTitleCardForShorts) && cfg.aspectRatio === '9:16')
+      ? Math.max(1, Math.round((cfg.titleCardDurationSeconds || 3.5) * fps))
+      : 0;
+  const outroFrames =
+    cfg.enableOutroVideo &&
+    (cfg.outroMode === 'custom-video' ? cfg.outroVideoPath : true) &&
+    !(Boolean(cfg.skipOutroForShorts) && cfg.aspectRatio === '9:16')
+      ? Math.max(1, Math.round((cfg.outroVideoDurationSeconds || 4.5) * fps))
+      : 0;
+  const bodyFrames = items.reduce((s, a) => s + Math.max(1, a.durationInFrames || 0), 0);
+  return Math.max(30, introFrames + titleFrames + bodyFrames + outroFrames);
+}
 
 const formatDuration = (ms: number): string => {
   if (ms <= 0) return '0s';
@@ -54,7 +79,19 @@ export const ExportDialog: React.FC = () => {
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [elapsedRenderTime, setElapsedRenderTime] = useState<number | null>(null);
   const [hasCopiedDesc, setHasCopiedDesc] = useState<boolean>(false);
+  const [alsoExportShorts, setAlsoExportShorts] = useState<boolean>(false);
   const renderStartTimeRef = useRef<number | null>(null);
+  const batchQueueRef = useRef<{
+    config: VideoTemplateConfig;
+    totalFrames: number;
+    outputPath: string;
+    forceFresh: boolean;
+  } | null>(null);
+  const batchTriggerRef = useRef<{
+    config: VideoTemplateConfig;
+    ayahs: AyahSequenceData[];
+  }>({ config, ayahs });
+  batchTriggerRef.current = { config, ayahs };
 
   const handleCopyDescription = async () => {
     try {
@@ -81,11 +118,20 @@ export const ExportDialog: React.FC = () => {
   const defaultFileName = useMemo(() => {
     const safeReciter = (reciter?.name || 'Reciter').replace(/[\\/:*?"<>|]/g, '').trim();
     const safeStyle = reciter?.style ? reciter.style.replace(/[\\/:*?"<>|]/g, '').trim() : '';
-    const safeSurah = (surahName || 'Surah').replace(/[\\/:*?"<>|]/g, '').trim();
-    const ayahPart =
-      config.fromAyah === config.toAyah
-        ? `Ayah ${config.fromAyah}`
-        : `Ayah ${config.fromAyah}-${config.toAyah}`;
+    const isSalat =
+      config.recitationMode === 'salat-jammat' &&
+      Array.isArray(config.salatSegments) &&
+      config.salatSegments.length > 0;
+    const safeSurah = isSalat
+      ? `Salat Jamaah (${config.salatSegments!.map((s) => s.surah_name_en || `Surah ${s.surah_number}`).slice(0, 2).join(' & ')})`
+          .replace(/[\\/:*?"<>|]/g, '')
+          .trim()
+      : (surahName || 'Surah').replace(/[\\/:*?"<>|]/g, '').trim();
+    const ayahPart = isSalat
+      ? `${config.salatSegments!.length} Segments`
+      : config.fromAyah === config.toAyah
+      ? `Ayah ${config.fromAyah}`
+      : `Ayah ${config.fromAyah}-${config.toAyah}`;
     const safeTranslation = translationBookName
       ? translationBookName.replace(/[\\/:*?"<>|]/g, '').trim()
       : '';
@@ -98,13 +144,63 @@ export const ExportDialog: React.FC = () => {
       safeTranslation || null,
     ].filter(Boolean);
     return `${parts.join(' - ')}.mp4`;
-  }, [reciter, surahName, config.fromAyah, config.toAyah, translationBookName]);
+  }, [
+    reciter,
+    surahName,
+    config.fromAyah,
+    config.toAyah,
+    config.recitationMode,
+    config.salatSegments,
+    translationBookName,
+  ]);
+
+  const effectiveDefaultFileName = useMemo(() => {
+    const raw = (config.customExportFileName || '').trim().replace(/[\\/:*?"<>|]/g, '');
+    if (!raw) return defaultFileName;
+    return raw.toLowerCase().endsWith('.mp4') ? raw : `${raw}.mp4`;
+  }, [config.customExportFileName, defaultFileName]);
 
   useEffect(() => {
     const api = window.electronAPI;
     if (!api) return;
 
     const cleanup = api.onRenderProgress((payload: RenderProgressPayload) => {
+      const nextQueued = batchQueueRef.current;
+      if (payload.status === 'completed' && nextQueued) {
+        batchQueueRef.current = null;
+        setRenderProgress({
+          jobId: 'batch-next',
+          progress: 0.02,
+          status: 'rendering',
+          message: 'Queue (2/2): Rendering 9:16 Vertical Shorts version...',
+        });
+        api
+          .startRender(
+            nextQueued.config,
+            batchTriggerRef.current.ayahs,
+            nextQueued.totalFrames,
+            nextQueued.outputPath,
+            { forceFresh: nextQueued.forceFresh }
+          )
+          .then((res: { jobId: string }) => {
+            setActiveJobId(res.jobId);
+          })
+          .catch((err: any) => {
+            setIsExporting(false);
+            setRenderProgress({
+              jobId: 'batch-err',
+              progress: 0,
+              status: 'failed',
+              error: err?.message || 'Batch 9:16 export failed',
+            });
+          });
+        return;
+      }
+
+      if (payload.status === 'cancelled' || payload.status === 'failed') {
+        batchQueueRef.current = null;
+      }
+
       setRenderProgress(payload);
       if (payload.status === 'completed' || payload.status === 'failed' || payload.status === 'cancelled') {
         setIsExporting(false);
@@ -143,7 +239,7 @@ export const ExportDialog: React.FC = () => {
   const handleSelectSaveLocation = async () => {
     const api = window.electronAPI;
     if (!api) return;
-    const selected = await api.selectSavePath(defaultFileName);
+    const selected = await api.selectSavePath(effectiveDefaultFileName);
     if (selected) {
       setOutputPath(selected);
       setExportedFilePath(selected);
@@ -165,10 +261,27 @@ export const ExportDialog: React.FC = () => {
 
     let targetPath = outputPath;
     if (!targetPath) {
-      const selected = await api.selectSavePath(defaultFileName);
+      const selected = await api.selectSavePath(effectiveDefaultFileName);
       if (!selected) return;
       targetPath = selected;
       setOutputPath(selected);
+    }
+
+    if (alsoExportShorts && config.aspectRatio !== '9:16') {
+      const shortsPath = targetPath.replace(/\.mp4$/i, '') + '_Shorts_9x16.mp4';
+      const shortsConfig: VideoTemplateConfig = {
+        ...config,
+        aspectRatio: '9:16',
+        textScaleMultiplier: Math.max(config.textScaleMultiplier ?? 1.0, 1.35),
+      };
+      batchQueueRef.current = {
+        config: shortsConfig,
+        totalFrames: calcDurationFramesForConfig(shortsConfig, ayahs),
+        outputPath: shortsPath,
+        forceFresh,
+      };
+    } else {
+      batchQueueRef.current = null;
     }
 
     setExportedFilePath(targetPath);
@@ -248,9 +361,9 @@ export const ExportDialog: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in select-none">
-      <div className="bg-gray-900 border border-gray-800 rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col">
+      <div className="bg-gray-900 border border-gray-800 rounded-3xl w-full max-w-lg max-h-[90vh] shadow-2xl overflow-hidden flex flex-col">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-800/80 bg-gray-950/40">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-800/80 bg-gray-950/40 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400">
               <Film className="w-5 h-5" />
@@ -273,7 +386,7 @@ export const ExportDialog: React.FC = () => {
         </div>
 
         {/* Modal Content */}
-        <div className="p-6 space-y-6">
+        <div className="p-6 space-y-5 overflow-y-auto custom-scrollbar flex-1 min-h-0">
           {/* Resolution & FPS */}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
@@ -304,12 +417,84 @@ export const ExportDialog: React.FC = () => {
             </div>
           </div>
 
-          {/* Export File Name Preview */}
+          {/* Quality & Hardware Acceleration */}
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-gray-400">Encoding Quality</label>
+              <select
+                disabled={isExporting}
+                value={config.exportQuality || 'balanced'}
+                onChange={(e) =>
+                  updateConfig({ exportQuality: e.target.value as ExportQualityPreset })
+                }
+                className="w-full bg-gray-950 border border-gray-800 rounded-xl px-3 py-2 text-white text-xs disabled:opacity-50"
+              >
+                <option value="fast">Fast Draft (Smallest / Quickest)</option>
+                <option value="balanced">Balanced Studio (Recommended)</option>
+                <option value="master">Master Archival (High CRF Software)</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-gray-400">Hardware Encoder</label>
+              <button
+                type="button"
+                disabled={isExporting || (config.exportQuality || 'balanced') === 'master'}
+                onClick={() =>
+                  updateConfig({ useHardwareEncoder: config.useHardwareEncoder === false })
+                }
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-medium transition disabled:opacity-50 ${
+                  config.useHardwareEncoder !== false &&
+                  (config.exportQuality || 'balanced') !== 'master'
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-gray-950 border-gray-800 text-gray-400'
+                }`}
+                title="Uses VideoToolbox / GPU encoder when supported (Master Archival uses software CRF)"
+              >
+                <span className="flex items-center gap-1.5 truncate">
+                  <Cpu className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {(config.exportQuality || 'balanced') === 'master'
+                      ? 'Software CRF'
+                      : config.useHardwareEncoder !== false
+                      ? 'GPU Auto (VideoToolbox)'
+                      : 'Software x264'}
+                  </span>
+                </span>
+                <span className="text-[10px] font-mono uppercase">
+                  {config.useHardwareEncoder !== false &&
+                  (config.exportQuality || 'balanced') !== 'master'
+                    ? 'ON'
+                    : 'OFF'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {config.aspectRatio !== '9:16' && (
+            <label className="flex items-center justify-between p-3 rounded-xl bg-gray-950/90 border border-gray-800 cursor-pointer hover:border-amber-500/40 transition">
+              <span className="flex items-center gap-2 text-xs text-gray-200 font-medium">
+                <Smartphone className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>Also export 9:16 Vertical (Shorts / Reels) right after</span>
+              </span>
+              <input
+                type="checkbox"
+                disabled={isExporting}
+                checked={alsoExportShorts}
+                onChange={(e) => setAlsoExportShorts(e.target.checked)}
+                className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+              />
+            </label>
+          )}
+
+          {/* Export File Name Preview / Override */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-gray-400">Export File Name</label>
               <span className="text-[10px] text-amber-400/90 font-mono">
-                {translationBookName
+                {config.recitationMode === 'salat-jammat'
+                  ? 'Reciter • Salat Jama\'ah • Segments'
+                  : translationBookName
                   ? reciter?.style
                     ? 'Reciter • Style • Surah • Ayahs • Translation'
                     : 'Reciter • Surah • Ayahs • Translation'
@@ -318,10 +503,25 @@ export const ExportDialog: React.FC = () => {
                   : 'Reciter • Surah • Ayahs'}
               </span>
             </div>
-            <div className="p-3 rounded-xl bg-gray-950 border border-gray-800 flex items-center justify-between gap-2 shadow-inner">
-              <span className="text-xs font-mono font-medium text-amber-300 truncate" title={defaultFileName}>
-                {defaultFileName}
-              </span>
+            <div className="px-3 py-2 rounded-xl bg-gray-950 border border-gray-800 flex items-center justify-between gap-2 shadow-inner">
+              <input
+                type="text"
+                disabled={isExporting}
+                value={config.customExportFileName ?? ''}
+                placeholder={defaultFileName}
+                onChange={(e) => updateConfig({ customExportFileName: e.target.value })}
+                className="flex-1 bg-transparent text-xs font-mono font-medium text-amber-300 placeholder:text-amber-300/75 focus:outline-none truncate disabled:opacity-50"
+              />
+              {Boolean(config.customExportFileName) && !isExporting && (
+                <button
+                  type="button"
+                  onClick={() => updateConfig({ customExportFileName: undefined })}
+                  className="text-[10px] text-gray-400 hover:text-white px-1.5 py-0.5 rounded bg-gray-900"
+                  title="Reset to automatic template name"
+                >
+                  Auto
+                </button>
+              )}
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 uppercase flex-shrink-0 font-semibold">
                 MP4
               </span>

@@ -2,7 +2,18 @@ import React, { useMemo } from 'react';
 import { useStudioStore, WorkspaceMode } from '../../store/studio-store';
 import { getSurahByNumber } from '../../../shared/surahs';
 import { getSurahNameLocalized } from '../../../shared/surah-localization';
-import { Film, Sparkles, Youtube, Video, HelpCircle, Search } from 'lucide-react';
+import {
+  Film,
+  Sparkles,
+  Youtube,
+  Video,
+  HelpCircle,
+  Search,
+  Undo2,
+  Redo2,
+  Save,
+  FolderOpen,
+} from 'lucide-react';
 
 export const Header: React.FC = () => {
   const {
@@ -13,6 +24,12 @@ export const Header: React.FC = () => {
     setWorkspaceMode,
     setHelpModalOpen,
     setCommandPaletteOpen,
+    canUndo,
+    canRedo,
+    undoConfig,
+    redoConfig,
+    saveProjectToFile,
+    openProjectFromFile,
   } = useStudioStore();
 
   const currentSurah = getSurahByNumber(config.surahNumber);
@@ -105,6 +122,45 @@ export const Header: React.FC = () => {
           <span className="text-[11px] text-gray-300 font-medium truncate max-w-[190px]">
             {localizedSurahName !== currentSurah.nameTransliterated ? localizedSurahName : currentSurah.nameTransliterated} ({config.fromAyah}–{config.toAyah})
           </span>
+        </div>
+
+        {/* Undo / Redo & Save / Open Project */}
+        <div className="hidden lg:flex items-center gap-1 p-0.5 rounded-lg bg-gray-900/80 border border-gray-800">
+          <button
+            type="button"
+            disabled={!canUndo}
+            onClick={undoConfig}
+            className="p-1 rounded-md text-gray-400 hover:text-white hover:bg-gray-800 transition disabled:opacity-35 disabled:pointer-events-none"
+            title="Undo (Cmd/Ctrl+Z)"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!canRedo}
+            onClick={redoConfig}
+            className="p-1 rounded-md text-gray-400 hover:text-white hover:bg-gray-800 transition disabled:opacity-35 disabled:pointer-events-none"
+            title="Redo (Cmd/Ctrl+Shift+Z)"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
+          <div className="h-3.5 w-[1px] bg-gray-800 mx-0.5" />
+          <button
+            type="button"
+            onClick={() => openProjectFromFile()}
+            className="p-1 rounded-md text-gray-400 hover:text-amber-300 hover:bg-gray-800 transition"
+            title="Open Studio Project (.qvc) (Cmd/Ctrl+O)"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => saveProjectToFile()}
+            className="p-1 rounded-md text-gray-400 hover:text-amber-300 hover:bg-gray-800 transition"
+            title="Save Studio Project (.qvc) (Cmd/Ctrl+S)"
+          >
+            <Save className="w-3.5 h-3.5" />
+          </button>
         </div>
 
         {/* Quick Jump Command Palette Trigger */}

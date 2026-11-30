@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState, useLayoutEffect, useEffect, useCallba
 import { Player, PlayerRef } from '@remotion/player';
 import { QuranVideo } from '../../remotion/compositions/QuranVideo';
 import { useStudioStore } from '../store/studio-store';
-import { QuranVideoCompositionProps } from '../../shared/types';
+import { QuranVideoCompositionProps, AudioWaveformEnvelope } from '../../shared/types';
 import { Loader2, ShieldCheck, ShieldAlert, Maximize2, Smartphone, Monitor, Square, Radio, Sparkles } from 'lucide-react';
 import { StudioTimeline } from './timeline/StudioTimeline';
 import { isSalatJammatManifest } from '../../shared/types';
@@ -30,6 +30,46 @@ export const LivePreview: React.FC = () => {
   const playerRef = useRef<PlayerRef | null>(null);
   const currentFrameRef = useRef<number>(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullAudioWaveformEnvelope, setFullAudioWaveformEnvelope] =
+    useState<AudioWaveformEnvelope | undefined>(undefined);
+
+  const effectiveAudioPath =
+    config.useRecitationVideoAudio && config.recitationVideoPath
+      ? config.recitationVideoPath
+      : config.customAudioPath;
+
+  const isFullAudioMode = Boolean(
+    effectiveAudioPath &&
+      (config.recitationAudioMode === 'full-surah-file' ||
+        config.hasCustomTimestamp ||
+        (config.useRecitationVideoAudio && Boolean(config.recitationVideoPath)))
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!config.showWaveform || !isFullAudioMode || !effectiveAudioPath) {
+      setFullAudioWaveformEnvelope(undefined);
+      return;
+    }
+
+    const api = (window as any).electronAPI;
+    if (!api?.getAudioWaveformEnvelope) return;
+
+    api
+      .getAudioWaveformEnvelope(effectiveAudioPath)
+      .then((env: AudioWaveformEnvelope | null) => {
+        if (!cancelled) {
+          setFullAudioWaveformEnvelope(env || undefined);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFullAudioWaveformEnvelope(undefined);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [config.showWaveform, isFullAudioMode, effectiveAudioPath]);
 
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
     width: 0,
@@ -106,8 +146,9 @@ export const LivePreview: React.FC = () => {
       ayahs,
       totalDurationInFrames,
       reciterInfo: reciters[config.reciterIndex],
+      fullAudioWaveformEnvelope,
     };
-  }, [config, ayahs, totalDurationInFrames, reciters]);
+  }, [config, ayahs, totalDurationInFrames, reciters, fullAudioWaveformEnvelope]);
 
   const { compWidth, compHeight } = useMemo(() => {
     if (config.aspectRatio === '9:16') {
@@ -205,9 +246,9 @@ export const LivePreview: React.FC = () => {
           };
         }
         return {
-          label: ayah.ayah === 0 ? 'Bismillah' : `Verse ${ayah.ayah}`,
-          tab: 'typography' as const,
-          sectionId: `ayah-override-${ayah.surah}-${ayah.ayah}`,
+          label: ayah.ayah === -1 ? "Ta'awwudh" : ayah.ayah === 0 ? 'Bismillah' : `Verse ${ayah.ayah}`,
+          tab: ayah.ayah <= 0 ? ('scripture' as const) : ('typography' as const),
+          sectionId: ayah.ayah <= 0 ? 'scripture-bismillah-opening' : `ayah-override-${ayah.surah}-${ayah.ayah}`,
         };
       }
       cursor = end;
@@ -301,25 +342,27 @@ export const LivePreview: React.FC = () => {
             })}
           </div>
 
-          {/* Social Media Safe Zone Button (Highlight when in 9:16) */}
-          {config.aspectRatio === '9:16' && (
-            <button
-              onClick={toggleSafeZoneOverlay}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
-                isSafeZoneOverlayEnabled
-                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-sm'
-                  : 'bg-gray-900/80 text-gray-400 border-gray-800 hover:text-gray-200'
-              }`}
-              title="Toggle TikTok / Shorts / Reels UI Safe Zone overlay"
-            >
-              {isSafeZoneOverlayEnabled ? (
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-              ) : (
-                <ShieldAlert className="w-3.5 h-3.5 text-gray-400" />
-              )}
-              <span>Safe Zone Guide</span>
-            </button>
-          )}
+          {/* Broadcast / Social Media Safe Zone Button */}
+          <button
+            onClick={toggleSafeZoneOverlay}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+              isSafeZoneOverlayEnabled
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-sm'
+                : 'bg-gray-900/80 text-gray-400 border-gray-800 hover:text-gray-200'
+            }`}
+            title={
+              config.aspectRatio === '9:16'
+                ? 'Toggle TikTok / Shorts / Reels UI Safe Zone overlay'
+                : 'Toggle Broadcast Action-Safe / Title-Safe Guide'
+            }
+          >
+            {isSafeZoneOverlayEnabled ? (
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <ShieldAlert className="w-3.5 h-3.5 text-gray-400" />
+            )}
+            <span>Safe Zone Guide</span>
+          </button>
         </div>
 
         {/* Canvas Actions & Live Status */}
@@ -417,8 +460,8 @@ export const LivePreview: React.FC = () => {
             </div>
           )}
 
-          {/* Social Media Safe Zone Overlay (9:16 Shorts / Reels / TikTok) */}
-          {config.aspectRatio === '9:16' && isSafeZoneOverlayEnabled && (
+          {/* Safe Zone Overlays */}
+          {isSafeZoneOverlayEnabled && config.aspectRatio === '9:16' && (
             <div className="absolute inset-0 pointer-events-none z-30 flex flex-col justify-between">
               {/* Top Header Blocked Zone (Search, Sounds) */}
               <div className="h-[14%] bg-red-500/15 border-b border-dashed border-red-500/40 p-2 flex items-start justify-center">
@@ -447,6 +490,25 @@ export const LivePreview: React.FC = () => {
                 <span className="text-[10px] font-mono text-red-300 bg-red-950/80 px-2 py-0.5 rounded border border-red-500/30">
                   ⚠️ Blocked by Caption, Handle & Audio Bar
                 </span>
+              </div>
+            </div>
+          )}
+
+          {isSafeZoneOverlayEnabled && config.aspectRatio !== '9:16' && (
+            <div className="absolute inset-0 pointer-events-none z-30">
+              {/* Outer 5% Action-Safe Box */}
+              <div className="absolute inset-[5%] border border-dashed border-amber-400/50 rounded-lg">
+                <span className="absolute top-1 left-2 text-[9px] font-mono text-amber-300 bg-black/70 px-1.5 py-0.5 rounded">
+                  Action Safe (90%)
+                </span>
+              </div>
+              {/* Inner 10% Title-Safe Box + Subtle Center Crosshair */}
+              <div className="absolute inset-[10%] border border-dashed border-emerald-400/60 rounded-lg flex items-center justify-center">
+                <span className="absolute top-1 left-2 text-[9px] font-mono text-emerald-300 bg-black/70 px-1.5 py-0.5 rounded">
+                  Title Safe (80%)
+                </span>
+                <div className="w-5 h-[1px] bg-emerald-400/40" />
+                <div className="h-5 w-[1px] bg-emerald-400/40 -ml-[10.5px]" />
               </div>
             </div>
           )}

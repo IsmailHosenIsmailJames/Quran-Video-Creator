@@ -6,8 +6,16 @@ import {
   FONT_OPTIONS,
   TEXT_ANIMATION_IN_OPTIONS,
   TEXT_ANIMATION_OUT_OPTIONS,
+  TYPOGRAPHY_LOOK_PRESETS,
 } from '../../../shared/constants';
-import { ScriptBlockType, TextAnimationIn, TextAnimationOut } from '../../../shared/types';
+import {
+  ScriptBlockType,
+  TextAnimationIn,
+  TextAnimationOut,
+  ArabicHighlightStyle,
+  AyahEndMarkerStyle,
+  ArabicShadowStrength,
+} from '../../../shared/types';
 import { computeAdaptiveFontSizes } from '../../../shared/typography-utils';
 import {
   SUPPORTED_LOCALIZATION_LANGUAGES,
@@ -136,9 +144,15 @@ export const TypographyTab: React.FC = () => {
             (override.animationOut !== undefined && override.animationOut !== 'inherit'))
       );
 
+      if (ayah.isInterstitial) return false;
       if (showCustomizedOnly && !hasOverride) return false;
       if (!q) return true;
-      const label = ayah.ayah === 0 ? 'bismillah 0' : `verse ayah ${ayah.ayah} ${ayah.surah}:${ayah.ayah}`;
+      const label =
+        ayah.ayah === -1
+          ? "taawwudh auzu -1"
+          : ayah.ayah === 0
+          ? 'bismillah 0'
+          : `verse ayah ${ayah.ayah} ${ayah.surah}:${ayah.ayah}`;
       return label.includes(q);
     });
   }, [ayahs, ayahSearchQuery, showCustomizedOnly, config.ayahFontOverrides]);
@@ -189,12 +203,48 @@ export const TypographyTab: React.FC = () => {
           <AccordionSection
             id="arabic-font-family"
             title="Arabic Font, Scale & Karaoke Colors"
-            subtitle="Quranic typeface, auto-fit sizing, and active word highlight"
-            keywords="arabic font family quran size line spacing karaoke active color glow neon scale mobile auto fit"
+            subtitle="Quranic typeface, look presets, highlight modes, and verse markers"
+            keywords="arabic font family quran size line spacing karaoke active color glow neon tint dim underline scale shadow scrim medallion ayah marker waqf preset"
             icon={Type}
             searchQuery={searchFilterQuery}
             defaultOpen={true}
           >
+            {/* 1-Click Typography & Highlight Presets */}
+            <div className="space-y-1.5">
+              <label className="text-xs text-gray-400">Quick Look Presets</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {TYPOGRAPHY_LOOK_PRESETS.map((preset) => {
+                  const currentHighlight =
+                    config.arabicHighlightStyle || (config.arabicActiveGlow === false ? 'tint' : 'glow');
+                  const isActive =
+                    preset.config.arabicHighlightStyle === currentHighlight &&
+                    preset.config.arabicActiveColor?.toLowerCase() ===
+                      (config.arabicActiveColor || '#FBBF24').toLowerCase() &&
+                    (preset.config.ayahEndMarkerStyle || 'ornate') ===
+                      (config.ayahEndMarkerStyle || 'ornate');
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => updateConfig(preset.config)}
+                      title={preset.description}
+                      className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left transition ${
+                        isActive
+                          ? 'bg-amber-500/15 border-amber-500/60 text-amber-200'
+                          : 'bg-gray-950/90 border-gray-800 text-gray-300 hover:border-gray-700 hover:text-white'
+                      }`}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/25"
+                        style={{ backgroundColor: preset.accentColor }}
+                      />
+                      <span className="text-[11px] font-semibold truncate">{preset.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Font Family Selection */}
             <div className="space-y-1.5">
               <label className="text-xs text-gray-400">Quran Font Family</label>
@@ -367,18 +417,186 @@ export const TypographyTab: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-gray-950/80 border border-gray-800/80">
-                <span className="text-xs text-gray-200 flex items-center gap-1.5 font-medium">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                  Active Word Neon Glow
-                </span>
-                <input
-                  type="checkbox"
-                  checked={config.arabicActiveGlow !== false}
-                  onChange={(e) => updateConfig({ arabicActiveGlow: e.target.checked })}
-                  className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
-                />
+              {/* Word Highlight Mode */}
+              <div className="space-y-1.5">
+                <label className="text-xs text-gray-400 block">Word Highlight Style</label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'glow', label: 'Glow' },
+                      { id: 'tint', label: 'Soft Tint' },
+                      { id: 'focus-dim', label: 'Focus Dim' },
+                      { id: 'underline', label: 'Underline' },
+                    ] as Array<{ id: ArabicHighlightStyle; label: string }>
+                  ).map((item) => {
+                    const currentStyle =
+                      config.arabicHighlightStyle ||
+                      (config.arabicActiveGlow === false ? 'tint' : 'glow');
+                    const isSelected = currentStyle === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() =>
+                          updateConfig({
+                            arabicHighlightStyle: item.id,
+                            arabicActiveGlow: item.id === 'glow',
+                          })
+                        }
+                        className={`py-1.5 px-1.5 rounded-xl border text-[11px] font-semibold transition ${
+                          isSelected
+                            ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                            : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
+
+              {/* Verse End Marker Style */}
+              <div className="space-y-1.5">
+                <label className="text-xs text-gray-400 block">Verse End Number Style</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'ornate', label: 'Ornate (۝١)' },
+                      { id: 'plain', label: 'Plain Digit (١)' },
+                      { id: 'hidden', label: 'Hidden Clean' },
+                    ] as Array<{ id: AyahEndMarkerStyle; label: string }>
+                  ).map((item) => {
+                    const isSelected = (config.ayahEndMarkerStyle || 'ornate') === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => updateConfig({ ayahEndMarkerStyle: item.id })}
+                        className={`py-1.5 px-2 rounded-xl border text-[11px] font-semibold transition ${
+                          isSelected
+                            ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                            : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Shadow Depth & Optional Active Scale */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs text-gray-400 block">Edge Shadow Depth</label>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'soft', label: 'Soft' },
+                        { id: 'crisp', label: 'Crisp' },
+                        { id: 'deep', label: 'Deep' },
+                      ] as Array<{ id: ArabicShadowStrength; label: string }>
+                    ).map((s) => {
+                      const active = (config.arabicShadowStrength || 'crisp') === s.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => updateConfig({ arabicShadowStrength: s.id })}
+                          className={`py-1.5 rounded-lg border text-[10px] font-semibold transition ${
+                            active
+                              ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                              : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+                          }`}
+                        >
+                          {s.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-gray-400">Active Scale</span>
+                    <span className="text-amber-400 font-mono text-[11px]">
+                      {(config.arabicActiveScale ?? 1.05) <= 1.002
+                        ? 'None'
+                        : `${(config.arabicActiveScale ?? 1.05).toFixed(2)}x`}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1.0}
+                    max={1.12}
+                    step={0.01}
+                    value={config.arabicActiveScale ?? 1.05}
+                    onChange={(e) => updateConfig({ arabicActiveScale: Number(e.target.value) })}
+                    className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-800 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              {isProMode && (
+                <div className="p-3 rounded-xl bg-gray-950/70 border border-gray-800/80 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-gray-400">Highlight Fade</span>
+                        <span className="text-amber-400 font-mono">{config.arabicHighlightTransitionMs ?? 110}ms</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={280}
+                        step={10}
+                        value={config.arabicHighlightTransitionMs ?? 110}
+                        onChange={(e) =>
+                          updateConfig({ arabicHighlightTransitionMs: Number(e.target.value) })
+                        }
+                        className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-800 rounded-lg"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-gray-400">Pause Gap Bridge</span>
+                        <span className="text-amber-400 font-mono">{config.arabicPauseBridgeMs ?? 650}ms</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1200}
+                        step={50}
+                        value={config.arabicPauseBridgeMs ?? 650}
+                        onChange={(e) =>
+                          updateConfig({ arabicPauseBridgeMs: Number(e.target.value) })
+                        }
+                        className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-800 rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-gray-400">Script Readability Scrim (Behind Text)</span>
+                      <span className="text-amber-400 font-mono">
+                        {Math.round((config.arabicTextScrim ?? 0) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={0.55}
+                      step={0.05}
+                      value={config.arabicTextScrim ?? 0}
+                      onChange={(e) => updateConfig({ arabicTextScrim: Number(e.target.value) })}
+                      className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-800 rounded-lg"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </AccordionSection>
 
@@ -1187,8 +1405,9 @@ export const TypographyTab: React.FC = () => {
                         : 'No verses match your filter.'}
                     </div>
                   ) : (
-                    filteredAyahs.map((ayah) => {
-                      const isBismillah = ayah.ayah === 0;
+                    filteredAyahs.map((ayah, index) => {
+                      const isTaawwudh = !ayah.isInterstitial && ayah.ayah === -1;
+                      const isBismillah = !ayah.isInterstitial && ayah.ayah === 0;
                       const overrideKey = `${ayah.surah}:${ayah.ayah}`;
                       const override = config.ayahFontOverrides?.[overrideKey];
                       const hasOverride = Boolean(
@@ -1214,7 +1433,7 @@ export const TypographyTab: React.FC = () => {
 
                       return (
                         <div
-                          key={overrideKey}
+                          key={`${overrideKey}_${index}`}
                           id={`ayah-override-${ayah.surah}-${ayah.ayah}`}
                           className={`p-3 rounded-xl border text-xs transition-all ${
                             hasOverride
@@ -1225,7 +1444,7 @@ export const TypographyTab: React.FC = () => {
                           <div className="flex items-center justify-between pb-2 mb-2 border-b border-gray-800/50">
                             <div className="flex items-center gap-2">
                               <span className="font-bold text-white">
-                                {isBismillah ? 'Bismillah' : `Verse ${ayah.ayah}`}
+                                {isTaawwudh ? "Ta'awwudh" : isBismillah ? 'Bismillah' : `Verse ${ayah.ayah}`}
                               </span>
                               <span className="text-[10px] text-gray-500 font-mono">
                                 {ayah.words?.length || 0}w • {(ayah.durationInFrames / (config.fps || 30)).toFixed(1)}s

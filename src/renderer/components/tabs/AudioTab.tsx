@@ -30,6 +30,7 @@ import {
 import { WaveformType, isSalatJammatManifest } from '../../../shared/types';
 import { formatDurationMs } from '../../../shared/custom-timestamp-utils';
 import { getMediaUrl } from '../../../shared/media-url';
+import { PreambleOpeningSection } from '../PreambleOpeningSection';
 
 interface WaveformStyleOption {
   id: WaveformType;
@@ -561,6 +562,19 @@ export const AudioTab: React.FC = () => {
         </div>
       </AccordionSection>
 
+      {/* 1b. Ta'awwudh & Bismillah Opening Audio */}
+      <AccordionSection
+        id="audio-preamble"
+        title="Ta'awwudh & Bismillah Opening Audio"
+        subtitle="Select Qari or custom audio for A'uzu Billah & Bismillah (auto-synced length)"
+        keywords="bismillah taawwudh auzu billah istiadha basmala custom audio qari opening animation"
+        icon={Sparkles}
+        searchQuery={searchFilterQuery}
+        defaultOpen={Boolean(config.customAudioPath || config.includeTaawwudh || config.bismillahAudioSource === 'custom-audio' || config.bismillahAudioSource === 'specific-qari')}
+      >
+        <PreambleOpeningSection mode="audio-only" />
+      </AccordionSection>
+
       {/* 2. Optional AI Word Timestamps & Salat Jama'ah Alignment */}
       <AccordionSection
         id="audio-ai-alignment"
@@ -807,21 +821,45 @@ export const AudioTab: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-gray-950/60 border border-gray-800 text-[11px] text-gray-400">
-                <span className="flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                  Basmala:
-                  <span className={customTimestamp.preamble?.has_basmala ? 'text-emerald-400 font-medium' : 'text-gray-500'}>
-                    {customTimestamp.preamble?.has_basmala
-                      ? `Included (${((customTimestamp.preamble.basmala?.duration_ms || 0) / 1000).toFixed(2)}s)`
-                      : 'None in recording'}
+              <div className="p-3 rounded-lg bg-gray-950/60 border border-gray-800 text-[11px] text-gray-400 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-medium text-gray-300">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Detected Opening Preambles</span>
                   </span>
-                </span>
-                {customTimestampPath && (
-                  <span className="text-[10px] text-gray-500 font-mono truncate max-w-[130px]" title={customTimestampPath}>
-                    {customTimestampPath.split(/[/\\]/).pop()}
-                  </span>
-                )}
+                  {customTimestampPath && (
+                    <span className="text-[10px] text-gray-500 font-mono truncate max-w-[130px]" title={customTimestampPath}>
+                      {customTimestampPath.split(/[/\\]/).pop()}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px]">
+                  <div className="px-2.5 py-1.5 rounded-md bg-gray-900/80 border border-gray-800/80 flex items-center justify-between">
+                    <span className="text-gray-400">Ta&apos;awwudh:</span>
+                    <span className={customTimestamp.preamble?.has_istiadha ? 'text-emerald-400 font-medium' : 'text-gray-500'}>
+                      {customTimestamp.preamble?.has_istiadha
+                        ? `${((customTimestamp.preamble.istiadha?.duration_ms || 0) / 1000).toFixed(2)}s${
+                            customTimestamp.preamble.istiadha?.words?.length
+                              ? ` • ${customTimestamp.preamble.istiadha.words.length}w sync`
+                              : ''
+                          }`
+                        : 'Not in audio'}
+                    </span>
+                  </div>
+                  <div className="px-2.5 py-1.5 rounded-md bg-gray-900/80 border border-gray-800/80 flex items-center justify-between">
+                    <span className="text-gray-400">Bismillah:</span>
+                    <span className={customTimestamp.preamble?.has_basmala ? 'text-emerald-400 font-medium' : 'text-gray-500'}>
+                      {customTimestamp.preamble?.has_basmala
+                        ? `${((customTimestamp.preamble.basmala?.duration_ms || 0) / 1000).toFixed(2)}s${
+                            customTimestamp.preamble.basmala?.words?.length
+                              ? ` • ${customTimestamp.preamble.basmala.words.length}w sync`
+                              : ''
+                          }`
+                        : 'Not in audio'}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           )
