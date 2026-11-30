@@ -15,6 +15,7 @@ import { QuranVideoCompositionProps, AyahSequenceData, TransitionType } from '..
 import { BackgroundLayer } from './BackgroundLayer';
 import { WaveformLayer } from './WaveformLayer';
 import { TypographyLayer } from './TypographyLayer';
+import { PreambleAnimationLayer } from './PreambleAnimationLayer';
 import { BrandingLayer } from './BrandingLayer';
 import { ProgrammaticIntro } from './ProgrammaticIntro';
 import { ProgrammaticOutro } from './ProgrammaticOutro';
@@ -113,6 +114,7 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
   totalDurationInFrames,
   reciterInfo,
   mediaServerPort,
+  fullAudioWaveformEnvelope,
 }) => {
   if (typeof window !== 'undefined' && mediaServerPort) {
     (window as any).__MEDIA_SERVER_PORT__ = mediaServerPort;
@@ -183,14 +185,19 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
       (config.useRecitationVideoAudio && Boolean(config.recitationVideoPath)))
   );
 
+  // Separate preamble frames (e.g. Ta'awwudh and/or Bismillah with their own audio files)
+  const separatePreambleFrames = (ayahs || []).reduce((sum, item) => {
+    return item.isSeparatePreambleAudio ? sum + Math.max(1, item.durationInFrames) : sum;
+  }, 0);
+
   let fullAudioStartFromFrame = 0;
   if (isFullAudioMode && ayahs && ayahs.length > 0) {
-    const firstAyah = ayahs[0];
-    const offsetMs = firstAyah.audioStartMs || 0;
+    const firstMainAyah = ayahs.find((a) => !a.isSeparatePreambleAudio) || ayahs[0];
+    const offsetMs = firstMainAyah.audioStartMs || 0;
     const speed = config.recitationSpeed || 1.0;
-    // When starting from the first verse of the sequence (or Bismillah ayah 0), do not skip opening frames
-    const isBeginning = firstAyah.ayah === 0 || firstAyah.ayah === 1;
-    if (isBeginning && (config.fromAyah === 1 || !firstAyah.audioStartMs)) {
+    // When starting from the first verse of the main recording (or embedded Bismillah/Istiadha), do not skip opening frames
+    const isBeginning = firstMainAyah.ayah === -1 || firstMainAyah.ayah === 0 || firstMainAyah.ayah === 1;
+    if (isBeginning && (config.fromAyah === 1 || !firstMainAyah.audioStartMs)) {
       fullAudioStartFromFrame = 0;
     } else {
       fullAudioStartFromFrame = Math.max(0, Math.round((offsetMs / 1000) * config.fps * speed));
@@ -368,59 +375,82 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
             recitationVideoStartFromFrame={fullAudioStartFromFrame}
           />
 
-          {/* Continuous Recitation Audio Track across full scripture timeline (Single MP3 Mode or Recitation Video Audio) */}
+          {/* Continuous Recitation Audio Track across main scripture timeline (delayed past any separate Ta'awwudh/Bismillah) */}
           {isFullAudioMode && effectiveAudioPath && (
-            <Audio
-              src={getMediaUrl(effectiveAudioPath)}
-              startFrom={fullAudioStartFromFrame}
-              playbackRate={config.recitationSpeed || 1.0}
-            />
+            <Sequence
+              from={separatePreambleFrames}
+              durationInFrames={Math.max(1, scriptureDurationInFrames - separatePreambleFrames)}
+              name="Main Full Recitation Audio"
+            >
+              <Audio
+                src={getMediaUrl(effectiveAudioPath)}
+                startFrom={fullAudioStartFromFrame}
+                playbackRate={config.recitationSpeed || 1.0}
+              />
+            </Sequence>
           )}
 
-          {/* Audio-Reactive Waveform across Full Scripture Timeline */}
+          {/* Audio-Reactive Waveform across Main Full Scripture Timeline */}
           {isFullAudioMode && config.showWaveform && effectiveAudioPath && (
-            <WaveformLayer
-              audioUrl={effectiveAudioPath}
-              isFullAudioMode={true}
-              initialFrameOffset={fullAudioStartFromFrame}
-              type={config.waveformType}
-              color={config.waveformColor}
-              colorSecondary={config.waveformColorSecondary}
-              height={config.waveformHeight}
-              width={config.waveformWidth ?? 92}
-              amplitude={config.waveformAmplitude ?? 2.2}
-              positionY={config.waveformPositionY}
-              glow={config.waveformGlow ?? true}
-              glowIntensity={config.waveformGlowIntensity ?? 1.5}
-              fillArea={config.waveformFillArea ?? false}
-              barWidth={config.waveformBarWidth ?? 6}
-              sampleCount={config.waveformSampleCount ?? 64}
-              circularRadius={config.waveformCircularRadius ?? 130}
-              opacity={config.waveformOpacity ?? 0.9}
-            />
+            <Sequence
+              from={separatePreambleFrames}
+              durationInFrames={Math.max(1, scriptureDurationInFrames - separatePreambleFrames)}
+              name="Main Full Recitation Waveform"
+            >
+              <WaveformLayer
+                audioUrl={effectiveAudioPath}
+                isFullAudioMode={true}
+                waveformEnvelope={fullAudioWaveformEnvelope}
+                playbackRate={config.recitationSpeed || 1.0}
+                initialFrameOffset={fullAudioStartFromFrame}
+                type={config.waveformType}
+                color={config.waveformColor}
+                colorSecondary={config.waveformColorSecondary}
+                height={config.waveformHeight}
+                width={config.waveformWidth ?? 92}
+                amplitude={config.waveformAmplitude ?? 2.2}
+                positionY={config.waveformPositionY}
+                glow={config.waveformGlow ?? true}
+                glowIntensity={config.waveformGlowIntensity ?? 1.5}
+                fillArea={config.waveformFillArea ?? false}
+                barWidth={config.waveformBarWidth ?? 6}
+                sampleCount={config.waveformSampleCount ?? 64}
+                circularRadius={config.waveformCircularRadius ?? 130}
+                opacity={config.waveformOpacity ?? 0.9}
+              />
+            </Sequence>
           )}
 
           {/* Sequential Ayah Audio & Typography Display */}
           {ayahs && ayahs.length > 0 ? (
             <Series>
               {ayahs.map((ayahData: AyahSequenceData, index: number) => {
-                const audioSrc = !isFullAudioMode ? getMediaUrl(ayahData.audioUrl) : '';
+                const isPreamble = Boolean(
+                  !ayahData.isInterstitial &&
+                    (ayahData.preambleType || ayahData.ayah === -1 || ayahData.ayah === 0)
+                );
+                const useDedicatedPreambleAnim =
+                  isPreamble && (config.preambleAnimationStyle || 'calligraphy-reveal') !== 'classic-verse';
+                const shouldPlayItemAudio = !isFullAudioMode || Boolean(ayahData.isSeparatePreambleAudio);
+                const audioSrc = shouldPlayItemAudio && ayahData.audioUrl ? getMediaUrl(ayahData.audioUrl) : '';
+                const itemPlaybackRate =
+                  ayahData.preamblePlaybackRate ?? (isPreamble ? 1.0 : config.recitationSpeed || 1.0);
 
                 return (
                   <Series.Sequence
                     key={`${ayahData.surah}:${ayahData.ayah}_${index}`}
                     durationInFrames={Math.max(1, ayahData.durationInFrames)}
                   >
-                    {/* Per-Ayah Recitation Audio Track (Standard CDN Mode Only) */}
-                    {!isFullAudioMode && audioSrc && (
+                    {/* Per-Ayah or Separate Preamble Recitation Audio Track */}
+                    {shouldPlayItemAudio && audioSrc && (
                       <Audio
                         src={audioSrc}
-                        playbackRate={config.recitationSpeed || 1.0}
+                        playbackRate={itemPlaybackRate}
                       />
                     )}
 
-                    {/* Per-Ayah Waveform (Standard CDN Mode Only) */}
-                    {!isFullAudioMode && config.showWaveform && audioSrc && (
+                    {/* Per-Ayah or Separate Preamble Waveform */}
+                    {shouldPlayItemAudio && config.showWaveform && audioSrc && (
                       <WaveformLayer
                         audioUrl={audioSrc}
                         isFullAudioMode={false}
@@ -441,12 +471,20 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
                       />
                     )}
 
-                    {/* Layer 3: Typographic Hierarchy & Synchronized Karaoke */}
-                    <TypographyLayer
-                      config={config}
-                      ayahData={ayahData}
-                      fps={config.fps}
-                    />
+                    {/* Layer 3: Dedicated Ta'awwudh/Bismillah Animation OR Standard Ayah Typography */}
+                    {useDedicatedPreambleAnim ? (
+                      <PreambleAnimationLayer
+                        config={config}
+                        ayahData={ayahData}
+                        fps={config.fps}
+                      />
+                    ) : (
+                      <TypographyLayer
+                        config={config}
+                        ayahData={ayahData}
+                        fps={config.fps}
+                      />
+                    )}
                   </Series.Sequence>
                 );
               })}

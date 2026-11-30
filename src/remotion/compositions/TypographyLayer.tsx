@@ -1,7 +1,14 @@
 import React, { useMemo } from 'react';
 import { AbsoluteFill, useCurrentFrame, useVideoConfig, interpolate, Easing } from 'remotion';
 import { VideoTemplateConfig, AyahSequenceData, QuranWord, ScriptBlockType, TextAnimationIn, TextAnimationOut } from '../../shared/types';
-import { computeAdaptiveFontSizes, computeAyahChunks } from '../../shared/typography-utils';
+import {
+  computeAdaptiveFontSizes,
+  computeAyahChunks,
+  mixHexColors,
+  splitWordAndWaqf,
+  computeWordHighlightStrength,
+  getArabicShadowCss,
+} from '../../shared/typography-utils';
 import {
   getLocalizedHeader,
   getLanguageFontFamily,
@@ -466,16 +473,18 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
   const headerOpacity = Number((headerProgress * outValues.opacity).toFixed(4));
 
   const currentMs = (frame / fps) * 1000;
+  const pauseBridgeMs = config.arabicPauseBridgeMs ?? 650;
+  const highlightTransitionMs = config.arabicHighlightTransitionMs ?? 110;
 
   // Determine active word position based on current millisecond
   let activeSegment = ayahData.segments.find(
     (seg) => currentMs >= seg.startMs && currentMs <= seg.endMs
   );
 
-  // If in a micro-gap between segments (up to 650ms), bridge to previous segment
-  if (!activeSegment && ayahData.segments && ayahData.segments.length > 0) {
+  // If in a micro-gap between segments (up to pauseBridgeMs), bridge to previous segment
+  if (!activeSegment && pauseBridgeMs > 0 && ayahData.segments && ayahData.segments.length > 0) {
     const prevSeg = ayahData.segments
-      .filter((s) => s.endMs <= currentMs && currentMs - s.endMs <= 650)
+      .filter((s) => s.endMs <= currentMs && currentMs - s.endMs <= pauseBridgeMs)
       .pop();
     if (prevSeg) {
       activeSegment = prevSeg;
@@ -594,6 +603,29 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
   const primaryTranslationText = isChunked ? activeChunk.primaryTranslation : ayahData.primaryTranslation;
   const secondaryTranslationText = isChunked ? activeChunk.secondaryTranslation : ayahData.secondaryTranslation;
 
+  const baseArabicColor = config.arabicTextColor || '#FFFFFF';
+  const activeArabicColor = config.arabicActiveColor || '#FBBF24';
+  const highlightStyle =
+    config.arabicHighlightStyle || (config.arabicActiveGlow === false ? 'tint' : 'glow');
+  const useGlowEffect = highlightStyle === 'glow' && config.arabicActiveGlow !== false;
+  const targetActiveScale =
+    config.arabicActiveScale ?? (highlightStyle === 'glow' ? 1.05 : 1.0);
+  const endMarkerStyle = config.ayahEndMarkerStyle || 'ornate';
+  const textScrimOpacity = Math.max(0, Math.min(0.6, config.arabicTextScrim ?? 0));
+  const hasWordAlignment = Boolean(ayahData.segments && ayahData.segments.length > 0);
+  const lastAyahWordId = ayahData.words[ayahData.words.length - 1]?.id;
+  const lastSpokenWord = [...displayWords].reverse().find((dw) => !dw.isAyahEnd && dw.id !== lastAyahWordId);
+  const lastSpokenStrength = lastSpokenWord
+    ? computeWordHighlightStrength(
+        lastSpokenWord.word,
+        ayahData.segments,
+        currentMs,
+        activeWordIndex,
+        highlightTransitionMs
+      )
+    : 0;
+  const baseShadowCss = getArabicShadowCss(config.arabicShadowStrength, activeArabicColor, 0, false);
+
   const arabicBlock = (
     <div
       key="arabic"
@@ -602,7 +634,19 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
         maxWidth: `${maxContentPx}px`,
         margin: isSplit ? 'auto 0' : '0',
         textAlign: textAlignment,
-        padding: widthPercent > 88 ? '0 12px' : '0 24px',
+        padding:
+          textScrimOpacity > 0.01
+            ? widthPercent > 88
+              ? '10px 18px'
+              : '12px 28px'
+            : widthPercent > 88
+            ? '0 12px'
+            : '0 24px',
+        borderRadius: textScrimOpacity > 0.01 ? '24px' : undefined,
+        background:
+          textScrimOpacity > 0.01
+            ? `radial-gradient(ellipse at center, rgba(0,0,0,${textScrimOpacity}) 0%, rgba(0,0,0,${(textScrimOpacity * 0.55).toFixed(3)}) 68%, rgba(0,0,0,0) 100%)`
+            : undefined,
         boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
@@ -635,28 +679,181 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
         }}
       >
         {displayWords.map((w: QuranWord) => {
-          // Strip residual Presentation Forms-A ligature characters
-          const displayText = (w.text || '').replace(/[\uFD00-\uFDFF]/g, '').trim();
-          if (!displayText) return null;
+          const { wordBody, waqfMark } = splitWordAndWaqf(w);
+          if (!wordBody) return null;
 
-          const isActive = w.word === activeWordIndex;
+          const isAyahEndToken = Boolean(
+            w.isAyahEnd ||
+              (ayahData.ayah > 0 &&
+                w.id === lastAyahWordId &&
+                /^[٠-٩0-9\u06DF-\u06E1\uE000-\uF8FF]+$/.test(wordBody))
+          );
+
+          if (isAyahEndToken) {
+            if (endMarkerStyle === 'hidden') return null;
+
+            const medallionColor = mixHexColors(
+              baseArabicColor,
+              activeArabicColor,
+              lastSpokenStrength * 0.85
+            );
+            const medallionOpacity =
+              highlightStyle === 'focus-dim' && hasWordAlignment
+                ? Number((0.68 + 0.32 * lastSpokenStrength).toFixed(3))
+                : 0.95;
+
+            if (endMarkerStyle === 'ornate') {
+              const medallionShadow = getArabicShadowCss(
+                config.arabicShadowStrength,
+                activeArabicColor,
+                lastSpokenStrength * 0.65,
+                useGlowEffect
+              );
+              return (
+                <span
+                  key={w.id}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    position: 'relative',
+                    width: '0.94em',
+                    height: '0.94em',
+                    margin: '0 10px 0 6px',
+                    verticalAlign: 'middle',
+                    color: medallionColor,
+                    opacity: medallionOpacity,
+                    filter: `drop-shadow(${medallionShadow})`,
+                  }}
+                >
+                  <svg
+                    viewBox="0 0 64 64"
+                    width="100%"
+                    height="100%"
+                    style={{ position: 'absolute', inset: 0 }}
+                    aria-hidden="true"
+                  >
+                    <circle cx="32" cy="32" r="23" fill="none" stroke="currentColor" strokeWidth="2.4" opacity="0.88" />
+                    <circle cx="32" cy="32" r="18.5" fill="none" stroke="currentColor" strokeWidth="1" opacity="0.48" />
+                    <polygon points="32,2 36.5,9.5 27.5,9.5" fill="currentColor" opacity="0.85" />
+                    <polygon points="32,62 36.5,54.5 27.5,54.5" fill="currentColor" opacity="0.85" />
+                    <polygon points="2,32 9.5,27.5 9.5,36.5" fill="currentColor" opacity="0.85" />
+                    <polygon points="62,32 54.5,27.5 54.5,36.5" fill="currentColor" opacity="0.85" />
+                    <polygon points="10.5,10.5 18,12.5 12.5,18" fill="currentColor" opacity="0.72" />
+                    <polygon points="53.5,10.5 46,12.5 51.5,18" fill="currentColor" opacity="0.72" />
+                    <polygon points="10.5,53.5 18,51.5 12.5,46" fill="currentColor" opacity="0.72" />
+                    <polygon points="53.5,53.5 46,51.5 51.5,46" fill="currentColor" opacity="0.72" />
+                  </svg>
+                  <span
+                    style={{
+                      position: 'relative',
+                      fontFamily: "'Amiri', serif",
+                      fontSize:
+                        wordBody.length >= 3
+                          ? '0.31em'
+                          : wordBody.length === 2
+                          ? '0.37em'
+                          : '0.43em',
+                      fontWeight: 700,
+                      lineHeight: 1,
+                      direction: 'ltr',
+                      unicodeBidi: 'isolate',
+                    }}
+                  >
+                    {wordBody}
+                  </span>
+                </span>
+              );
+            }
+
+            return (
+              <span
+                key={w.id}
+                style={{
+                  display: 'inline-block',
+                  margin: '0 8px',
+                  color: medallionColor,
+                  opacity: medallionOpacity,
+                  textShadow: baseShadowCss,
+                }}
+              >
+                {wordBody}
+              </span>
+            );
+          }
+
+          const strength = hasWordAlignment
+            ? computeWordHighlightStrength(
+                w.word,
+                ayahData.segments,
+                currentMs,
+                activeWordIndex,
+                highlightTransitionMs
+              )
+            : 0;
+
+          const wordColor = mixHexColors(baseArabicColor, activeArabicColor, strength);
+          const wordScale = 1 + (targetActiveScale - 1) * strength;
+          const wordOpacity =
+            highlightStyle === 'focus-dim' && hasWordAlignment
+              ? Number((0.62 + 0.38 * strength).toFixed(3))
+              : 1;
+          const wordShadow = getArabicShadowCss(
+            config.arabicShadowStrength,
+            activeArabicColor,
+            strength,
+            useGlowEffect
+          );
+
           return (
             <span
               key={w.id}
               style={{
                 display: 'inline-block',
-                margin: '0 8px',
-                color: isActive ? config.arabicActiveColor : config.arabicTextColor,
-                transform: isActive ? 'scale(1.06)' : undefined,
+                position: 'relative',
+                whiteSpace: 'nowrap',
+                margin: waqfMark ? '0 8px 0 14px' : '0 8px',
+                color: wordColor,
+                opacity: wordOpacity,
+                transform: Math.abs(wordScale - 1) > 0.001 ? `scale(${wordScale.toFixed(4)})` : undefined,
                 transformOrigin: 'center baseline',
                 textRendering: 'geometricPrecision',
-                textShadow:
-                  isActive && config.arabicActiveGlow
-                    ? `0 0 25px ${config.arabicActiveColor}, 0 0 10px ${config.arabicActiveColor}`
-                    : '0 2px 10px rgba(0,0,0,0.6)',
+                textShadow: wordShadow,
               }}
             >
-              {displayText}
+              <span>{wordBody}</span>
+              {waqfMark && (
+                <span
+                  style={{
+                    display: 'inline-block',
+                    marginRight: '0.2em',
+                    marginLeft: '0.06em',
+                    fontSize: '0.84em',
+                    opacity: 0.92,
+                    color: baseArabicColor,
+                    textShadow: baseShadowCss,
+                  }}
+                >
+                  {waqfMark}
+                </span>
+              )}
+              {highlightStyle === 'underline' && strength > 0.05 && (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: waqfMark ? '18%' : '4%',
+                    right: '4%',
+                    bottom: '0.1em',
+                    height: '3px',
+                    borderRadius: '9999px',
+                    backgroundColor: activeArabicColor,
+                    opacity: strength,
+                    boxShadow: `0 0 8px ${activeArabicColor}AA`,
+                    pointerEvents: 'none',
+                  }}
+                />
+              )}
             </span>
           );
         })}

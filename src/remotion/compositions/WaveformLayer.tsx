@@ -1,13 +1,15 @@
-import React, { useId } from 'react';
-import { AbsoluteFill, useCurrentFrame } from 'remotion';
+import React, { useId, useMemo } from 'react';
+import { AbsoluteFill, useCurrentFrame, useVideoConfig } from 'remotion';
 import { useAudioData, visualizeAudioWaveform, createSmoothSvgPath } from '@remotion/media-utils';
 import { getMediaUrl } from '../../shared/media-url';
-import { WaveformType } from '../../shared/types';
+import { WaveformType, AudioWaveformEnvelope } from '../../shared/types';
 
 interface WaveformLayerProps {
   audioUrl?: string;
   initialFrameOffset?: number;
   isFullAudioMode?: boolean;
+  waveformEnvelope?: AudioWaveformEnvelope;
+  playbackRate?: number;
   type: WaveformType;
   color: string;
   colorSecondary?: string;
@@ -26,17 +28,82 @@ interface WaveformLayerProps {
 
 export function generateHarmonicSamples(
   effectiveFrame: number,
-  effectiveSampleCount: number
+  effectiveSampleCount: number,
+  fps: number = 30
 ): number[] {
+  const scaledFrame = effectiveFrame * (30 / Math.max(1, fps));
   return Array.from({ length: effectiveSampleCount }, (_, i) => {
     const norm = i / (effectiveSampleCount - 1);
     const bell = Math.sin(norm * Math.PI); // Taper ends gracefully to 0
-    const wave1 = Math.sin(norm * 14 + effectiveFrame * 0.14) * 0.45;
-    const wave2 = Math.cos(norm * 22 - effectiveFrame * 0.1) * 0.32;
-    const wave3 = Math.sin(norm * 8 + effectiveFrame * 0.06) * 0.38;
+    const wave1 = Math.sin(norm * 14 + scaledFrame * 0.14) * 0.45;
+    const wave2 = Math.cos(norm * 22 - scaledFrame * 0.1) * 0.32;
+    const wave3 = Math.sin(norm * 8 + scaledFrame * 0.06) * 0.38;
     // Vocal cadence modulation
-    const pulse = Math.abs(Math.sin(effectiveFrame * 0.08)) * 0.45 + 0.55;
+    const pulse = Math.abs(Math.sin(scaledFrame * 0.08)) * 0.45 + 0.55;
     return (wave1 + wave2 + wave3) * bell * pulse;
+  });
+}
+
+function decodeEnvelopeB64(b64: string): Float32Array {
+  try {
+    if (typeof atob === 'function') {
+      const bin = atob(b64);
+      const out = new Float32Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        out[i] = bin.charCodeAt(i) / 255;
+      }
+      return out;
+    }
+    const buf = Buffer.from(b64, 'base64');
+    const out = new Float32Array(buf.length);
+    for (let i = 0; i < buf.length; i++) {
+      out[i] = buf[i] / 255;
+    }
+    return out;
+  } catch {
+    return new Float32Array(0);
+  }
+}
+
+function generateEnvelopeSamples(
+  amplitudes: Float32Array,
+  sampleRateHz: number,
+  effectiveFrame: number,
+  fps: number,
+  sampleCount: number,
+  playbackRate: number
+): number[] {
+  if (amplitudes.length === 0) {
+    return generateHarmonicSamples(effectiveFrame, sampleCount, fps);
+  }
+  const timeSec = (effectiveFrame / Math.max(1, fps)) * playbackRate;
+  const halfWindowSec = 0.28;
+  const scaledFrame = effectiveFrame * (30 / Math.max(1, fps));
+
+  const readAmp = (sec: number) => {
+    if (sec <= 0) return amplitudes[0];
+    const idxFloat = sec * sampleRateHz;
+    if (idxFloat >= amplitudes.length - 1) return amplitudes[amplitudes.length - 1];
+    const i0 = Math.floor(idxFloat);
+    const frac = idxFloat - i0;
+    return amplitudes[i0] * (1 - frac) + amplitudes[i0 + 1] * frac;
+  };
+
+  return Array.from({ length: sampleCount }, (_, i) => {
+    const norm = i / (sampleCount - 1);
+    const bell = Math.sin(norm * Math.PI);
+    // Temporal window across [-halfWindowSec, +halfWindowSec] centered at playhead
+    const sampleSec = timeSec + (norm - 0.5) * 2 * halfWindowSec;
+    const localEnergy = readAmp(sampleSec);
+    const centerEnergy = readAmp(timeSec);
+    const energy = localEnergy * 0.65 + centerEnergy * 0.35;
+    // Polarity-alternating organic acoustic texture driven cleanly by actual vocal energy
+    const carrier =
+      Math.sin(norm * 18 + scaledFrame * 0.16) * 0.52 +
+      Math.cos(norm * 27 - scaledFrame * 0.11) * 0.34 +
+      0.14 * Math.sin(norm * 7 + scaledFrame * 0.08);
+    const silenceFloor = 0.025 * bell;
+    return (energy * carrier * bell + (energy > 0.08 ? 0 : silenceFloor)) * 1.1;
   });
 }
 
@@ -47,9 +114,10 @@ export function generateHarmonicSamples(
 const ShortClipAudioSampler: React.FC<{
   audioSrc: string;
   effectiveFrame: number;
+  fps: number;
   effectiveSampleCount: number;
   renderVisualizer: (samples: number[]) => React.ReactElement;
-}> = ({ audioSrc, effectiveFrame, effectiveSampleCount, renderVisualizer }) => {
+}> = ({ audioSrc, effectiveFrame, fps, effectiveSampleCount, renderVisualizer }) => {
   let audioData = null;
   try {
     audioData = useAudioData(audioSrc);
@@ -63,7 +131,7 @@ const ShortClipAudioSampler: React.FC<{
       samples = visualizeAudioWaveform({
         audioData,
         frame: effectiveFrame,
-        fps: 30,
+        fps,
         numberOfSamples: effectiveSampleCount,
         windowInSeconds: 0.1,
       });
@@ -75,7 +143,7 @@ const ShortClipAudioSampler: React.FC<{
   const hasAcousticEnergy = samples.length > 0 && samples.some((val) => Math.abs(val) > 0.005);
   const finalSamples = hasAcousticEnergy
     ? samples
-    : generateHarmonicSamples(effectiveFrame, effectiveSampleCount);
+    : generateHarmonicSamples(effectiveFrame, effectiveSampleCount, fps);
 
   return renderVisualizer(finalSamples);
 };
@@ -84,6 +152,8 @@ export const WaveformLayer: React.FC<WaveformLayerProps> = ({
   audioUrl,
   initialFrameOffset = 0,
   isFullAudioMode = false,
+  waveformEnvelope,
+  playbackRate = 1.0,
   type = 'smooth-wave',
   color = '#F59E0B',
   colorSecondary,
@@ -100,8 +170,14 @@ export const WaveformLayer: React.FC<WaveformLayerProps> = ({
   opacity = 0.9,
 }) => {
   const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
   const effectiveFrame = frame + (initialFrameOffset || 0);
   const gradId = useId().replace(/:/g, '');
+
+  const envelopeAmplitudes = useMemo(() => {
+    if (!waveformEnvelope?.amplitudesB64) return null;
+    return decodeEnvelopeB64(waveformEnvelope.amplitudesB64);
+  }, [waveformEnvelope?.amplitudesB64]);
 
   const resolvedAudioSrc = audioUrl ? getMediaUrl(audioUrl) : '';
   const secondaryColor = colorSecondary || color;
@@ -536,11 +612,21 @@ export const WaveformLayer: React.FC<WaveformLayerProps> = ({
 };
 
   // For continuous full-surah audio (e.g. 2-hour long files like Surah Al-Baqarah),
-  // NEVER invoke in-memory WebAudio decoding via useAudioData, because decoding 2 hours of stereo PCM
-  // requires > 2.76 GB of RAM, immediately triggering Chromium V8 out-of-memory crashes!
-  // Instead, use the high-performance vocal cadence harmonic engine with zero memory overhead.
+  // NEVER invoke in-memory WebAudio decoding via useAudioData (prevents OOM crashes).
+  // Instead, use the real FFmpeg-extracted 20Hz RMS amplitude envelope when available,
+  // falling back cleanly to the vocal cadence harmonic engine.
   if (isFullAudioMode || !resolvedAudioSrc) {
-    const samples = generateHarmonicSamples(effectiveFrame, effectiveSampleCount);
+    const samples =
+      envelopeAmplitudes && envelopeAmplitudes.length > 0 && waveformEnvelope
+        ? generateEnvelopeSamples(
+            envelopeAmplitudes,
+            waveformEnvelope.sampleRateHz,
+            effectiveFrame,
+            fps,
+            effectiveSampleCount,
+            playbackRate || 1.0
+          )
+        : generateHarmonicSamples(effectiveFrame, effectiveSampleCount, fps);
     return renderVisualizer(samples);
   }
 
@@ -549,6 +635,7 @@ export const WaveformLayer: React.FC<WaveformLayerProps> = ({
     <ShortClipAudioSampler
       audioSrc={resolvedAudioSrc}
       effectiveFrame={effectiveFrame}
+      fps={fps}
       effectiveSampleCount={effectiveSampleCount}
       renderVisualizer={renderVisualizer}
     />
