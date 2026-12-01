@@ -615,3 +615,27 @@ export function formatDurationMs(ms: number): string {
 
   return `${mm}:${ss}.${mmm}`;
 }
+
+/**
+ * Allocates integer composition frames using cumulative wall-clock targets rather than
+ * independent per-item round(), eliminating cumulative frame drift over hour-long recordings.
+ */
+export function allocateWallClockFrames(
+  absEndMs: number,
+  originMs: number,
+  cumulativeFrames: number,
+  fps: number,
+  speed: number = 1.0,
+  minFrames: number = 1
+): { durationInFrames: number; nextCumulativeFrames: number; frameAlignedStartMs: number } {
+  const safeSpeed = Math.max(0.5, Math.min(2.0, speed));
+  const safeFps = Math.max(1, fps);
+  const frameAlignedStartMs = originMs + (cumulativeFrames / safeFps) * 1000 * safeSpeed;
+  const targetEndFrame = Math.round(((absEndMs - originMs) / 1000 / safeSpeed) * safeFps);
+  const durationInFrames = Math.max(minFrames, targetEndFrame - cumulativeFrames);
+  return {
+    durationInFrames,
+    nextCumulativeFrames: cumulativeFrames + durationInFrames,
+    frameAlignedStartMs,
+  };
+}

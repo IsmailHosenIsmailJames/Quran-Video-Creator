@@ -194,13 +194,12 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
   if (isFullAudioMode && ayahs && ayahs.length > 0) {
     const firstMainAyah = ayahs.find((a) => !a.isSeparatePreambleAudio) || ayahs[0];
     const offsetMs = firstMainAyah.audioStartMs || 0;
-    const speed = config.recitationSpeed || 1.0;
-    // When starting from the first verse of the main recording (or embedded Bismillah/Istiadha), do not skip opening frames
+    // Remotion <Audio startFrom={n} /> seeks to source time (n / fps) before applying playbackRate.
     const isBeginning = firstMainAyah.ayah === -1 || firstMainAyah.ayah === 0 || firstMainAyah.ayah === 1;
     if (isBeginning && (config.fromAyah === 1 || !firstMainAyah.audioStartMs)) {
       fullAudioStartFromFrame = 0;
     } else {
-      fullAudioStartFromFrame = Math.max(0, Math.round((offsetMs / 1000) * config.fps * speed));
+      fullAudioStartFromFrame = Math.max(0, Math.round((offsetMs / 1000) * config.fps));
     }
   }
 

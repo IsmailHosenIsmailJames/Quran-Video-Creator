@@ -68,17 +68,20 @@ function decodeEnvelopeB64(b64: string): Float32Array {
 function generateEnvelopeSamples(
   amplitudes: Float32Array,
   sampleRateHz: number,
-  effectiveFrame: number,
+  frame: number,
+  initialFrameOffset: number,
   fps: number,
   sampleCount: number,
   playbackRate: number
 ): number[] {
+  const safeFps = Math.max(1, fps);
+  const effectiveFrame = frame + initialFrameOffset;
   if (amplitudes.length === 0) {
-    return generateHarmonicSamples(effectiveFrame, sampleCount, fps);
+    return generateHarmonicSamples(effectiveFrame, sampleCount, safeFps);
   }
-  const timeSec = (effectiveFrame / Math.max(1, fps)) * playbackRate;
+  const timeSec = initialFrameOffset / safeFps + (frame / safeFps) * playbackRate;
   const halfWindowSec = 0.28;
-  const scaledFrame = effectiveFrame * (30 / Math.max(1, fps));
+  const scaledFrame = effectiveFrame * (30 / safeFps);
 
   const readAmp = (sec: number) => {
     if (sec <= 0) return amplitudes[0];
@@ -621,7 +624,8 @@ export const WaveformLayer: React.FC<WaveformLayerProps> = ({
         ? generateEnvelopeSamples(
             envelopeAmplitudes,
             waveformEnvelope.sampleRateHz,
-            effectiveFrame,
+            frame,
+            initialFrameOffset || 0,
             fps,
             effectiveSampleCount,
             playbackRate || 1.0

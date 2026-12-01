@@ -38,6 +38,7 @@ import {
   validateAndParseTimestampJson,
   convertAyahToRelativeSegments,
   convertPreambleToRelativeSegments,
+  allocateWallClockFrames,
 } from '../../shared/custom-timestamp-utils';
 
 export type WorkspaceMode = 'video' | 'thumbnail' | 'publish';
@@ -1404,6 +1405,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         const primaryLangCode = normalizeLanguageCode(config.primaryTranslationLang);
         const secondaryLangCode = normalizeLanguageCode(config.secondaryTranslationLang);
 
+        const firstAyah = salatAyahs[0];
+        const salatOriginMs =
+          firstAyah && firstAyah.start_ms <= 350 ? firstAyah.start_ms : 0;
+        let cumulativeSalatFrames = 0;
+
         const pushSalatInterstitial = (
           targetAyah: WhisperSalatAyahTiming,
           segMeta: WhisperSalatSegment | undefined,
@@ -1411,9 +1417,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           endMs: number,
           minFrames: number
         ) => {
-          const spanMs = Math.max(100, endMs - startMs);
-          const frames = Math.max(minFrames, Math.round(((spanMs / 1000) / speed) * config.fps));
-          totalFrames += frames;
+          const alloc = allocateWallClockFrames(
+            Math.max(startMs + 100, endMs),
+            salatOriginMs,
+            cumulativeSalatFrames,
+            config.fps,
+            speed,
+            minFrames
+          );
+          cumulativeSalatFrames = alloc.nextCumulativeFrames;
+          totalFrames += alloc.durationInFrames;
           sequence.push({
             surah: targetAyah.surah_number,
             ayah: 0,
@@ -1421,7 +1434,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             surahNameTransliterated: targetAyah.surah_name_en,
             words: [],
             audioUrl: effectiveAudioUrl,
-            durationInFrames: frames,
+            durationInFrames: alloc.durationInFrames,
             segments: [],
             audioStartMs: startMs,
             audioEndMs: endMs,
@@ -1480,7 +1493,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             );
             cursorMs = firstPreambleStart;
           } else if (!istiadha && !basmala) {
-            // Short silence without preamble
             if (windowEndMs - windowStartMs > 350) {
               pushSalatInterstitial(
                 targetAyah,
@@ -1497,9 +1509,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             const istAnchorEnd = basmala
               ? Math.max(cursorMs + 200, Math.min(windowEndMs, basmala.start_ms))
               : windowEndMs;
-            const istDurationMs = Math.max(200, istAnchorEnd - cursorMs);
-            const istFrames = Math.max(15, Math.round(((istDurationMs / 1000) / speed) * config.fps));
-            totalFrames += istFrames;
+            const allocIst = allocateWallClockFrames(
+              istAnchorEnd,
+              salatOriginMs,
+              cumulativeSalatFrames,
+              config.fps,
+              speed,
+              1
+            );
+            cumulativeSalatFrames = allocIst.nextCumulativeFrames;
+            totalFrames += allocIst.durationInFrames;
 
             const tWords: QuranWord[] = TA_AWWUDH_ARABIC_WORDS.map((text, wIdx) => ({
               id: -(1000 + targetAyah.surah_number * 10 + wIdx + 1),
@@ -1526,8 +1545,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
                 ? TA_AWWUDH_TRANSLATIONS[secondaryLangCode] || TA_AWWUDH_TRANSLATIONS.en
                 : '',
               audioUrl: effectiveAudioUrl,
-              durationInFrames: istFrames,
-              segments: convertPreambleToRelativeSegments(istiadha, speed, cursorMs, 'taawwudh'),
+              durationInFrames: allocIst.durationInFrames,
+              segments: convertPreambleToRelativeSegments(
+                istiadha,
+                speed,
+                allocIst.frameAlignedStartMs,
+                'taawwudh'
+              ),
               audioStartMs: cursorMs,
               audioEndMs: istAnchorEnd,
               preambleType: 'taawwudh',
@@ -1540,9 +1564,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           }
 
           if (basmala) {
-            const basDurationMs = Math.max(200, windowEndMs - cursorMs);
-            const basFrames = Math.max(15, Math.round(((basDurationMs / 1000) / speed) * config.fps));
-            totalFrames += basFrames;
+            const allocBas = allocateWallClockFrames(
+              windowEndMs,
+              salatOriginMs,
+              cumulativeSalatFrames,
+              config.fps,
+              speed,
+              1
+            );
+            cumulativeSalatFrames = allocBas.nextCumulativeFrames;
+            totalFrames += allocBas.durationInFrames;
 
             const bWords: QuranWord[] = salatBismillahRawWords.map((w: QuranWord, wIdx: number) => ({
               id: -(2000 + targetAyah.surah_number * 10 + wIdx + 1),
@@ -1565,8 +1596,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               primaryTranslation: salatBismillahPrimary,
               secondaryTranslation: salatBismillahSecondary,
               audioUrl: effectiveAudioUrl,
-              durationInFrames: basFrames,
-              segments: convertPreambleToRelativeSegments(basmala, speed, cursorMs, 'bismillah'),
+              durationInFrames: allocBas.durationInFrames,
+              segments: convertPreambleToRelativeSegments(
+                basmala,
+                speed,
+                allocBas.frameAlignedStartMs,
+                'bismillah'
+              ),
               audioStartMs: cursorMs,
               audioEndMs: windowEndMs,
               preambleType: 'bismillah',
@@ -1579,22 +1615,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         };
 
         // 3. Pre-recitation silence / opening Isti'adha & Basmala preamble (e.g. 0 to firstAyah.start_ms)
-        const firstAyah = salatAyahs[0];
         if (firstAyah && firstAyah.start_ms > 350) {
           const firstSegment = customTimestamp.segments?.find((s) => s.segment_id === firstAyah.segment_id);
           appendSalatWindowWithPreambles(firstAyah, firstSegment, 0, firstAyah.start_ms, 350, 15);
         }
 
-        // 4. Build sequence for all Salat Ayahs with Wall-Clock Lockstep
+        // 4. Build sequence for all Salat Ayahs with Cumulative Wall-Clock Lockstep
         for (let idx = 0; idx < salatAyahs.length; idx++) {
           const ayah = salatAyahs[idx];
           const nextAyah = salatAyahs[idx + 1];
           const sWords = wordsBySurah[ayah.surah_number]?.[ayah.ayah_number] || [];
           const sPrimary = primaryBySurah[ayah.surah_number]?.[ayah.ayah_number] || '';
           const sSecondary = secondaryBySurah[ayah.surah_number]?.[ayah.ayah_number] || '';
-          const scaledSegments = convertAyahToRelativeSegments(ayah, speed);
 
-          // Check if there is an inter-segment transition gap or next segment preamble
           const isCrossSegment = nextAyah && nextAyah.segment_id !== ayah.segment_id;
           const nextSegment = isCrossSegment
             ? customTimestamp.segments?.find((s) => s.segment_id === nextAyah.segment_id)
@@ -1605,12 +1638,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           const gapToNextMs = nextAyah ? nextAyah.start_ms - ayah.end_ms : 0;
 
           if (isCrossSegment && (gapToNextMs > 2500 || (hasNextSegPreamble && gapToNextMs > 500))) {
-            // A. Recited Ayah
-            const ayahDurationFrames = Math.max(
-              30,
-              Math.round(((ayah.duration_ms / 1000) / speed) * config.fps)
+            const ayahEndMs =
+              nextAyah.start_ms > ayah.start_ms
+                ? Math.min(ayah.end_ms, nextAyah.start_ms)
+                : ayah.end_ms;
+            const allocAyah = allocateWallClockFrames(
+              ayahEndMs,
+              salatOriginMs,
+              cumulativeSalatFrames,
+              config.fps,
+              speed,
+              1
             );
-            totalFrames += ayahDurationFrames;
+            cumulativeSalatFrames = allocAyah.nextCumulativeFrames;
+            totalFrames += allocAyah.durationInFrames;
+
             sequence.push({
               surah: ayah.surah_number,
               ayah: ayah.ayah_number,
@@ -1620,10 +1662,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               primaryTranslation: sPrimary,
               secondaryTranslation: sSecondary,
               audioUrl: effectiveAudioUrl,
-              durationInFrames: ayahDurationFrames,
-              segments: scaledSegments,
+              durationInFrames: allocAyah.durationInFrames,
+              segments: convertAyahToRelativeSegments(ayah, speed, allocAyah.frameAlignedStartMs),
               audioStartMs: ayah.start_ms,
-              audioEndMs: ayah.end_ms,
+              audioEndMs: ayahEndMs,
               segmentId: ayah.segment_id,
               segmentLabel: ayah.segment_label,
             });
@@ -1632,22 +1674,32 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             appendSalatWindowWithPreambles(
               nextAyah,
               nextSegment,
-              ayah.end_ms,
+              ayahEndMs,
               nextAyah.start_ms,
               800,
-              20
+              1
             );
           } else {
-            // Smooth wall-clock extension until next verse starts
-            const displayMs = nextAyah
-              ? nextAyah.start_ms - ayah.start_ms
-              : ayah.duration_ms;
+            // Anchor directly to next verse start_ms to prevent cumulative drift across segment boundaries
+            const ayahEndMs = nextAyah
+              ? nextAyah.start_ms > ayah.start_ms
+                ? nextAyah.start_ms
+                : ayah.end_ms
+              : customTimestamp.total_duration_ms && customTimestamp.total_duration_ms - ayah.end_ms <= 1500
+              ? customTimestamp.total_duration_ms
+              : ayah.end_ms;
 
-            const ayahDurationFrames = Math.max(
-              30,
-              Math.round(((displayMs / 1000) / speed) * config.fps)
+            const allocAyah = allocateWallClockFrames(
+              ayahEndMs,
+              salatOriginMs,
+              cumulativeSalatFrames,
+              config.fps,
+              speed,
+              1
             );
-            totalFrames += ayahDurationFrames;
+            cumulativeSalatFrames = allocAyah.nextCumulativeFrames;
+            totalFrames += allocAyah.durationInFrames;
+
             sequence.push({
               surah: ayah.surah_number,
               ayah: ayah.ayah_number,
@@ -1657,10 +1709,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               primaryTranslation: sPrimary,
               secondaryTranslation: sSecondary,
               audioUrl: effectiveAudioUrl,
-              durationInFrames: ayahDurationFrames,
-              segments: scaledSegments,
+              durationInFrames: allocAyah.durationInFrames,
+              segments: convertAyahToRelativeSegments(ayah, speed, allocAyah.frameAlignedStartMs),
               audioStartMs: ayah.start_ms,
-              audioEndMs: ayah.end_ms,
+              audioEndMs: ayahEndMs,
               segmentId: ayah.segment_id,
               segmentLabel: ayah.segment_label,
             });
@@ -1672,11 +1724,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         if (lastSalatAyah && customTimestamp.total_duration_ms > lastSalatAyah.end_ms) {
           const tailMs = customTimestamp.total_duration_ms - lastSalatAyah.end_ms;
           if (tailMs > 1500) {
-            const tailFrames = Math.max(
-              15,
-              Math.round(((tailMs / 1000) / speed) * config.fps)
+            const allocTail = allocateWallClockFrames(
+              customTimestamp.total_duration_ms,
+              salatOriginMs,
+              cumulativeSalatFrames,
+              config.fps,
+              speed,
+              1
             );
-            totalFrames += tailFrames;
+            cumulativeSalatFrames = allocTail.nextCumulativeFrames;
+            totalFrames += allocTail.durationInFrames;
             sequence.push({
               surah: lastSalatAyah.surah_number,
               ayah: 0,
@@ -1684,7 +1741,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               surahNameTransliterated: lastSalatAyah.surah_name_en,
               words: [],
               audioUrl: effectiveAudioUrl,
-              durationInFrames: tailFrames,
+              durationInFrames: allocTail.durationInFrames,
               segments: [],
               audioStartMs: lastSalatAyah.end_ms,
               audioEndMs: customTimestamp.total_duration_ms,
@@ -1697,12 +1754,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           }
         }
 
-        // 6. Zero-drift alignment with total_duration_ms
-        const targetFrames = Math.round(((customTimestamp.total_duration_ms / 1000) / speed) * config.fps);
-        const drift = targetFrames - totalFrames;
-        if (Math.abs(drift) > 0 && Math.abs(drift) <= 45 && sequence.length > 0) {
-          sequence[sequence.length - 1].durationInFrames += drift;
-          totalFrames = targetFrames;
+        // 6. Final sub-frame safety alignment with total_duration_ms
+        if (customTimestamp.total_duration_ms && sequence.length > 0) {
+          const targetFrames = Math.round(
+            (((customTimestamp.total_duration_ms - salatOriginMs) / 1000) / speed) * config.fps
+          );
+          const drift = targetFrames - totalFrames;
+          if (Math.abs(drift) > 0 && Math.abs(drift) <= 45) {
+            sequence[sequence.length - 1].durationInFrames = Math.max(
+              1,
+              sequence[sequence.length - 1].durationInFrames + drift
+            );
+            totalFrames = targetFrames;
+          }
         }
 
         const isIntroActive = Boolean(
@@ -1788,6 +1852,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const sequence: AyahSequenceData[] = [];
       let totalFrames = 0;
       let separatePreambleFrames = 0;
+      let cumulativeMainFrames = 0;
+      let mainOriginMs: number | null = null;
       let hasEmbeddedIstiadhaPreceding = false;
       let hasEmbeddedBasmalaPreceding = false;
       const speed = config.recitationSpeed || 1.0;
@@ -1843,6 +1909,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           let tStartMs: number | undefined;
           let tEndMs: number | undefined;
 
+          let tDurationInFrames = 0;
           if (config.taawwudhAudioSource === 'embedded' && hasEmbeddedIstiadha && singleManifest?.preamble?.istiadha) {
             const istiadha = singleManifest.preamble.istiadha;
             const firstAyahTiming = singleManifest.ayahs.find((item) => item.ayah_number === config.fromAyah);
@@ -1850,28 +1917,53 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               hasEmbeddedBasmala && config.includeBismillah !== false && singleManifest.preamble?.basmala
                 ? singleManifest.preamble.basmala.start_ms
                 : firstAyahTiming?.start_ms;
-            const rawMs =
+            const absEndMs =
               nextAnchorMs && nextAnchorMs > 0
                 ? nextAnchorMs
-                : istiadha.duration_ms || Math.max(1000, istiadha.end_ms - istiadha.start_ms);
+                : istiadha.duration_ms || Math.max(1000, istiadha.end_ms);
 
-            tDurationInSeconds = (rawMs / 1000) / speed;
-            tScaledSegments = convertPreambleToRelativeSegments(istiadha, speed, 0, 'taawwudh');
+            mainOriginMs = 0;
+            const allocT = allocateWallClockFrames(
+              absEndMs,
+              mainOriginMs,
+              cumulativeMainFrames,
+              config.fps,
+              speed,
+              15
+            );
+            tDurationInFrames = allocT.durationInFrames;
+            cumulativeMainFrames = allocT.nextCumulativeFrames;
+            tScaledSegments = convertPreambleToRelativeSegments(
+              istiadha,
+              speed,
+              allocT.frameAlignedStartMs,
+              'taawwudh'
+            );
             tAudioUrl = effectiveFullAudioUrl;
             tIsSeparate = false;
             tPlaybackRate = speed;
             tStartMs = 0;
-            tEndMs = nextAnchorMs || istiadha.end_ms;
+            tEndMs = absEndMs;
             hasEmbeddedIstiadhaPreceding = true;
           } else if (config.taawwudhAudioSource === 'embedded' && isFullAudioMode) {
             const rawDurationSec = Math.max(1.0, config.taawwudhEmbeddedDurationSeconds || 4.5);
-            tDurationInSeconds = rawDurationSec / speed;
+            mainOriginMs = 0;
+            tEndMs = Math.round(rawDurationSec * 1000);
+            const allocT = allocateWallClockFrames(
+              tEndMs,
+              mainOriginMs,
+              cumulativeMainFrames,
+              config.fps,
+              speed,
+              15
+            );
+            tDurationInFrames = allocT.durationInFrames;
+            cumulativeMainFrames = allocT.nextCumulativeFrames;
             tScaledSegments = [];
             tAudioUrl = effectiveFullAudioUrl;
             tIsSeparate = false;
             tPlaybackRate = speed;
             tStartMs = 0;
-            tEndMs = Math.round(rawDurationSec * 1000);
             hasEmbeddedIstiadhaPreceding = true;
           } else if (config.taawwudhAudioSource === 'custom-audio' && config.taawwudhCustomAudioPath) {
             let probed = config.taawwudhCustomAudioDurationSeconds || 0;
@@ -1881,6 +1973,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               } catch {}
             }
             tDurationInSeconds = probed > 0.2 ? probed : 4.5;
+            tDurationInFrames = Math.max(15, Math.round(tDurationInSeconds * config.fps));
             tAudioUrl = config.taawwudhCustomAudioPath;
             tIsSeparate = true;
             tPlaybackRate = 1.0;
@@ -1892,12 +1985,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             const tAudio = await api.getTaawwudhAudioData(targetTaawwudhReciter);
             const tSpeed = !isFullAudioMode && config.taawwudhReciterIndex === undefined ? speed : 1.0;
             tDurationInSeconds = (tAudio.durationInSeconds || 4.5) / tSpeed;
+            tDurationInFrames = Math.max(15, Math.round(tDurationInSeconds * config.fps));
             tAudioUrl = tAudio.audioUrl;
             tIsSeparate = true;
             tPlaybackRate = tSpeed;
           }
 
-          const tDurationInFrames = Math.max(15, Math.round(tDurationInSeconds * config.fps));
           totalFrames += tDurationInFrames;
           if (tIsSeparate) {
             separatePreambleFrames += tDurationInFrames;
@@ -1979,6 +2072,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           let bIsSeparate = true;
           let bPlaybackRate = 1.0;
 
+          let bDurationInFrames = 0;
           const wantsEmbeddedBasmala =
             (hasEmbeddedBasmala &&
               (config.bismillahAudioSource === 'embedded' || !config.bismillahAudioSource)) ||
@@ -1992,10 +2086,25 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               firstAyahTiming && firstAyahTiming.start_ms > baseOffsetMs
                 ? firstAyahTiming.start_ms
                 : basmala.end_ms;
-            const rawBasmalaMs = Math.max(300, endAnchorMs - baseOffsetMs);
-
-            bDurationInSeconds = (rawBasmalaMs / 1000) / speed;
-            scaledBismillahSegments = convertPreambleToRelativeSegments(basmala, speed, baseOffsetMs, 'bismillah');
+            if (mainOriginMs === null) {
+              mainOriginMs = baseOffsetMs;
+            }
+            const allocB = allocateWallClockFrames(
+              Math.max(baseOffsetMs + 300, endAnchorMs),
+              mainOriginMs,
+              cumulativeMainFrames,
+              config.fps,
+              speed,
+              15
+            );
+            bDurationInFrames = allocB.durationInFrames;
+            cumulativeMainFrames = allocB.nextCumulativeFrames;
+            scaledBismillahSegments = convertPreambleToRelativeSegments(
+              basmala,
+              speed,
+              hasEmbeddedIstiadhaPreceding ? allocB.frameAlignedStartMs : 0,
+              'bismillah'
+            );
             bStartMs = baseOffsetMs;
             bEndMs = endAnchorMs;
             bAudioUrl = effectiveFullAudioUrl;
@@ -2004,7 +2113,20 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             hasEmbeddedBasmalaPreceding = true;
           } else if (wantsEmbeddedBasmala && isFullAudioMode) {
             const rawDurationSec = Math.max(1.0, config.bismillahEmbeddedDurationSeconds || 5.0);
-            bDurationInSeconds = rawDurationSec / speed;
+            if (mainOriginMs === null) {
+              mainOriginMs = 0;
+            }
+            const absBasEndMs = Math.round(rawDurationSec * 1000) + Math.round((cumulativeMainFrames / config.fps) * 1000 * speed);
+            const allocB = allocateWallClockFrames(
+              absBasEndMs,
+              mainOriginMs,
+              cumulativeMainFrames,
+              config.fps,
+              speed,
+              15
+            );
+            bDurationInFrames = allocB.durationInFrames;
+            cumulativeMainFrames = allocB.nextCumulativeFrames;
             scaledBismillahSegments = [];
             bStartMs = 0;
             bEndMs = Math.round(rawDurationSec * 1000);
@@ -2020,6 +2142,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               } catch {}
             }
             bDurationInSeconds = probed > 0.2 ? probed : 5.0;
+            bDurationInFrames = Math.max(15, Math.round(bDurationInSeconds * config.fps));
             bAudioUrl = config.bismillahCustomAudioPath;
             bIsSeparate = true;
             bPlaybackRate = 1.0;
@@ -2036,6 +2159,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
                 : 1.0;
 
             bDurationInSeconds = (bismillahAudio.durationInSeconds || 5) / bSpeed;
+            bDurationInFrames = Math.max(15, Math.round(bDurationInSeconds * config.fps));
             scaledBismillahSegments = (bismillahAudio.segments || [])
               .filter((seg: WordSegment) => seg.wordIndex <= 4)
               .map((seg: WordSegment) => ({
@@ -2047,8 +2171,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             bIsSeparate = true;
             bPlaybackRate = bSpeed;
           }
-
-          const bDurationInFrames = Math.max(15, Math.round(bDurationInSeconds * config.fps));
 
           totalFrames += bDurationInFrames;
           if (bIsSeparate) {
@@ -2086,78 +2208,99 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           ? singleManifest?.ayahs.find((item) => item.ayah_number === a)
           : undefined;
 
-        let durationInSeconds: number;
+        let durationInFrames: number;
         let scaledSegments: WordSegment[];
         let audioStartMs: number | undefined;
         let audioEndMs: number | undefined;
 
         if (customAyahTiming) {
-          // If this is the starting ayah of the sequence and we are starting from the beginning of the recording
-          // (i.e. config.fromAyah matches start_ayah or 1) and there was no preceding Bismillah preface,
-          // then the reciter begins from frame 0 (0ms) of the audio file. Any aligner offset at the start
-          // of the audio file (e.g. 5.54s Madd duration on Muqatta'at like "Alif-Lam-Meem") must be bridged
-          // from 0ms so the opening recitation is never cut off or skipped.
+          // If starting from frame 0 of a continuous recording without an embedded preamble,
+          // keep opening silence/Madd bridged from 0ms so nothing is truncated.
           const isSequenceStart = a === config.fromAyah;
           const isRecordingBeginning = config.fromAyah === (singleManifest?.start_ayah || 1);
           const hasPrecedingEmbeddedPreamble = hasEmbeddedBasmalaPreceding || hasEmbeddedIstiadhaPreceding;
-          const effectiveStartMs = (isSequenceStart && isRecordingBeginning && !hasPrecedingEmbeddedPreamble)
-            ? 0
-            : customAyahTiming.start_ms;
+          const effectiveStartMs =
+            isSequenceStart && isRecordingBeginning && !hasPrecedingEmbeddedPreamble
+              ? 0
+              : customAyahTiming.start_ms;
 
-          // Lookahead to the next custom ayah timing to smoothly bridge any silence / breathing gaps
-          const nextCustomAyah = singleManifest?.ayahs.find((item) => item.ayah_number === a + 1);
-          let rawDurationMs: number;
-          if (nextCustomAyah) {
-            // Span continuously until the next verse begins
-            rawDurationMs = Math.max(
-              customAyahTiming.end_ms - effectiveStartMs,
-              nextCustomAyah.start_ms - effectiveStartMs
-            );
-          } else {
-            // Last ayah in the selected range: extend to recording total_duration_ms if available
-            rawDurationMs = singleManifest?.total_duration_ms && singleManifest.total_duration_ms > effectiveStartMs
-              ? (singleManifest.total_duration_ms - effectiveStartMs)
-              : (customAyahTiming.duration_ms || (customAyahTiming.end_ms - effectiveStartMs));
+          if (mainOriginMs === null) {
+            mainOriginMs = effectiveStartMs;
           }
 
-          durationInSeconds = (rawDurationMs / 1000) / speed;
+          // CRITICAL SYNC FIX: Anchor intermediate verses directly to nextCustomAyah.start_ms
+          // rather than Math.max(end_ms, next.start_ms) so overlapping Whisper chunk boundaries
+          // (like Surah 3 Ayah 67 -> 68) cannot push all remaining verses behind continuous audio.
+          const nextCustomAyah = singleManifest?.ayahs.find((item) => item.ayah_number === a + 1);
+          let absEndMs: number;
+          if (nextCustomAyah) {
+            if (a < config.toAyah) {
+              absEndMs =
+                nextCustomAyah.start_ms > effectiveStartMs
+                  ? nextCustomAyah.start_ms
+                  : Math.max(effectiveStartMs + 200, customAyahTiming.end_ms);
+            } else {
+              absEndMs =
+                nextCustomAyah.start_ms > customAyahTiming.end_ms
+                  ? Math.min(nextCustomAyah.start_ms, customAyahTiming.end_ms + 500)
+                  : Math.max(effectiveStartMs + 250, customAyahTiming.end_ms);
+            }
+          } else {
+            absEndMs =
+              singleManifest?.total_duration_ms &&
+              singleManifest.total_duration_ms > effectiveStartMs &&
+              a === (singleManifest.end_ayah || surahMeta.totalAyahs)
+                ? singleManifest.total_duration_ms
+                : Math.max(effectiveStartMs + 250, customAyahTiming.end_ms);
+          }
 
-          // If the verse has only 1 word (like Muqatta'at "الٓمٓ", "المص", "حم"), ensure the single word
-          // segment spans the full duration of the verse rather than cutting off mid-recitation.
+          const alloc = allocateWallClockFrames(
+            absEndMs,
+            mainOriginMs,
+            cumulativeMainFrames,
+            config.fps,
+            speed,
+            1
+          );
+          durationInFrames = alloc.durationInFrames;
+          cumulativeMainFrames = alloc.nextCumulativeFrames;
+
+          const relativeBaseMs =
+            isSequenceStart && effectiveStartMs === 0 ? 0 : alloc.frameAlignedStartMs;
+
+          // If the verse has only 1 word (like Muqatta'at "الٓمٓ"), stretch single word segment to verse span.
           if (customAyahTiming.words && customAyahTiming.words.length === 1) {
             scaledSegments = [
               {
                 wordIndex: customAyahTiming.words[0].word_index || 1,
                 startMs: 0,
-                endMs: Math.max(1, Math.round(rawDurationMs / speed)),
+                endMs: Math.max(1, Math.round((absEndMs - relativeBaseMs) / speed)),
               },
             ];
           } else {
-            scaledSegments = convertAyahToRelativeSegments(customAyahTiming, speed, effectiveStartMs);
+            scaledSegments = convertAyahToRelativeSegments(
+              customAyahTiming,
+              speed,
+              relativeBaseMs
+            );
           }
 
           audioStartMs = effectiveStartMs;
-          audioEndMs = nextCustomAyah
-            ? nextCustomAyah.start_ms
-            : (singleManifest?.total_duration_ms || customAyahTiming.end_ms);
+          audioEndMs = absEndMs;
         } else {
           const audioData = audioMap[a] || {
             audioUrl: '',
             durationInSeconds: 5,
             segments: [],
           };
-          durationInSeconds = (audioData.durationInSeconds || 5) / speed;
+          const durationInSeconds = (audioData.durationInSeconds || 5) / speed;
+          durationInFrames = Math.max(30, Math.round(durationInSeconds * config.fps));
           scaledSegments = (audioData.segments || []).map((seg: WordSegment) => ({
             wordIndex: seg.wordIndex,
             startMs: Math.round(seg.startMs / speed),
             endMs: Math.round(seg.endMs / speed),
           }));
         }
-
-        const durationInFrames = Math.max(
-          30,
-          Math.round(durationInSeconds * config.fps)
-        );
 
         totalFrames += durationInFrames;
 
@@ -2180,19 +2323,25 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         });
       }
 
-      // Zero-drift alignment with total_duration_ms if singleManifest is active across the full surah/range
+      // Sub-frame alignment safety guard against trailing drift on full-surah custom recordings
       if (
         isCustomTimingActive &&
         singleManifest?.total_duration_ms &&
+        mainOriginMs !== null &&
         config.fromAyah === (singleManifest.start_ayah || 1) &&
         config.toAyah === (singleManifest.end_ayah || surahMeta.totalAyahs) &&
         sequence.length > 0
       ) {
-        const targetMainFrames = Math.round(((singleManifest.total_duration_ms / 1000) / speed) * config.fps);
+        const targetMainFrames = Math.round(
+          (((singleManifest.total_duration_ms - mainOriginMs) / 1000) / speed) * config.fps
+        );
         const currentMainFrames = totalFrames - separatePreambleFrames;
         const drift = targetMainFrames - currentMainFrames;
         if (Math.abs(drift) > 0 && Math.abs(drift) <= 45) {
-          sequence[sequence.length - 1].durationInFrames += drift;
+          sequence[sequence.length - 1].durationInFrames = Math.max(
+            1,
+            sequence[sequence.length - 1].durationInFrames + drift
+          );
           totalFrames = targetMainFrames + separatePreambleFrames;
         }
       }

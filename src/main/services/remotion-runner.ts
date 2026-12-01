@@ -419,14 +419,14 @@ class RemotionRunnerService {
         cursorFrame += dur;
       }
 
-      let fullAudioStartFromFrame = 0;
+      let startOffsetSeconds = 0;
       if (ayahs && ayahs.length > 0) {
         const firstMainAyah = ayahs.find((a) => !a.isSeparatePreambleAudio) || ayahs[0];
         const offsetMs = firstMainAyah.audioStartMs || 0;
         const isBeginning =
           firstMainAyah.ayah === -1 || firstMainAyah.ayah === 0 || firstMainAyah.ayah === 1;
-        if (!(isBeginning && (config.fromAyah === 1 || !firstMainAyah.audioStartMs))) {
-          fullAudioStartFromFrame = Math.max(0, Math.round((offsetMs / 1000) * fps * speed));
+        if (!(isBeginning && (config.fromAyah === 1 || !firstMainAyah.audioStartMs)) && offsetMs > 0) {
+          startOffsetSeconds = offsetMs / 1000;
         }
       }
 
@@ -434,7 +434,7 @@ class RemotionRunnerService {
         path: cleanAudioPath,
         delayMs: Math.round(((scriptureStartFrame + separatePreambleFrames) / fps) * 1000),
         playbackRate: speed,
-        startOffsetSec: fullAudioStartFromFrame > 0 ? fullAudioStartFromFrame / (fps * speed) : 0,
+        startOffsetSec: startOffsetSeconds,
       });
     } else {
       // Online CDN / per-ayah mode fast-path when all segments exist on disk (up to 45 segments)
@@ -469,11 +469,13 @@ class RemotionRunnerService {
 
     if (timedClips.length === 1 && !timedClips[0].durationSec) {
       const clip = timedClips[0];
-      if (clip.startOffsetSec && clip.startOffsetSec > 0) {
-        ffmpegArgs.push('-ss', clip.startOffsetSec.toFixed(4));
-      }
       ffmpegArgs.push('-i', clip.path, '-vn');
-      const filters: string[] = [...buildAtempoChain(clip.playbackRate)];
+      const filters: string[] = [];
+      if (clip.startOffsetSec && clip.startOffsetSec > 0) {
+        // Post-input trim avoids inaccurate bitrate-estimated MP3 -ss seeking on hour-long files
+        filters.push(`atrim=start=${clip.startOffsetSec.toFixed(4)}`, 'asetpts=PTS-STARTPTS');
+      }
+      filters.push(...buildAtempoChain(clip.playbackRate));
       if (clip.delayMs > 0) filters.push(`adelay=${clip.delayMs}:all=1`);
       filters.push('apad');
       ffmpegArgs.push('-af', filters.join(','));
@@ -482,12 +484,13 @@ class RemotionRunnerService {
       const mixLabels: string[] = [];
 
       timedClips.forEach((clip, idx) => {
-        if (clip.startOffsetSec && clip.startOffsetSec > 0) {
-          ffmpegArgs.push('-ss', clip.startOffsetSec.toFixed(4));
-        }
         ffmpegArgs.push('-i', clip.path);
 
-        const steps: string[] = [...buildAtempoChain(clip.playbackRate)];
+        const steps: string[] = [];
+        if (clip.startOffsetSec && clip.startOffsetSec > 0) {
+          steps.push(`atrim=start=${clip.startOffsetSec.toFixed(4)}`, 'asetpts=PTS-STARTPTS');
+        }
+        steps.push(...buildAtempoChain(clip.playbackRate));
         if (clip.durationSec && clip.durationSec > 0) {
           steps.push(`atrim=0:${clip.durationSec.toFixed(4)}`, 'asetpts=PTS-STARTPTS');
         }
