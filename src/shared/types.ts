@@ -42,6 +42,9 @@ export interface SurahMeta {
 // ==========================================
 export interface ReciterInfo {
   id?: string;
+  slug?: string;            // Local recitation library folder slug
+  hasLocalLibrary?: boolean;// True when local continuous .m4a + timestamps are ready on disk
+  localSurahCount?: number; // Number of surahs found in local library for this reciter
   name: string;
   style: string;            // "Murattal" | "Mujawwad" | "Warsh"
   link: string;             // Base CDN URL
@@ -50,6 +53,24 @@ export interface ReciterInfo {
   local_img?: string;       // High-resolution local portrait asset (reciter_images/<slug>.<ext>)
   bio?: string;
   source?: string;
+}
+
+export interface LocalLibraryStatus {
+  rootPath: string | null;
+  configuredRootPath?: string | null;
+  availableSlugs: string[];
+  surahCountsBySlug: Record<string, number>;
+  totalAvailableReciters: number;
+}
+
+export interface LocalSurahBundle {
+  reciterSlug: string;
+  surahNumber: number;
+  audioPath: string;
+  audioFileName: string;
+  audioDurationSeconds: number | null;
+  timestampPath: string;
+  timestampJson: string;
 }
 
 export interface WordSegment {
@@ -458,6 +479,8 @@ export interface VideoTemplateConfig {
   // Audio & Waveform
   reciterIndex: number;
   recitationSpeed: number;      // 0.75x to 1.25x (default 1.0)
+  recitationSourceMode?: 'auto-library' | 'cdn-per-ayah' | 'custom-file';
+  localLibraryRoot?: string;
   recitationAudioMode?: 'cdn-per-ayah' | 'full-surah-file';
   audioLoudnessNorm?: boolean;            // -14 LUFS broadcast loudness normalization
   audioVoiceWarmth?: boolean;             // Gentle high-pass + studio voice warmth EQ

@@ -111,6 +111,8 @@ export const PERSISTABLE_CONFIG_KEYS: Array<keyof VideoTemplateConfig> = [
   // Audio & Waveform
   'reciterIndex',
   'recitationSpeed',
+  'recitationSourceMode',
+  'localLibraryRoot',
   'recitationAudioMode',
   'audioLoudnessNorm',
   'audioVoiceWarmth',

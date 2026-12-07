@@ -10,6 +10,8 @@ import {
   ScriptType,
   AudioWaveformEnvelope,
   HardwareEncoderInfo,
+  LocalLibraryStatus,
+  LocalSurahBundle,
 } from '../shared/types';
 import { ThumbnailConfig, SavedThumbnailTemplate } from '../shared/thumbnail-types';
 import { ChannelSeoProfile, YouTubeDescriptionOptions } from '../shared/youtube-seo-generator';
@@ -48,8 +50,18 @@ const api = {
     ipcRenderer.invoke('translation:get-range', language, translatorFile, surah, fromAyah, toAyah),
 
   // Recitations
-  getReciters: (): Promise<ReciterInfo[]> =>
-    ipcRenderer.invoke('recitation:get-reciters'),
+  getReciters: (overrideRoot?: string | null): Promise<ReciterInfo[]> =>
+    ipcRenderer.invoke('recitation:get-reciters', overrideRoot),
+  getLocalLibraryStatus: (overrideRoot?: string | null): Promise<LocalLibraryStatus> =>
+    ipcRenderer.invoke('recitation:get-library-status', overrideRoot),
+  getLocalSurahBundle: (
+    reciterIndex: number,
+    surah: number,
+    overrideRoot?: string | null
+  ): Promise<LocalSurahBundle | null> =>
+    ipcRenderer.invoke('recitation:get-local-surah-bundle', reciterIndex, surah, overrideRoot),
+  selectRecitationLibraryDir: (): Promise<LocalLibraryStatus | null> =>
+    ipcRenderer.invoke('dialog:select-library-dir'),
   getAyahAudioData: (
     reciterIndex: number,
     surah: number,

@@ -4,6 +4,7 @@ import {
   AyahSequenceData,
   AyahAudioData,
   ReciterInfo,
+  LocalLibraryStatus,
   ScriptType,
   BackgroundClip,
   WordSegment,
@@ -142,6 +143,7 @@ interface StudioState {
   translatorsPrimary: string[];
   translatorsSecondary: string[];
   reciters: ReciterInfo[];
+  localLibraryStatus: LocalLibraryStatus | null;
 
   workspaceMode: WorkspaceMode;
   activeTab: StudioTabId;
@@ -251,6 +253,9 @@ interface StudioState {
   clearCustomTimestamp: () => Promise<void>;
   selectFullRecitationAudio: (filePath: string) => Promise<void>;
   clearFullRecitationAudio: () => Promise<void>;
+  setRecitationSourceMode: (mode: 'auto-library' | 'cdn-per-ayah') => Promise<void>;
+  selectLocalLibraryDirectory: () => Promise<void>;
+  resetLocalLibraryDirectory: () => Promise<void>;
   selectBismillahAudio: (filePath: string) => Promise<void>;
   clearBismillahAudio: () => Promise<void>;
   selectTaawwudhAudio: (filePath: string) => Promise<void>;
@@ -277,6 +282,154 @@ interface StudioState {
   refreshAyahSequence: () => Promise<void>;
   initializeStudio: () => Promise<void>;
   resetToDefault: () => Promise<void>;
+}
+
+async function resolveLocalLibraryBundleState(
+  api: Window['electronAPI'] | undefined,
+  reciterIndex: number,
+  surahNumber: number,
+  currentConfig: VideoTemplateConfig,
+  reciters: ReciterInfo[]
+): Promise<{
+  config: VideoTemplateConfig;
+  customTimestamp: UnifiedTimestampManifest | null;
+  customTimestampPath: string | null;
+  customTimestampError: string | null;
+  statusMessage?: string;
+}> {
+  const clearLibraryAudioAndTimestamps = (fallbackMsg?: string) => {
+    const revertsBismillah = currentConfig.bismillahAudioSource === 'embedded';
+    const revertsTaawwudh = currentConfig.taawwudhAudioSource === 'embedded';
+    return {
+      config: {
+        ...currentConfig,
+        reciterIndex,
+        surahNumber,
+        recitationSourceMode: 'auto-library' as const,
+        recitationMode: 'single-surah' as const,
+        salatSegments: undefined,
+        recitationAudioMode: 'cdn-per-ayah' as const,
+        customAudioPath: undefined,
+        customAudioDurationSeconds: undefined,
+        customAudioFileName: undefined,
+        customTimestampPath: undefined,
+        hasCustomTimestamp: false,
+        bismillahAudioSource: revertsBismillah ? ('main-qari' as const) : currentConfig.bismillahAudioSource,
+        includeBismillah: surahNumber === 9 ? false : currentConfig.includeBismillah,
+        taawwudhAudioSource: revertsTaawwudh ? ('qari' as const) : currentConfig.taawwudhAudioSource,
+        includeTaawwudh: revertsTaawwudh ? false : currentConfig.includeTaawwudh,
+      },
+      customTimestamp: null,
+      customTimestampPath: null,
+      customTimestampError: null,
+      statusMessage: fallbackMsg,
+    };
+  };
+
+  if (!api?.getLocalSurahBundle) {
+    return clearLibraryAudioAndTimestamps();
+  }
+
+  try {
+    const bundle = await api.getLocalSurahBundle(
+      reciterIndex,
+      surahNumber,
+      currentConfig.localLibraryRoot
+    );
+    if (!bundle) {
+      const reciter = reciters[reciterIndex];
+      return clearLibraryAudioAndTimestamps(
+        reciter
+          ? `Online CDN: ${reciter.name} (Surah ${surahNumber})`
+          : `Online CDN stream ready`
+      );
+    }
+
+    const parsed = validateAndParseTimestampJson(bundle.timestampJson);
+    if (!parsed.success || !parsed.data || isSalatJammatManifest(parsed.data)) {
+      return clearLibraryAudioAndTimestamps();
+    }
+
+    const manifest = parsed.data;
+    const hasBasmala =
+      Boolean(manifest.preamble?.has_basmala) && surahNumber !== 1 && surahNumber !== 9;
+    const hasIstiadha = Boolean(manifest.preamble?.has_istiadha);
+
+    const hasCustomBismillah =
+      currentConfig.bismillahAudioSource === 'custom-audio' &&
+      Boolean(currentConfig.bismillahCustomAudioPath);
+    const hasCustomTaawwudh =
+      currentConfig.taawwudhAudioSource === 'custom-audio' &&
+      Boolean(currentConfig.taawwudhCustomAudioPath);
+
+    const nextBismillahSource = hasCustomBismillah
+      ? ('custom-audio' as const)
+      : hasBasmala
+      ? currentConfig.bismillahAudioSource === 'specific-qari'
+        ? ('specific-qari' as const)
+        : ('embedded' as const)
+      : currentConfig.bismillahAudioSource === 'embedded'
+      ? ('main-qari' as const)
+      : currentConfig.bismillahAudioSource || ('main-qari' as const);
+
+    const nextTaawwudhSource = hasCustomTaawwudh
+      ? ('custom-audio' as const)
+      : hasIstiadha
+      ? ('embedded' as const)
+      : currentConfig.taawwudhAudioSource === 'embedded'
+      ? ('qari' as const)
+      : currentConfig.taawwudhAudioSource || ('qari' as const);
+
+    const nextIncludeBismillah =
+      surahNumber === 9
+        ? false
+        : hasBasmala
+        ? true
+        : hasCustomBismillah
+        ? currentConfig.includeBismillah
+        : currentConfig.includeBismillah;
+
+    const nextIncludeTaawwudh = hasIstiadha
+      ? true
+      : hasCustomTaawwudh
+      ? currentConfig.includeTaawwudh
+      : currentConfig.taawwudhAudioSource === 'embedded'
+      ? false
+      : currentConfig.includeTaawwudh;
+
+    const reciterName = reciters[reciterIndex]?.name || bundle.reciterSlug;
+
+    return {
+      config: {
+        ...currentConfig,
+        reciterIndex,
+        surahNumber,
+        recitationSourceMode: 'auto-library',
+        recitationMode: 'single-surah',
+        salatSegments: undefined,
+        recitationAudioMode: 'full-surah-file',
+        customAudioPath: bundle.audioPath,
+        customAudioFileName: bundle.audioFileName,
+        customAudioDurationSeconds:
+          bundle.audioDurationSeconds && bundle.audioDurationSeconds > 0
+            ? bundle.audioDurationSeconds
+            : manifest.total_duration_ms / 1000,
+        customTimestampPath: bundle.timestampPath,
+        hasCustomTimestamp: true,
+        includeBismillah: nextIncludeBismillah,
+        bismillahAudioSource: nextBismillahSource,
+        includeTaawwudh: nextIncludeTaawwudh,
+        taawwudhAudioSource: nextTaawwudhSource,
+      },
+      customTimestamp: manifest,
+      customTimestampPath: bundle.timestampPath,
+      customTimestampError: null,
+      statusMessage: `Studio Library: ${reciterName} • ${manifest.surah_name_en} ready`,
+    };
+  } catch (err) {
+    console.warn('[StudioStore] Failed to resolve local library bundle:', err);
+    return clearLibraryAudioAndTimestamps();
+  }
 }
 
 export function computeTotalCompositionFrames(
@@ -328,6 +481,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   translatorsPrimary: ['Taisirul_Quran.json.txt'],
   translatorsSecondary: ['Saheeh_International.json.txt'],
   reciters: [],
+  localLibraryStatus: null,
 
   workspaceMode: 'video',
   activeTab: 'scripture',
@@ -1035,6 +1189,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         config: {
           ...state.config,
           recitationMode: 'salat-jammat',
+          recitationSourceMode: 'custom-file',
           salatSegments: manifest.segments,
           surahNumber: firstSeg ? firstSeg.surah_number : state.config.surahNumber,
           fromAyah: firstSeg ? firstSeg.start_ayah : state.config.fromAyah,
@@ -1083,6 +1238,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           config: {
             ...state.config,
             recitationMode: 'single-surah',
+            recitationSourceMode: 'custom-file',
             salatSegments: undefined,
             surahNumber: manifest.surah_number,
             fromAyah: manifest.start_ayah,
@@ -1112,6 +1268,26 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         console.warn('Failed to clear cached custom timestamp in SQLite:', err)
       );
     }
+    const prevConfig = get().config;
+    const shouldStayCustomFile = prevConfig.recitationSourceMode === 'custom-file' && Boolean(prevConfig.customAudioPath);
+    if (!shouldStayCustomFile && prevConfig.recitationSourceMode !== 'cdn-per-ayah') {
+      set((state) => ({
+        customTimestamp: null,
+        customTimestampPath: null,
+        customTimestampError: null,
+        config: {
+          ...state.config,
+          recitationMode: 'single-surah',
+          recitationSourceMode: 'auto-library',
+          salatSegments: undefined,
+          customTimestampPath: undefined,
+          hasCustomTimestamp: false,
+        },
+      }));
+      await get().setRecitationSourceMode('auto-library');
+      return;
+    }
+
     set((state) => ({
       customTimestamp: null,
       customTimestampPath: null,
@@ -1152,6 +1328,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       config: {
         ...state.config,
         customAudioPath: filePath,
+        recitationSourceMode: 'custom-file',
         recitationAudioMode: 'full-surah-file',
         customAudioDurationSeconds: probedDuration > 0 ? probedDuration : undefined,
         customAudioFileName: fileName,
@@ -1166,15 +1343,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set((state) => ({
       config: {
         ...state.config,
+        recitationMode: 'single-surah',
+        salatSegments: undefined,
         customAudioPath: undefined,
         recitationAudioMode: 'cdn-per-ayah',
+        recitationSourceMode: 'auto-library',
         customAudioDurationSeconds: undefined,
         customAudioFileName: undefined,
       },
-      statusMessage: 'Reverted to standard CDN recitation audio',
+      statusMessage: 'Reverting to Studio Qari...',
     }));
 
-    await get().refreshAyahSequence();
+    await get().setRecitationSourceMode('auto-library');
   },
 
   selectBismillahAudio: async (filePath: string) => {
@@ -1628,16 +1808,172 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }));
   },
 
+  setRecitationSourceMode: async (mode: 'auto-library' | 'cdn-per-ayah') => {
+    const api = window.electronAPI;
+    const { config } = get();
+    if (api?.saveCustomTimestamp) {
+      api.saveCustomTimestamp(null).catch(() => {});
+    }
+
+    if (mode === 'cdn-per-ayah') {
+      set((state) => ({
+        customTimestamp: null,
+        customTimestampPath: null,
+        customTimestampError: null,
+        config: {
+          ...state.config,
+          recitationSourceMode: 'cdn-per-ayah',
+          recitationMode: 'single-surah',
+          salatSegments: undefined,
+          recitationAudioMode: 'cdn-per-ayah',
+          customAudioPath: undefined,
+          customAudioDurationSeconds: undefined,
+          customAudioFileName: undefined,
+          customTimestampPath: undefined,
+          hasCustomTimestamp: false,
+          bismillahAudioSource:
+            state.config.bismillahAudioSource === 'embedded'
+              ? 'main-qari'
+              : state.config.bismillahAudioSource,
+          taawwudhAudioSource:
+            state.config.taawwudhAudioSource === 'embedded'
+              ? 'qari'
+              : state.config.taawwudhAudioSource,
+        },
+        statusMessage: 'Switched to Online CDN Qari streaming',
+      }));
+      await get().refreshAyahSequence();
+      return;
+    }
+
+    const nextConfig: VideoTemplateConfig = {
+      ...config,
+      recitationSourceMode: 'auto-library',
+      recitationMode: 'single-surah',
+      salatSegments: undefined,
+    };
+    const resolved = await resolveLocalLibraryBundleState(
+      api,
+      nextConfig.reciterIndex,
+      nextConfig.surahNumber,
+      nextConfig,
+      get().reciters
+    );
+    set({
+      config: resolved.config,
+      customTimestamp: resolved.customTimestamp,
+      customTimestampPath: resolved.customTimestampPath,
+      customTimestampError: resolved.customTimestampError,
+      statusMessage: resolved.statusMessage || get().statusMessage,
+    });
+    await get().refreshAyahSequence();
+  },
+
+  selectLocalLibraryDirectory: async () => {
+    const api = window.electronAPI;
+    if (!api?.selectRecitationLibraryDir) return;
+    const status = await api.selectRecitationLibraryDir();
+    if (!status) return;
+
+    const updatedReciters = api.getReciters
+      ? await api.getReciters(status.rootPath)
+      : get().reciters;
+    const nextConfig: VideoTemplateConfig = {
+      ...get().config,
+      localLibraryRoot: status.rootPath || undefined,
+      recitationSourceMode: 'auto-library',
+    };
+    const resolved = await resolveLocalLibraryBundleState(
+      api,
+      nextConfig.reciterIndex,
+      nextConfig.surahNumber,
+      nextConfig,
+      updatedReciters
+    );
+    set({
+      localLibraryStatus: status,
+      reciters: updatedReciters,
+      config: resolved.config,
+      customTimestamp: resolved.customTimestamp,
+      customTimestampPath: resolved.customTimestampPath,
+      customTimestampError: resolved.customTimestampError,
+      statusMessage: status.rootPath
+        ? `Studio Library set (${status.totalAvailableReciters} Qaris ready)`
+        : 'Selected folder does not contain recitation timestamps/audio',
+    });
+    await get().refreshAyahSequence();
+  },
+
+  resetLocalLibraryDirectory: async () => {
+    const api = window.electronAPI;
+    if (!api) return;
+    if (api.saveSettings) {
+      await api.saveSettings({ localLibraryRoot: undefined });
+    }
+    const [status, updatedReciters] = await Promise.all([
+      api.getLocalLibraryStatus ? api.getLocalLibraryStatus(null) : Promise.resolve(null),
+      api.getReciters ? api.getReciters(null) : Promise.resolve(get().reciters),
+    ]);
+    const nextConfig: VideoTemplateConfig = {
+      ...get().config,
+      localLibraryRoot: undefined,
+      recitationSourceMode: 'auto-library',
+    };
+    const resolved = await resolveLocalLibraryBundleState(
+      api,
+      nextConfig.reciterIndex,
+      nextConfig.surahNumber,
+      nextConfig,
+      updatedReciters
+    );
+    set({
+      localLibraryStatus: status,
+      reciters: updatedReciters,
+      config: resolved.config,
+      customTimestamp: resolved.customTimestamp,
+      customTimestampPath: resolved.customTimestampPath,
+      customTimestampError: resolved.customTimestampError,
+      statusMessage: resolved.statusMessage || 'Auto-detected Studio Library',
+    });
+    await get().refreshAyahSequence();
+  },
+
   changeSurah: async (surahNumber: number) => {
     const surah = getSurahByNumber(surahNumber);
-    set((state) => ({
-      config: {
-        ...state.config,
+    const { config, customTimestamp, reciters } = get();
+    const api = window.electronAPI;
+    const span = Math.max(1, config.toAyah - config.fromAyah + 1);
+    const nextConfig: VideoTemplateConfig = {
+      ...config,
+      surahNumber,
+      fromAyah: 1,
+      toAyah: Math.min(span, surah.totalAyahs),
+    };
+
+    if (
+      nextConfig.recitationSourceMode !== 'custom-file' &&
+      nextConfig.recitationSourceMode !== 'cdn-per-ayah' &&
+      nextConfig.recitationMode !== 'salat-jammat' &&
+      !isSalatJammatManifest(customTimestamp) &&
+      !(nextConfig.useRecitationVideoAudio && nextConfig.recitationVideoPath)
+    ) {
+      const resolved = await resolveLocalLibraryBundleState(
+        api,
+        nextConfig.reciterIndex,
         surahNumber,
-        fromAyah: 1,
-        toAyah: Math.min(state.config.toAyah - state.config.fromAyah + 1, surah.totalAyahs),
-      },
-    }));
+        nextConfig,
+        reciters
+      );
+      set({
+        config: resolved.config,
+        customTimestamp: resolved.customTimestamp,
+        customTimestampPath: resolved.customTimestampPath,
+        customTimestampError: resolved.customTimestampError,
+        statusMessage: resolved.statusMessage || `Loaded Surah ${surah.nameTransliterated}`,
+      });
+    } else {
+      set({ config: nextConfig });
+    }
     await get().refreshAyahSequence();
   },
 
@@ -1671,12 +2007,37 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   changeReciter: async (reciterIndex: number) => {
-    set((state) => ({
-      config: {
-        ...state.config,
+    const { config, customTimestamp, reciters } = get();
+    const api = window.electronAPI;
+    const nextConfig: VideoTemplateConfig = {
+      ...config,
+      reciterIndex,
+    };
+
+    if (
+      nextConfig.recitationSourceMode !== 'custom-file' &&
+      nextConfig.recitationSourceMode !== 'cdn-per-ayah' &&
+      nextConfig.recitationMode !== 'salat-jammat' &&
+      !isSalatJammatManifest(customTimestamp) &&
+      !(nextConfig.useRecitationVideoAudio && nextConfig.recitationVideoPath)
+    ) {
+      const resolved = await resolveLocalLibraryBundleState(
+        api,
         reciterIndex,
-      },
-    }));
+        nextConfig.surahNumber,
+        nextConfig,
+        reciters
+      );
+      set({
+        config: resolved.config,
+        customTimestamp: resolved.customTimestamp,
+        customTimestampPath: resolved.customTimestampPath,
+        customTimestampError: resolved.customTimestampError,
+        statusMessage: resolved.statusMessage || get().statusMessage,
+      });
+    } else {
+      set({ config: nextConfig });
+    }
     await get().refreshAyahSequence();
   },
 
@@ -2048,7 +2409,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               secondaryTranslation: sSecondary,
               audioUrl: effectiveAudioUrl,
               durationInFrames: allocAyah.durationInFrames,
-              segments: convertAyahToRelativeSegments(ayah, speed, allocAyah.frameAlignedStartMs),
+              segments: convertAyahToRelativeSegments(ayah, speed, allocAyah.frameAlignedStartMs, sWords),
               audioStartMs: ayah.start_ms,
               audioEndMs: ayahEndMs,
               segmentId: ayah.segment_id,
@@ -2095,7 +2456,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               secondaryTranslation: sSecondary,
               audioUrl: effectiveAudioUrl,
               durationInFrames: allocAyah.durationInFrames,
-              segments: convertAyahToRelativeSegments(ayah, speed, allocAyah.frameAlignedStartMs),
+              segments: convertAyahToRelativeSegments(ayah, speed, allocAyah.frameAlignedStartMs, sWords),
               audioStartMs: ayah.start_ms,
               audioEndMs: ayahEndMs,
               segmentId: ayah.segment_id,
@@ -2265,6 +2626,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           singleManifest?.preamble?.has_basmala &&
           singleManifest.preamble.basmala
       );
+      const isAtRecordingStart =
+        !isCustomTimingActive || config.fromAyah === (singleManifest?.start_ayah || 1);
 
       if (shouldAddTaawwudh) {
         try {
@@ -2295,7 +2658,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           let tEndMs: number | undefined;
 
           let tDurationInFrames = 0;
-          if (config.taawwudhAudioSource === 'embedded' && hasEmbeddedIstiadha && singleManifest?.preamble?.istiadha) {
+          if (isAtRecordingStart && config.taawwudhAudioSource === 'embedded' && hasEmbeddedIstiadha && singleManifest?.preamble?.istiadha) {
             const istiadha = singleManifest.preamble.istiadha;
             const firstAyahTiming = singleManifest.ayahs.find((item) => item.ayah_number === config.fromAyah);
             const nextAnchorMs =
@@ -2330,7 +2693,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             tStartMs = 0;
             tEndMs = absEndMs;
             hasEmbeddedIstiadhaPreceding = true;
-          } else if (config.taawwudhAudioSource === 'embedded' && isFullAudioMode) {
+          } else if (isAtRecordingStart && config.taawwudhAudioSource === 'embedded' && isFullAudioMode) {
             const rawDurationSec = Math.max(1.0, config.taawwudhEmbeddedDurationSeconds || 4.5);
             mainOriginMs = 0;
             tEndMs = Math.round(rawDurationSec * 1000);
@@ -2459,9 +2822,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
           let bDurationInFrames = 0;
           const wantsEmbeddedBasmala =
-            (hasEmbeddedBasmala &&
+            isAtRecordingStart &&
+            ((hasEmbeddedBasmala &&
               (config.bismillahAudioSource === 'embedded' || !config.bismillahAudioSource)) ||
-            (isFullAudioMode && config.bismillahAudioSource === 'embedded');
+              (isFullAudioMode && config.bismillahAudioSource === 'embedded'));
 
           if (wantsEmbeddedBasmala && hasEmbeddedBasmala && singleManifest?.preamble?.basmala) {
             const basmala = singleManifest.preamble.basmala;
@@ -2604,8 +2968,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           const isSequenceStart = a === config.fromAyah;
           const isRecordingBeginning = config.fromAyah === (singleManifest?.start_ayah || 1);
           const hasPrecedingEmbeddedPreamble = hasEmbeddedBasmalaPreceding || hasEmbeddedIstiadhaPreceding;
+          const hasAudioBeforeAyah1InFile =
+            isRecordingBeginning &&
+            !hasPrecedingEmbeddedPreamble &&
+            Boolean(hasEmbeddedIstiadha || hasEmbeddedBasmala);
           const effectiveStartMs =
-            isSequenceStart && isRecordingBeginning && !hasPrecedingEmbeddedPreamble
+            isSequenceStart &&
+            isRecordingBeginning &&
+            !hasPrecedingEmbeddedPreamble &&
+            !hasAudioBeforeAyah1InFile
               ? 0
               : customAyahTiming.start_ms;
 
@@ -2653,11 +3024,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           const relativeBaseMs =
             isSequenceStart && effectiveStartMs === 0 ? 0 : alloc.frameAlignedStartMs;
 
-          // If the verse has only 1 word (like Muqatta'at "الٓمٓ"), stretch single word segment to verse span.
-          if (customAyahTiming.words && customAyahTiming.words.length === 1) {
+          // If the verse has only 1 spoken word (like Muqatta'at "الٓمٓ"), stretch single word segment to verse span.
+          const spokenCount = words.filter((w) => !w.isAyahEnd).length;
+          if (customAyahTiming.words && customAyahTiming.words.length === 1 && spokenCount === 1) {
             scaledSegments = [
               {
-                wordIndex: customAyahTiming.words[0].word_index || 1,
+                wordIndex: 1,
                 startMs: 0,
                 endMs: Math.max(1, Math.round((absEndMs - relativeBaseMs) / speed)),
               },
@@ -2666,7 +3038,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             scaledSegments = convertAyahToRelativeSegments(
               customAyahTiming,
               speed,
-              relativeBaseMs
+              relativeBaseMs,
+              words
             );
           }
 
@@ -2993,9 +3366,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         }
       }
 
-      // 3. Load available languages and reciters
-      const languages = await api.getAvailableLanguages();
-      const reciters = await api.getReciters();
+      // 3. Load available languages, reciters, and local library status
+      const [languages, reciters, libraryStatus] = await Promise.all([
+        api.getAvailableLanguages(),
+        api.getReciters(initialConfig.localLibraryRoot),
+        api.getLocalLibraryStatus
+          ? api.getLocalLibraryStatus(initialConfig.localLibraryRoot)
+          : Promise.resolve(null),
+      ]);
 
       // Ensure valid reciterIndex
       if (
@@ -3006,16 +3384,52 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         initialConfig.reciterIndex = 0;
       }
 
+      // Preserve explicit custom-file projects loaded on older app versions,
+      // while defaulting clean or auto-library workspaces to instant Pick & Go local library.
+      if (!savedSettings.recitationSourceMode) {
+        if (savedSettings.customAudioPath || restoredManifest) {
+          initialConfig.recitationSourceMode = 'custom-file';
+        } else {
+          initialConfig.recitationSourceMode = 'auto-library';
+        }
+      }
+
+      let resolvedConfig = initialConfig;
+      let finalManifest = restoredManifest;
+      let finalTimestampPath = restoredTimestampPath;
+      let finalTimestampError: string | null = null;
+      let initialStatusMessage = 'Ready';
+
+      if (
+        initialConfig.recitationSourceMode === 'auto-library' &&
+        initialConfig.recitationMode !== 'salat-jammat' &&
+        !isSalatJammatManifest(restoredManifest) &&
+        !(initialConfig.useRecitationVideoAudio && initialConfig.recitationVideoPath)
+      ) {
+        const resolved = await resolveLocalLibraryBundleState(
+          api,
+          initialConfig.reciterIndex,
+          initialConfig.surahNumber,
+          initialConfig,
+          reciters
+        );
+        resolvedConfig = resolved.config;
+        finalManifest = resolved.customTimestamp;
+        finalTimestampPath = resolved.customTimestampPath;
+        finalTimestampError = resolved.customTimestampError;
+        if (resolved.statusMessage) initialStatusMessage = resolved.statusMessage;
+      }
+
       // 4. Load translators for configured primary & secondary languages
-      const primaryTranslators = await api.getTranslatorsForLanguage(initialConfig.primaryTranslationLang);
-      const secondaryTranslators = await api.getTranslatorsForLanguage(initialConfig.secondaryTranslationLang);
+      const primaryTranslators = await api.getTranslatorsForLanguage(resolvedConfig.primaryTranslationLang);
+      const secondaryTranslators = await api.getTranslatorsForLanguage(resolvedConfig.secondaryTranslationLang);
 
       // Verify that selected translation files are available
-      if (primaryTranslators.length > 0 && !primaryTranslators.includes(initialConfig.primaryTranslationFile)) {
-        initialConfig.primaryTranslationFile = primaryTranslators[0];
+      if (primaryTranslators.length > 0 && !primaryTranslators.includes(resolvedConfig.primaryTranslationFile)) {
+        resolvedConfig.primaryTranslationFile = primaryTranslators[0];
       }
-      if (secondaryTranslators.length > 0 && !secondaryTranslators.includes(initialConfig.secondaryTranslationFile)) {
-        initialConfig.secondaryTranslationFile = secondaryTranslators[0];
+      if (secondaryTranslators.length > 0 && !secondaryTranslators.includes(resolvedConfig.secondaryTranslationFile)) {
+        resolvedConfig.secondaryTranslationFile = secondaryTranslators[0];
       }
 
       const initialThumbnailConfig: ThumbnailConfig = {
@@ -3036,18 +3450,20 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       };
 
       set({
-        config: initialConfig,
+        config: resolvedConfig,
         thumbnailConfig: initialThumbnailConfig,
         savedThumbnailTemplates: savedTemplates,
         channelSeoProfile: initialChannelSeoProfile,
         seoOptions: initialSeoOptions,
-        customTimestamp: restoredManifest,
-        customTimestampPath: restoredTimestampPath,
-        customTimestampError: null,
+        customTimestamp: finalManifest,
+        customTimestampPath: finalTimestampPath,
+        customTimestampError: finalTimestampError,
         availableLanguages: languages,
         reciters,
+        localLibraryStatus: libraryStatus,
         translatorsPrimary: primaryTranslators,
         translatorsSecondary: secondaryTranslators,
+        statusMessage: initialStatusMessage,
       });
 
       // 5. Load initial sequence
@@ -3087,8 +3503,30 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         secondaryTranslators = await api.getTranslatorsForLanguage(DEFAULT_TEMPLATE_CONFIG.secondaryTranslationLang);
       }
 
+      let resolvedDefault = { ...DEFAULT_TEMPLATE_CONFIG };
+      let defaultManifest: UnifiedTimestampManifest | null = null;
+      let defaultTimestampPath: string | null = null;
+      let defaultStatus = 'Reset all settings to default';
+
+      const [refreshedReciters, refreshedLibStatus] = await Promise.all([
+        api?.getReciters ? api.getReciters(null) : Promise.resolve(get().reciters),
+        api?.getLocalLibraryStatus ? api.getLocalLibraryStatus(null) : Promise.resolve(get().localLibraryStatus),
+      ]);
+
+      const resolved = await resolveLocalLibraryBundleState(
+        api,
+        resolvedDefault.reciterIndex,
+        resolvedDefault.surahNumber,
+        resolvedDefault,
+        refreshedReciters
+      );
+      resolvedDefault = resolved.config;
+      defaultManifest = resolved.customTimestamp;
+      defaultTimestampPath = resolved.customTimestampPath;
+      if (resolved.statusMessage) defaultStatus = resolved.statusMessage;
+
       set({
-        config: { ...DEFAULT_TEMPLATE_CONFIG },
+        config: resolvedDefault,
         thumbnailConfig: { ...DEFAULT_THUMBNAIL_CONFIG },
         pastThumbnailConfigs: [],
         futureThumbnailConfigs: [],
@@ -3102,13 +3540,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         seoCustomDescription: null,
         seoCustomTags: null,
         seoChapterLabelOverrides: {},
-        customTimestamp: null,
-        customTimestampPath: null,
-        customTimestampError: null,
+        customTimestamp: defaultManifest,
+        customTimestampPath: defaultTimestampPath,
+        customTimestampError: resolved.customTimestampError,
+        reciters: refreshedReciters,
+        localLibraryStatus: refreshedLibStatus,
         translatorsPrimary: primaryTranslators,
         translatorsSecondary: secondaryTranslators,
         isLoading: false,
-        statusMessage: 'Reset all settings to default',
+        statusMessage: defaultStatus,
       });
 
       await get().refreshAyahSequence();

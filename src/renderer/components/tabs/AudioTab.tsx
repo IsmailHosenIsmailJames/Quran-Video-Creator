@@ -26,6 +26,8 @@ import {
   Eye,
   EyeOff,
   Gauge,
+  FolderOpen,
+  HardDrive,
 } from 'lucide-react';
 import { AudioReverbPreset, WaveformType, isSalatJammatManifest } from '../../../shared/types';
 import { formatDurationMs } from '../../../shared/custom-timestamp-utils';
@@ -143,6 +145,10 @@ export const AudioTab: React.FC = () => {
     clearCustomTimestamp,
     selectFullRecitationAudio,
     clearFullRecitationAudio,
+    localLibraryStatus,
+    setRecitationSourceMode,
+    selectLocalLibraryDirectory,
+    resetLocalLibraryDirectory,
     toggleRecitationVideoAudio,
     searchFilterQuery,
     isProMode,
@@ -160,6 +166,10 @@ export const AudioTab: React.FC = () => {
       clearCustomTimestamp: s.clearCustomTimestamp,
       selectFullRecitationAudio: s.selectFullRecitationAudio,
       clearFullRecitationAudio: s.clearFullRecitationAudio,
+      localLibraryStatus: s.localLibraryStatus,
+      setRecitationSourceMode: s.setRecitationSourceMode,
+      selectLocalLibraryDirectory: s.selectLocalLibraryDirectory,
+      resetLocalLibraryDirectory: s.resetLocalLibraryDirectory,
       toggleRecitationVideoAudio: s.toggleRecitationVideoAudio,
       searchFilterQuery: s.searchFilterQuery,
       isProMode: s.isProMode,
@@ -281,6 +291,20 @@ export const AudioTab: React.FC = () => {
     config.waveformType === 'dotted-matrix';
 
   const currentReciter = reciters[config.reciterIndex];
+  const isCustomFileAudioActive = Boolean(
+    config.customAudioPath && config.recitationSourceMode === 'custom-file'
+  );
+  const isLocalLibraryAudioActive = Boolean(
+    config.customAudioPath &&
+      config.recitationSourceMode !== 'custom-file' &&
+      config.recitationSourceMode !== 'cdn-per-ayah'
+  );
+  const libraryReciterEntries = reciters
+    .map((reciter, idx) => ({ reciter, idx }))
+    .filter(({ reciter }) => Boolean(reciter.hasLocalLibrary));
+  const onlineReciterEntries = reciters
+    .map((reciter, idx) => ({ reciter, idx }))
+    .filter(({ reciter }) => !reciter.hasLocalLibrary);
 
   return (
     <div className="space-y-4 animate-fade-in pb-10">
@@ -288,8 +312,8 @@ export const AudioTab: React.FC = () => {
       <AccordionSection
         id="audio-source"
         title="Recitation Voice & Audio Source"
-        subtitle="Built-in online Qaris, custom MP3/WAV audio, or video audio"
-        keywords="reciter qari cdn custom audio mp3 wav speed 0.75 1.25 recitation video audio audition"
+        subtitle="Instant Studio Library Qaris, online streaming, or custom MP3/M4A/WAV"
+        keywords="reciter qari studio library offline m4a cdn custom audio mp3 wav speed 0.75 1.25 recitation video audio audition"
         icon={Music}
         searchQuery={searchFilterQuery}
         defaultOpen={true}
@@ -297,8 +321,10 @@ export const AudioTab: React.FC = () => {
           <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
             {config.useRecitationVideoAudio && config.recitationVideoPath
               ? 'Video Audio'
-              : config.customAudioPath
+              : isCustomFileAudioActive
               ? 'Custom Audio'
+              : isLocalLibraryAudioActive
+              ? '⚡ Studio Library'
               : 'Online Qari'}
           </span>
         }
@@ -341,8 +367,8 @@ export const AudioTab: React.FC = () => {
           </div>
         )}
 
-        {config.customAudioPath ? (
-          /* Full Recitation Audio File Active Card */
+        {isCustomFileAudioActive ? (
+          /* Full Recitation Audio File Active Card (Manual Upload) */
           <div className="p-4 rounded-xl bg-gradient-to-br from-amber-950/30 to-gray-950 border border-amber-500/40 space-y-3.5 shadow-lg shadow-amber-950/20">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -355,7 +381,7 @@ export const AudioTab: React.FC = () => {
                       className="truncate max-w-[190px]"
                       title={config.customAudioFileName || config.customAudioPath}
                     >
-                      {config.customAudioFileName || config.customAudioPath.split(/[/\\]/).pop()}
+                      {config.customAudioFileName || config.customAudioPath?.split(/[/\\]/).pop()}
                     </span>
                     <span className="text-[10px] px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 font-mono flex-shrink-0">
                       Full Audio
@@ -378,10 +404,10 @@ export const AudioTab: React.FC = () => {
                 type="button"
                 onClick={clearFullRecitationAudio}
                 className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-lg bg-gray-800/80 hover:bg-gray-700 text-gray-300 transition hover:text-white shrink-0"
-                title="Remove audio and revert to built-in Qaris"
+                title="Remove custom audio and revert to Studio / Built-in Qaris"
               >
                 <Radio className="w-3 h-3 text-amber-400" />
-                <span>Use Online Qari</span>
+                <span>Use Studio Qari</span>
               </button>
             </div>
 
@@ -442,13 +468,19 @@ export const AudioTab: React.FC = () => {
             </div>
           </div>
         ) : (
-          /* Built-in Online Qari Selection + Optional Custom Audio Dropzone */
+          /* Built-in Pick & Go Qari Selection + Optional Custom Audio Dropzone */
           <div className="space-y-3">
             <div className="space-y-1.5">
               <label className="text-xs text-gray-300 font-medium flex items-center justify-between">
-                <span>Built-in Online Qari (Auto-Synced)</span>
-                <span className="text-[10px] text-emerald-400 font-mono">
-                  {currentReciter?.segments_url ? '⚡ Word Karaoke Ready' : '• Verse Audio'}
+                <span>Qari Selection (Pick &amp; Go)</span>
+                <span className={`text-[10px] font-mono ${isLocalLibraryAudioActive || currentReciter?.hasLocalLibrary ? 'text-emerald-400' : currentReciter?.segments_url ? 'text-amber-300' : 'text-gray-400'}`}>
+                  {isLocalLibraryAudioActive
+                    ? '⚡ Local Studio Audio + AI Word Sync'
+                    : currentReciter?.hasLocalLibrary && config.recitationSourceMode === 'cdn-per-ayah'
+                    ? '☁️ Online Stream (Local Available)'
+                    : currentReciter?.segments_url
+                    ? '⚡ Online Word Karaoke'
+                    : '• Online Verse Audio'}
                 </span>
               </label>
 
@@ -458,14 +490,35 @@ export const AudioTab: React.FC = () => {
                   onChange={(e) => changeReciter(Number(e.target.value))}
                   className="w-full bg-gray-950 border border-gray-800 rounded-xl px-4 py-2.5 text-white appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500/50 text-xs"
                 >
-                  {reciters.map((reciter, idx) => {
-                    const hasSegments = Boolean(reciter.segments_url);
-                    return (
-                      <option key={idx} value={idx} className="bg-gray-900 text-white">
-                        {reciter.name} ({reciter.style}) {hasSegments ? '⚡ [Word Sync]' : ''}
-                      </option>
-                    );
-                  })}
+                  {libraryReciterEntries.length > 0 && (
+                    <optgroup
+                      label={`⚡ Studio Library — Ready Locally (${libraryReciterEntries.length})`}
+                      className="bg-gray-900 text-emerald-300 font-semibold"
+                    >
+                      {libraryReciterEntries.map(({ reciter, idx }) => (
+                        <option key={idx} value={idx} className="bg-gray-900 text-white">
+                          ⚡ {reciter.name} ({reciter.style}) — {reciter.localSurahCount || 114} Surahs Ready
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup
+                    label={
+                      libraryReciterEntries.length > 0
+                        ? `☁️ Online Streaming Only (${onlineReciterEntries.length})`
+                        : 'All Built-in Qaris'
+                    }
+                    className="bg-gray-900 text-gray-300 font-semibold"
+                  >
+                    {onlineReciterEntries.map(({ reciter, idx }) => {
+                      const hasSegments = Boolean(reciter.segments_url);
+                      return (
+                        <option key={idx} value={idx} className="bg-gray-900 text-white">
+                          {reciter.name} ({reciter.style}) {hasSegments ? '• [Word Sync]' : ''}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
                 </select>
                 <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3.5 text-gray-400">
                   <Music className="w-4 h-4 text-amber-400" />
@@ -474,37 +527,123 @@ export const AudioTab: React.FC = () => {
             </div>
 
             {currentReciter && (
-              <div className="flex items-center gap-3 p-3 rounded-xl bg-gray-950/70 border border-gray-800 text-xs text-gray-400">
-                {currentReciter.local_img || currentReciter.img ? (
-                  <img
-                    src={
-                      currentReciter.local_img
-                        ? `./${currentReciter.local_img.replace(/^\/+/, '')}`
-                        : currentReciter.img
-                    }
-                    alt={currentReciter.name}
-                    className="w-11 h-11 rounded-full object-cover border border-amber-500/40 shadow-sm shadow-amber-500/10 flex-shrink-0 bg-gray-900"
-                    onError={(e) => {
-                      const target = e.target as HTMLImageElement;
-                      if (currentReciter.img && target.src !== currentReciter.img) {
-                        target.src = currentReciter.img;
-                      } else {
-                        target.style.display = 'none';
+              <div className="p-3 rounded-xl bg-gray-950/70 border border-gray-800 space-y-2.5 text-xs text-gray-400">
+                <div className="flex items-center gap-3">
+                  {currentReciter.local_img || currentReciter.img ? (
+                    <img
+                      src={
+                        currentReciter.local_img
+                          ? `./${currentReciter.local_img.replace(/^\/+/, '')}`
+                          : currentReciter.img
                       }
-                    }}
-                  />
-                ) : null}
-                <div className="flex-1 min-w-0">
-                  <div className="font-semibold text-white truncate text-xs">{currentReciter.name}</div>
-                  <div className="flex items-center justify-between text-[11px] text-gray-400 mt-1">
-                    <span>Style: {currentReciter.style}</span>
-                    <span className="flex items-center gap-1 text-emerald-400 font-medium">
-                      {currentReciter.segments_url ? '✓ Word Karaoke Sync' : '• Verse Audio Only'}
-                    </span>
+                      alt={currentReciter.name}
+                      className="w-11 h-11 rounded-full object-cover border border-amber-500/40 shadow-sm shadow-amber-500/10 flex-shrink-0 bg-gray-900"
+                      onError={(e) => {
+                        const target = e.target as HTMLImageElement;
+                        if (currentReciter.img && target.src !== currentReciter.img) {
+                          target.src = currentReciter.img;
+                        } else {
+                          target.style.display = 'none';
+                        }
+                      }}
+                    />
+                  ) : null}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-white truncate text-xs">{currentReciter.name}</span>
+                      {currentReciter.hasLocalLibrary && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRecitationSourceMode(
+                              config.recitationSourceMode === 'cdn-per-ayah'
+                                ? 'auto-library'
+                                : 'cdn-per-ayah'
+                            )
+                          }
+                          className="text-[10px] px-2 py-0.5 rounded-md bg-gray-800 hover:bg-gray-700 text-amber-300 border border-gray-700 transition shrink-0"
+                        >
+                          {config.recitationSourceMode === 'cdn-per-ayah'
+                            ? '⚡ Use Studio Library'
+                            : '☁️ Stream CDN'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-gray-400 mt-1">
+                      <span>Style: {currentReciter.style}</span>
+                      <span className={`flex items-center gap-1 font-medium ${isLocalLibraryAudioActive || currentReciter.segments_url ? 'text-emerald-400' : 'text-gray-400'}`}>
+                        {isLocalLibraryAudioActive
+                          ? `✓ Local M4A (${config.customAudioDurationSeconds ? formatDurationMs(config.customAudioDurationSeconds * 1000) : 'Ready'})`
+                          : currentReciter.segments_url
+                          ? '✓ Online Word Karaoke'
+                          : '• Verse Audio Only'}
+                      </span>
+                    </div>
                   </div>
                 </div>
+
+                {isLocalLibraryAudioActive && config.customAudioPath && (
+                  <div className="pt-2 border-t border-gray-800/80 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] text-gray-400">
+                      <span className="flex items-center gap-1 text-emerald-300">
+                        <Volume2 className="w-3 h-3 text-emerald-400" />
+                        Studio Audio: {config.customAudioFileName}
+                      </span>
+                      {customTimestamp && !isSalatJammatManifest(customTimestamp) && (
+                        <span className="font-mono text-gray-500">
+                          {customTimestamp.ayahs?.length || 0} Ayahs Synced
+                        </span>
+                      )}
+                    </div>
+                    <audio
+                      controls
+                      src={getMediaUrl(config.customAudioPath)}
+                      className="w-full h-8 rounded-lg bg-gray-900 focus:outline-none"
+                    />
+                  </div>
+                )}
               </div>
             )}
+
+            {/* Local Recitation Library Path Status & Folder Selector */}
+            <div className="px-3 py-2 rounded-xl bg-gray-950/50 border border-gray-800/80 flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center gap-2 min-w-0">
+                <HardDrive className={`w-3.5 h-3.5 shrink-0 ${localLibraryStatus?.rootPath ? 'text-emerald-400' : 'text-gray-500'}`} />
+                <div className="min-w-0">
+                  <div className="text-gray-300 font-medium truncate">
+                    {localLibraryStatus?.rootPath
+                      ? `Studio Library (${localLibraryStatus.totalAvailableReciters} Qaris ready)`
+                      : 'Studio Library folder not linked'}
+                  </div>
+                  {localLibraryStatus?.rootPath && (
+                    <div className="text-[10px] text-gray-500 truncate" title={localLibraryStatus.rootPath}>
+                      {localLibraryStatus.rootPath}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {config.localLibraryRoot && (
+                  <button
+                    type="button"
+                    onClick={resetLocalLibraryDirectory}
+                    className="px-2 py-1 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-700 text-[10px] text-gray-300 transition"
+                    title="Revert to auto-detected library folder"
+                  >
+                    Auto
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={selectLocalLibraryDirectory}
+                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-[10px] text-gray-200 font-medium transition"
+                  title="Choose recitation library folder"
+                >
+                  <FolderOpen className="w-3 h-3 text-amber-400" />
+                  <span>Folder</span>
+                </button>
+              </div>
+            </div>
 
             <div className="flex items-center gap-2 text-[10px] text-gray-500 pt-1">
               <div className="flex-1 h-px bg-gray-800" />
@@ -606,7 +745,7 @@ export const AudioTab: React.FC = () => {
           customTimestamp ? (
             <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-medium">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Active
+              {isLocalLibraryAudioActive ? 'Studio Sync' : 'Active'}
             </span>
           ) : (
             <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-400 font-medium">
@@ -801,20 +940,27 @@ export const AudioTab: React.FC = () => {
                       <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 font-mono">
                         #{customTimestamp.surah_number}
                       </span>
+                      {isLocalLibraryAudioActive && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-medium">
+                          Auto-Loaded
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-gray-400 mt-0.5">
                       Verses: <span className="text-gray-200 font-medium">{customTimestamp.start_ayah}–{customTimestamp.end_ayah}</span> ({customTimestamp.ayahs.length} ayahs synced)
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={clearCustomTimestamp}
-                  className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-lg bg-red-950/40 hover:bg-red-900/60 text-red-300 border border-red-800/40 transition hover:border-red-600 shrink-0"
-                >
-                  <Trash2 className="w-3 h-3 text-red-400" />
-                  <span>Remove</span>
-                </button>
+                {!isLocalLibraryAudioActive && (
+                  <button
+                    type="button"
+                    onClick={clearCustomTimestamp}
+                    className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-lg bg-red-950/40 hover:bg-red-900/60 text-red-300 border border-red-800/40 transition hover:border-red-600 shrink-0"
+                  >
+                    <Trash2 className="w-3 h-3 text-red-400" />
+                    <span>Remove</span>
+                  </button>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">

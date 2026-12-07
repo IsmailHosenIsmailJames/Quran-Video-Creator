@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import dns from 'dns';
 import crypto from 'crypto';
@@ -12,6 +13,8 @@ import {
   AyahAudioData,
   WordSegment,
   AudioWaveformEnvelope,
+  LocalLibraryStatus,
+  LocalSurahBundle,
 } from '../../shared/types';
 
 // Enforce IPv4 lookups first to eliminate IPv6 ENETUNREACH stalls on networks lacking IPv6 routes
@@ -28,6 +31,8 @@ class RecitationService {
   private queuedDestinations = new Set<string>();
   private isProcessingQueue = false;
   private missingRemoteUrls = new Set<string>();
+  private configuredLibraryRoot: string | null = null;
+  private libraryStatusCache: { cacheKey: string; fetchedAt: number; status: LocalLibraryStatus } | null = null;
 
   private async probeLocalAudioDuration(filePath: string): Promise<number | null> {
     try {
@@ -136,7 +141,123 @@ class RecitationService {
       });
   }
 
-  public getReciters(): ReciterInfo[] {
+  public setConfiguredLibraryRoot(dirPath: string | null | undefined): void {
+    const normalized = dirPath && dirPath.trim() ? dirPath.trim() : null;
+    if (this.configuredLibraryRoot !== normalized) {
+      this.configuredLibraryRoot = normalized;
+      this.libraryStatusCache = null;
+    }
+  }
+
+  private normalizeLibraryRootCandidate(candidate: string | null | undefined): string | null {
+    if (!candidate || typeof candidate !== 'string') return null;
+    const trimmed = candidate.trim();
+    if (!trimmed) return null;
+
+    const checks = [trimmed, path.join(trimmed, 'recitation')];
+    for (const dir of checks) {
+      try {
+        if (
+          fs.existsSync(path.join(dir, 'timestamps')) &&
+          (fs.existsSync(path.join(dir, 'audio_compressed', 'aac_48k')) ||
+            fs.existsSync(path.join(dir, 'audio_original')))
+        ) {
+          return dir;
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  public getRecitationLibraryRoot(overrideRoot?: string | null): string | null {
+    const candidates: Array<string | null | undefined> = [
+      overrideRoot,
+      this.configuredLibraryRoot,
+      process.env.QURAN_RECITATION_LIBRARY_DIR,
+      path.resolve(process.cwd(), '..', 'recitation_proccesor', 'recitation'),
+      path.resolve(process.cwd(), '..', 'recitation_processor', 'recitation'),
+      path.resolve(__dirname, '..', '..', '..', '..', 'recitation_proccesor', 'recitation'),
+      path.join(os.homedir(), 'dev', 'recitation_proccesor', 'recitation'),
+      app ? path.join(app.getPath('userData'), 'recitation_library') : null,
+      process.resourcesPath ? path.join(process.resourcesPath, 'recitation') : null,
+    ];
+
+    for (const raw of candidates) {
+      const resolved = this.normalizeLibraryRootCandidate(raw);
+      if (resolved) return resolved;
+    }
+    return null;
+  }
+
+  public getLocalLibraryStatus(overrideRoot?: string | null): LocalLibraryStatus {
+    const configured = overrideRoot ?? this.configuredLibraryRoot ?? null;
+    const cacheKey = configured || '__auto__';
+    if (
+      this.libraryStatusCache &&
+      this.libraryStatusCache.cacheKey === cacheKey &&
+      Date.now() - this.libraryStatusCache.fetchedAt < 5000
+    ) {
+      return this.libraryStatusCache.status;
+    }
+
+    const rootPath = this.getRecitationLibraryRoot(configured);
+    const surahCountsBySlug: Record<string, number> = {};
+    const availableSlugs: string[] = [];
+
+    if (rootPath) {
+      const tsRoot = path.join(rootPath, 'timestamps');
+      const aacRoot = path.join(rootPath, 'audio_compressed', 'aac_48k');
+      const origRoot = path.join(rootPath, 'audio_original');
+      try {
+        const entries = fs.readdirSync(tsRoot, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isDirectory()) continue;
+          const slug = entry.name;
+          const surahTsDir = path.join(tsRoot, slug, 'surahs');
+          if (!fs.existsSync(surahTsDir)) continue;
+
+          const slugAacDir = path.join(aacRoot, slug);
+          const slugOrigDir = path.join(origRoot, slug);
+          const hasAudioDir = fs.existsSync(slugAacDir) || fs.existsSync(slugOrigDir);
+          if (!hasAudioDir) continue;
+
+          let count = 0;
+          try {
+            const files = fs.readdirSync(surahTsDir);
+            for (const f of files) {
+              const m = /^surah_(\d{3})\.json$/.exec(f);
+              if (!m) continue;
+              const num = m[1];
+              if (
+                fs.existsSync(path.join(slugAacDir, `${num}.m4a`)) ||
+                fs.existsSync(path.join(slugOrigDir, `${num}.mp3`))
+              ) {
+                count++;
+              }
+            }
+          } catch {}
+
+          if (count > 0) {
+            surahCountsBySlug[slug] = count;
+            availableSlugs.push(slug);
+          }
+        }
+      } catch {}
+    }
+
+    const status: LocalLibraryStatus = {
+      rootPath,
+      configuredRootPath: configured,
+      availableSlugs,
+      surahCountsBySlug,
+      totalAvailableReciters: availableSlugs.length,
+    };
+
+    this.libraryStatusCache = { cacheKey, fetchedAt: Date.now(), status };
+    return status;
+  }
+
+  public getReciters(overrideRoot?: string | null): ReciterInfo[] {
     if (this.recitersList.length === 0) {
       try {
         const jsonPath = this.getRecitationsJsonPath();
@@ -147,7 +268,88 @@ class RecitationService {
         this.recitersList = [];
       }
     }
-    return this.recitersList;
+
+    const libStatus = this.getLocalLibraryStatus(overrideRoot);
+    return this.recitersList.map((reciter) => {
+      const slug = reciter.slug;
+      const count = slug ? libStatus.surahCountsBySlug[slug] || 0 : 0;
+      return {
+        ...reciter,
+        hasLocalLibrary: count > 0,
+        localSurahCount: count,
+      };
+    });
+  }
+
+  private resolveReciterSlug(reciter: ReciterInfo, rootPath: string): string | null {
+    if (reciter.slug) return reciter.slug;
+    const libManifestPath = path.join(rootPath, 'audio_compressed', 'aac_48k', 'reciter.json');
+    if (!fs.existsSync(libManifestPath)) return null;
+    try {
+      const libReciters = JSON.parse(fs.readFileSync(libManifestPath, 'utf-8')) as Array<{
+        slug: string;
+        name: string;
+        style?: string;
+        link?: string;
+      }>;
+      const norm = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const recLink = (reciter.link || '').replace(/\/+$/, '');
+      const match = libReciters.find(
+        (l) =>
+          (l.link && recLink && l.link.replace(/\/+$/, '') === recLink) ||
+          (norm(l.name) === norm(reciter.name) && norm(l.style || '') === norm(reciter.style))
+      );
+      return match?.slug || null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async getLocalSurahBundle(
+    reciterIndex: number,
+    surahNumber: number,
+    overrideRoot?: string | null
+  ): Promise<LocalSurahBundle | null> {
+    const rootPath = this.getRecitationLibraryRoot(overrideRoot);
+    if (!rootPath) return null;
+
+    const reciters = this.getReciters(overrideRoot);
+    const reciter = reciters[reciterIndex] || reciters[0];
+    if (!reciter) return null;
+
+    const slug = this.resolveReciterSlug(reciter, rootPath);
+    if (!slug) return null;
+
+    const padded = String(Math.max(1, Math.min(114, Math.floor(surahNumber)))).padStart(3, '0');
+    const aacAudioPath = path.join(rootPath, 'audio_compressed', 'aac_48k', slug, `${padded}.m4a`);
+    const origAudioPath = path.join(rootPath, 'audio_original', slug, `${padded}.mp3`);
+    const audioPath = fs.existsSync(aacAudioPath)
+      ? aacAudioPath
+      : fs.existsSync(origAudioPath)
+      ? origAudioPath
+      : null;
+
+    const timestampPath = path.join(rootPath, 'timestamps', slug, 'surahs', `surah_${padded}.json`);
+    if (!audioPath || !fs.existsSync(timestampPath)) {
+      return null;
+    }
+
+    try {
+      const timestampJson = fs.readFileSync(timestampPath, 'utf-8');
+      const audioDurationSeconds = await this.probeLocalAudioDuration(audioPath);
+      return {
+        reciterSlug: slug,
+        surahNumber,
+        audioPath,
+        audioFileName: path.basename(audioPath),
+        audioDurationSeconds,
+        timestampPath,
+        timestampJson,
+      };
+    } catch (err) {
+      console.warn(`[RecitationService] Failed to load local surah bundle (${slug}, surah ${surahNumber}):`, err);
+      return null;
+    }
   }
 
   public async getTimingManifest(reciter: ReciterInfo): Promise<AyahTimingManifest | null> {

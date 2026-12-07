@@ -19,6 +19,7 @@ export const ScriptureTab: React.FC = () => {
   const {
     config,
     reciters,
+    changeReciter,
     customTimestamp,
     customTimestampPath,
     searchFilterQuery,
@@ -27,6 +28,7 @@ export const ScriptureTab: React.FC = () => {
     useShallow((s) => ({
       config: s.config,
       reciters: s.reciters,
+      changeReciter: s.changeReciter,
       customTimestamp: s.customTimestamp,
       customTimestampPath: s.customTimestampPath,
       searchFilterQuery: s.searchFilterQuery,
@@ -36,6 +38,18 @@ export const ScriptureTab: React.FC = () => {
 
   const currentReciter = reciters[config.reciterIndex];
   const isSalat = isSalatJammatManifest(customTimestamp);
+  const isCustomFileAudio = Boolean(config.customAudioPath && config.recitationSourceMode === 'custom-file');
+  const isLocalLibraryAudio = Boolean(
+    config.customAudioPath &&
+      config.recitationSourceMode !== 'custom-file' &&
+      config.recitationSourceMode !== 'cdn-per-ayah'
+  );
+  const libraryReciterEntries = reciters
+    .map((reciter, idx) => ({ reciter, idx }))
+    .filter(({ reciter }) => Boolean(reciter.hasLocalLibrary));
+  const onlineReciterEntries = reciters
+    .map((reciter, idx) => ({ reciter, idx }))
+    .filter(({ reciter }) => !reciter.hasLocalLibrary);
 
   return (
     <div className="space-y-4 animate-fade-in pb-10">
@@ -63,7 +77,9 @@ export const ScriptureTab: React.FC = () => {
         defaultOpen={true}
         badge={
           <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-            {customTimestamp
+            {isLocalLibraryAudio
+              ? '⚡ Studio Audio + AI Sync'
+              : customTimestamp
               ? isSalat
                 ? "Salat Jama'ah"
                 : 'Whisper Sync'
@@ -96,7 +112,7 @@ export const ScriptureTab: React.FC = () => {
               Manage
             </button>
           </div>
-        ) : config.customAudioPath ? (
+        ) : isCustomFileAudio ? (
           <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
@@ -122,46 +138,83 @@ export const ScriptureTab: React.FC = () => {
             </button>
           </div>
         ) : currentReciter ? (
-          <div className="p-3 rounded-xl bg-gray-950/70 border border-gray-800 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              {currentReciter.local_img || currentReciter.img ? (
-                <img
-                  src={
-                    currentReciter.local_img
-                      ? `./${currentReciter.local_img.replace(/^\/+/, '')}`
-                      : currentReciter.img
-                  }
-                  alt={currentReciter.name}
-                  className="w-10 h-10 rounded-full object-cover border border-amber-500/40 shrink-0 bg-gray-900"
-                  onError={(e) => {
-                    const target = e.target as HTMLImageElement;
-                    if (currentReciter.img && target.src !== currentReciter.img) {
-                      target.src = currentReciter.img;
-                    } else {
-                      target.style.display = 'none';
+          <div className="p-3 rounded-xl bg-gray-950/70 border border-gray-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                {currentReciter.local_img || currentReciter.img ? (
+                  <img
+                    src={
+                      currentReciter.local_img
+                        ? `./${currentReciter.local_img.replace(/^\/+/, '')}`
+                        : currentReciter.img
                     }
-                  }}
-                />
-              ) : null}
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-white truncate">{currentReciter.name}</div>
-                <div className="text-[11px] text-gray-400 flex items-center gap-1.5">
-                  <span>{currentReciter.style}</span>
-                  <span>•</span>
-                  <span className="text-emerald-400 flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3" />
-                    {currentReciter.segments_url ? 'Word Karaoke Sync' : 'Verse Timing'}
-                  </span>
+                    alt={currentReciter.name}
+                    className="w-10 h-10 rounded-full object-cover border border-amber-500/40 shrink-0 bg-gray-900"
+                    onError={(e) => {
+                      const target = e.target as HTMLImageElement;
+                      if (currentReciter.img && target.src !== currentReciter.img) {
+                        target.src = currentReciter.img;
+                      } else {
+                        target.style.display = 'none';
+                      }
+                    }}
+                  />
+                ) : null}
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white truncate">{currentReciter.name}</div>
+                  <div className="text-[11px] text-gray-400 flex items-center gap-1.5">
+                    <span>{currentReciter.style}</span>
+                    <span>•</span>
+                    <span className="text-emerald-400 flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" />
+                      {isLocalLibraryAudio
+                        ? 'Local M4A + AI Sync'
+                        : currentReciter.segments_url
+                        ? 'Word Karaoke Sync'
+                        : 'Verse Timing'}
+                    </span>
+                  </div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('audio')}
+                className="px-2.5 py-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-750 text-[11px] text-amber-300 font-medium shrink-0 transition"
+              >
+                Audio Options
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab('audio')}
-              className="px-2.5 py-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-750 text-[11px] text-amber-300 font-medium shrink-0 transition"
-            >
-              Change Voice
-            </button>
+
+            {reciters.length > 0 && !isSalat && (
+              <div className="pt-2 border-t border-gray-800/70">
+                <select
+                  value={config.reciterIndex}
+                  onChange={(e) => changeReciter(Number(e.target.value))}
+                  aria-label="Quick Pick Qari"
+                  className="w-full bg-gray-900 border border-gray-800 hover:border-gray-700 rounded-lg px-3 py-2 text-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500/40 text-xs"
+                >
+                  {libraryReciterEntries.length > 0 && (
+                    <optgroup
+                      label={`⚡ Pick & Go — Studio Ready (${libraryReciterEntries.length})`}
+                      className="bg-gray-900 text-emerald-300"
+                    >
+                      {libraryReciterEntries.map(({ reciter, idx }) => (
+                        <option key={idx} value={idx} className="bg-gray-900 text-white">
+                          ⚡ {reciter.name} ({reciter.style})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="☁️ Online Stream Qaris" className="bg-gray-900 text-gray-300">
+                    {onlineReciterEntries.map(({ reciter, idx }) => (
+                      <option key={idx} value={idx} className="bg-gray-900 text-white">
+                        {reciter.name} ({reciter.style})
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+            )}
           </div>
         ) : null}
 

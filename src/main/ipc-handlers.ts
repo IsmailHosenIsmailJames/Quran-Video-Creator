@@ -39,10 +39,27 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     return translationService.getVerseRangeTranslations(language, translatorFile, surah, fromAyah, toAyah);
   });
 
+  // Sync initial configured local recitation library path from saved settings
+  try {
+    const saved = settingsService.loadSettings();
+    recitationService.setConfiguredLibraryRoot(saved.localLibraryRoot);
+  } catch {}
+
   // 3. Recitations
-  ipcMain.handle('recitation:get-reciters', async () => {
-    return recitationService.getReciters();
+  ipcMain.handle('recitation:get-reciters', async (_, overrideRoot?: string | null) => {
+    return recitationService.getReciters(overrideRoot);
   });
+
+  ipcMain.handle('recitation:get-library-status', async (_, overrideRoot?: string | null) => {
+    return recitationService.getLocalLibraryStatus(overrideRoot);
+  });
+
+  ipcMain.handle(
+    'recitation:get-local-surah-bundle',
+    async (_, reciterIndex: number, surah: number, overrideRoot?: string | null) => {
+      return recitationService.getLocalSurahBundle(reciterIndex, surah, overrideRoot);
+    }
+  );
 
   ipcMain.handle('recitation:get-ayah-audio', async (_, reciterIndex: number, surah: number, ayah: number) => {
     return recitationService.getAyahAudioData(reciterIndex, surah, ayah);
@@ -517,8 +534,27 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   });
 
   ipcMain.handle('settings:save', async (_, settings: Partial<VideoTemplateConfig>) => {
+    if ('localLibraryRoot' in settings) {
+      recitationService.setConfiguredLibraryRoot(settings.localLibraryRoot);
+    }
     settingsService.saveSettings(settings);
     return { success: true };
+  });
+
+  ipcMain.handle('dialog:select-library-dir', async () => {
+    const currentStatus = recitationService.getLocalLibraryStatus();
+    const defaultPath = currentStatus.rootPath || undefined;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Select Recitation Library Folder (contains timestamps & audio_compressed)',
+      properties: ['openDirectory'],
+      defaultPath,
+    });
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return null;
+    }
+    const chosen = result.filePaths[0];
+    recitationService.setConfiguredLibraryRoot(chosen);
+    return recitationService.getLocalLibraryStatus(chosen);
   });
 
   ipcMain.handle('settings:reset', async () => {

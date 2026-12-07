@@ -91,9 +91,11 @@ class LocalMediaServer {
           else if (ext === '.webm') contentType = 'video/webm';
           else if (ext === '.mov') contentType = 'video/quicktime';
           else if (ext === '.mp3') contentType = 'audio/mpeg';
+          else if (ext === '.m4a') contentType = 'audio/mp4';
           else if (ext === '.wav') contentType = 'audio/wav';
           else if (ext === '.aac') contentType = 'audio/aac';
           else if (ext === '.ogg') contentType = 'audio/ogg';
+          else if (ext === '.flac') contentType = 'audio/flac';
           else if (ext === '.png') contentType = 'image/png';
           else if (ext === '.jpg' || ext === '.jpeg') contentType = 'image/jpeg';
           else if (ext === '.webp') contentType = 'image/webp';

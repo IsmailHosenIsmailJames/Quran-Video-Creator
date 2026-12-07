@@ -458,6 +458,180 @@ function validateSalatJammatManifest(parsed: any): ParseResult {
   };
 }
 
+const BASMALA_SKELETONS = ['بسم', 'الله', 'الرحمن', 'الرحيم'];
+
+function normalizeArabicSkeleton(text: string): string {
+  return (text || '')
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640\u06DF-\u06E8\u06EA-\u06FC\uFD3E\uFD3F\u06DD\u06DE\u06E9\u200C-\u200F]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[^\u0621-\u064A]/g, '');
+}
+
+/**
+ * Reconciles Uthmani timestamp word indices against the displayed Quran script's spoken words
+ * (handling Sajdah markers, rare Uthmani/QPC compound splits like 2:181 or 37:130, and
+ * phantom leading Basmala words injected in certain surah manifests like 95:1 / 97:1).
+ */
+export function reconcileSegmentsToSpokenWords(
+  segments: WordSegment[],
+  ayahTiming: WhisperAyahTiming,
+  spokenWords?: Array<{ word: number; text: string; isAyahEnd?: boolean }>
+): WordSegment[] {
+  if (!segments || segments.length === 0 || !spokenWords) return segments;
+  const activeSpoken = spokenWords.filter((w) => !w.isAyahEnd);
+  if (activeSpoken.length === 0) return segments;
+
+  const jsonWords = ayahTiming.words || [];
+  const N = activeSpoken.length;
+  const M = jsonWords.length;
+
+  // Fast path: exact word-count match and no out-of-range wordIndex
+  if (M === N && segments.every((s) => s.wordIndex >= 1 && s.wordIndex <= N)) {
+    return segments;
+  }
+
+  let working = segments.map((s) => ({ ...s }));
+  let workingJson = jsonWords;
+
+  // Handle phantom leading Basmala 4-word prefix inside Ayah 1 (e.g. Surahs 95 & 97 Uthmani source)
+  if (
+    ayahTiming.ayah_number === 1 &&
+    M === N + 4 &&
+    workingJson.length >= 4 &&
+    workingJson
+      .slice(0, 4)
+      .every((jw, idx) => normalizeArabicSkeleton(jw.text_uthmani).includes(BASMALA_SKELETONS[idx]))
+  ) {
+    working = working.map((seg) => ({
+      ...seg,
+      wordIndex: seg.wordIndex <= 4 ? 1 : seg.wordIndex - 4,
+    }));
+    workingJson = workingJson.slice(4);
+  }
+
+  const W = workingJson.length;
+  if (W === N) {
+    return mergeContiguousSameWord(
+      working.map((s) => ({ ...s, wordIndex: Math.max(1, Math.min(N, s.wordIndex)) }))
+    );
+  }
+
+  // Handle trailing standalone Sajdah / stop glyph token (e.g. "۩") when M === N + 1
+  if (
+    W === N + 1 &&
+    workingJson.length > 0 &&
+    normalizeArabicSkeleton(workingJson[workingJson.length - 1].text_uthmani) === ''
+  ) {
+    return mergeContiguousSameWord(
+      working.map((s) => ({ ...s, wordIndex: Math.max(1, Math.min(N, s.wordIndex)) }))
+    );
+  }
+
+  // Skeleton alignment map between jsonIndex (1..W) -> target spoken wordIndex array (1..N)
+  const mapping = new Map<number, number[]>();
+  let j = 0;
+  let i = 0;
+
+  while (j < W && i < N) {
+    const jSkel = normalizeArabicSkeleton(workingJson[j].text_uthmani);
+    const iSkel = normalizeArabicSkeleton(activeSpoken[i].text);
+
+    if (!jSkel) {
+      // Non-letter symbol token (like standalone Sajdah sign): attach to closest active word
+      mapping.set(j + 1, [Math.min(N, i > 0 ? i : 1)]);
+      j++;
+      continue;
+    }
+
+    if (jSkel === iSkel) {
+      mapping.set(j + 1, [i + 1]);
+      j++;
+      i++;
+      continue;
+    }
+
+    // 1 JSON word split across 2 displayed DB words (e.g. بَعْدَمَا -> بَعْدَ + مَا)
+    if (i + 1 < N) {
+      const iNextSkel = normalizeArabicSkeleton(activeSpoken[i + 1].text);
+      if (jSkel === iSkel + iNextSkel || (jSkel.startsWith(iSkel) && (iSkel + iNextSkel).length >= 3 && jSkel.includes(iNextSkel))) {
+        mapping.set(j + 1, [i + 1, i + 2]);
+        j++;
+        i += 2;
+        continue;
+      }
+    }
+
+    // 2 JSON words merged into 1 displayed DB word (e.g. إِلْ + يَاسِينَ -> إِلْيَاسِينَ)
+    if (j + 1 < W) {
+      const jNextSkel = normalizeArabicSkeleton(workingJson[j + 1].text_uthmani);
+      if (jSkel + jNextSkel === iSkel || (iSkel.startsWith(jSkel) && (jSkel + jNextSkel).length >= 3 && iSkel.includes(jNextSkel))) {
+        mapping.set(j + 1, [i + 1]);
+        mapping.set(j + 2, [i + 1]);
+        j += 2;
+        i++;
+        continue;
+      }
+    }
+
+    // Fallback advance one pair proportionally
+    mapping.set(j + 1, [i + 1]);
+    j++;
+    i++;
+  }
+
+  while (j < W) {
+    mapping.set(j + 1, [N]);
+    j++;
+  }
+
+  const mapped: WordSegment[] = [];
+  for (const seg of working) {
+    const jsonIdx = Math.max(1, Math.min(Math.max(1, W), seg.wordIndex));
+    const targets = mapping.get(jsonIdx) || [
+      W > 0 ? Math.max(1, Math.min(N, 1 + Math.floor(((jsonIdx - 1) * N) / W))) : 1,
+    ];
+    if (targets.length === 1) {
+      mapped.push({
+        wordIndex: targets[0],
+        startMs: seg.startMs,
+        endMs: seg.endMs,
+      });
+    } else {
+      const dur = Math.max(20, seg.endMs - seg.startMs);
+      const step = dur / targets.length;
+      targets.forEach((targetWordIdx, tIdx) => {
+        const sMs = Math.round(seg.startMs + tIdx * step);
+        const eMs = tIdx === targets.length - 1 ? seg.endMs : Math.round(seg.startMs + (tIdx + 1) * step);
+        mapped.push({
+          wordIndex: targetWordIdx,
+          startMs: sMs,
+          endMs: Math.max(sMs + 10, eMs),
+        });
+      });
+    }
+  }
+
+  return mergeContiguousSameWord(mapped);
+}
+
+function mergeContiguousSameWord(segments: WordSegment[]): WordSegment[] {
+  if (segments.length <= 1) return segments;
+  const sorted = [...segments].sort((a, b) => a.startMs - b.startMs);
+  const out: WordSegment[] = [sorted[0]];
+  for (let idx = 1; idx < sorted.length; idx++) {
+    const prev = out[out.length - 1];
+    const curr = sorted[idx];
+    if (prev.wordIndex === curr.wordIndex && curr.startMs - prev.endMs <= 200) {
+      prev.endMs = Math.max(prev.endMs, curr.endMs);
+    } else {
+      out.push(curr);
+    }
+  }
+  return out;
+}
+
 /**
  * Converts global absolute word timestamps of an Ayah into relative WordSegment timestamps
  * where segment.startMs is measured from 0 to ayahDurationMs.
@@ -465,7 +639,8 @@ function validateSalatJammatManifest(parsed: any): ParseResult {
 export function convertAyahToRelativeSegments(
   ayahTiming: WhisperAyahTiming,
   speed: number = 1.0,
-  baseOffsetMs?: number
+  baseOffsetMs?: number,
+  spokenWords?: Array<{ word: number; text: string; isAyahEnd?: boolean }>
 ): WordSegment[] {
   const safeSpeed = Math.max(0.5, Math.min(2.0, speed));
   const baseStartMs = baseOffsetMs !== undefined ? baseOffsetMs : ayahTiming.start_ms;
@@ -505,7 +680,7 @@ export function convertAyahToRelativeSegments(
   // Strictly sort chronological sequence so repeats naturally trigger at their exact spoken frames
   rawSegments.sort((a, b) => a.startMs - b.startMs);
 
-  return rawSegments;
+  return reconcileSegmentsToSpokenWords(rawSegments, ayahTiming, spokenWords);
 }
 
 /**

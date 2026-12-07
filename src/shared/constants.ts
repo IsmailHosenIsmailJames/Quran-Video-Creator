@@ -199,6 +199,8 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   // Audio & Waveform
   reciterIndex: 0, // Mishary Rashid Alafasy
   recitationSpeed: 1.0,
+  recitationSourceMode: 'auto-library',
+  localLibraryRoot: undefined,
   recitationAudioMode: 'cdn-per-ayah',
   audioLoudnessNorm: false,
   audioVoiceWarmth: false,

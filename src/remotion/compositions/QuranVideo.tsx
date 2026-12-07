@@ -197,12 +197,7 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
     const firstMainAyah = ayahs.find((a) => !a.isSeparatePreambleAudio) || ayahs[0];
     const offsetMs = firstMainAyah.audioStartMs || 0;
     // Remotion <Audio startFrom={n} /> seeks to source time (n / fps) before applying playbackRate.
-    const isBeginning = firstMainAyah.ayah === -1 || firstMainAyah.ayah === 0 || firstMainAyah.ayah === 1;
-    if (isBeginning && (config.fromAyah === 1 || !firstMainAyah.audioStartMs)) {
-      fullAudioStartFromFrame = 0;
-    } else {
-      fullAudioStartFromFrame = Math.max(0, Math.round((offsetMs / 1000) * config.fps));
-    }
+    fullAudioStartFromFrame = offsetMs > 0 ? Math.max(0, Math.round((offsetMs / 1000) * config.fps)) : 0;
   }
 
   return (
