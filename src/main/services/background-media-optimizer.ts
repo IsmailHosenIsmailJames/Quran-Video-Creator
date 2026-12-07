@@ -615,6 +615,9 @@ class BackgroundMediaOptimizer {
         const args: string[] = ['-hide_banner', '-loglevel', 'error', '-y', ...enc.preInputArgs];
 
         if (task.isVideo) {
+          if (!forceSoftware && hwInfo.hwDecodeAccel === 'videotoolbox') {
+            args.push('-hwaccel', 'videotoolbox');
+          }
           if (task.trimStartSeconds > 0) {
             args.push('-ss', task.trimStartSeconds.toFixed(4));
           }
@@ -717,6 +720,7 @@ class BackgroundMediaOptimizer {
     colorGrade = 'natural',
     backgroundBlur = 0,
     backgroundFilmGrain = 0,
+    hwDecodeAccel = null,
   }: {
     chunkStartFrame: number;
     chunkEndFrame: number;
@@ -737,6 +741,7 @@ class BackgroundMediaOptimizer {
     colorGrade?: ColorGradePresetId;
     backgroundBlur?: number;
     backgroundFilmGrain?: number;
+    hwDecodeAccel?: HardwareEncoderInfo['hwDecodeAccel'];
   }): ChunkBackgroundSpec {
     const chunkDurationFrames = Math.max(1, chunkEndFrame - chunkStartFrame + 1);
     const chunkDurationSec = (chunkDurationFrames / fps).toFixed(6);
@@ -809,8 +814,12 @@ class BackgroundMediaOptimizer {
         `[0:v]${grading},tpad=stop_mode=clone:stop_duration=${activeDurSec},trim=duration=${activeDurSec},setpts=PTS-STARTPTS[bgraw]`,
       ];
       const filterPrefix = wrapWithFadeAndPadding('bgraw', chains);
+      const inputArgs =
+        hwDecodeAccel === 'videotoolbox'
+          ? ['-hwaccel', 'videotoolbox', '-ss', seekSec, '-i', recitationVideoPath]
+          : ['-ss', seekSec, '-i', recitationVideoPath];
       return {
-        inputArgs: ['-ss', seekSec, '-i', recitationVideoPath],
+        inputArgs,
         filterPrefix,
         bgOutputLabel: 'bg',
         foregroundInputIndex: 1,

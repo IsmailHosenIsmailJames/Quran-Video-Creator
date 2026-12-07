@@ -192,6 +192,8 @@ export const PERSISTABLE_CONFIG_KEYS: Array<keyof VideoTemplateConfig> = [
   'fps',
   'resolution',
   'exportQuality',
+  'exportPerformanceMode',
+  'useGpuRasterization',
   'useHardwareEncoder',
   'customExportFileName',
 ];

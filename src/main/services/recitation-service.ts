@@ -149,7 +149,7 @@ class RecitationService {
     }
   }
 
-  private normalizeLibraryRootCandidate(candidate: string | null | undefined): string | null {
+  public normalizeLibraryRootCandidate(candidate: string | null | undefined): string | null {
     if (!candidate || typeof candidate !== 'string') return null;
     const trimmed = candidate.trim();
     if (!trimmed) return null;
@@ -733,6 +733,9 @@ class RecitationService {
           )
         : '',
       path.join(process.cwd(), 'node_modules', '@remotion', platformArch, exeName),
+      ...(process.platform === 'darwin'
+        ? ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/opt/local/bin/ffmpeg']
+        : []),
     ].filter(Boolean);
 
     for (const candidate of candidates) {

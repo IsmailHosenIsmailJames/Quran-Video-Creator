@@ -1,6 +1,7 @@
 import {
   ThumbnailConfig,
   ThumbnailLayoutMode,
+  ThumbnailSceneStyle,
   THUMBNAIL_BADGE_PRESETS,
   CanvasLayerBounds,
   ThumbnailExportResolution,
@@ -9,7 +10,12 @@ import {
   ThumbnailLayerTransform,
   MushafThumbnailBorder,
 } from '../../../shared/thumbnail-types';
-import { VideoTemplateConfig, ReciterInfo, AyahSequenceData, isSalatJammatManifest } from '../../../shared/types';
+import {
+  VideoTemplateConfig,
+  ReciterInfo,
+  AyahSequenceData,
+  isSalatJammatManifest,
+} from '../../../shared/types';
 import { getSurahByNumber } from '../../../shared/surahs';
 import {
   getLocalizedHeader,
@@ -35,175 +41,198 @@ const imageCache = new Map<string, HTMLImageElement>();
 let cachedGrainPattern: HTMLCanvasElement | null = null;
 let cachedLatticeTile: HTMLCanvasElement | null = null;
 
+// =============================================================================
+// 1. ASSET & FONT RESOLUTION
+// =============================================================================
+
 function resolveAssetUrl(url: string): string {
   if (!url) return url;
-  if (url.startsWith('/reciter_images/')) return '.' + url;
-  if (url.startsWith('/calligraphy/')) return '.' + url;
-  if (url.startsWith('/icon')) return '.' + url;
-  if (url.startsWith('/Quran fonts/')) return '.' + url;
-  if (/^[a-zA-Z]:[\\/]|^\//.test(url) && !url.startsWith('/')) return getMediaUrl(url);
-  if (url.startsWith('/') && !url.startsWith('./') && !url.startsWith('/assets/')) {
-    // Electron local absolute file path on Linux/macOS
-    return getMediaUrl(url);
+  if (url.startsWith('./') || url.startsWith('data:') || url.startsWith('http://') || url.startsWith('https://')) {
+    return url;
   }
+  if (url.startsWith('/reciter_images/')) return `.${url}`;
+  if (url.startsWith('/calligraphy/')) return `.${url}`;
+  if (url.startsWith('/icon')) return `.${url}`;
+  if (url.startsWith('/Quran fonts/')) return `.${url}`;
+  if (url.startsWith('reciter_images/') || url.startsWith('calligraphy/')) return `./${url}`;
+  if (/^[a-zA-Z]:[\\/]|^\//.test(url)) return getMediaUrl(url);
   return url;
 }
 
-/**
- * Loads an image from URL or data URL and caches it.
- */
-export function loadCachedImage(url: string): Promise<HTMLImageElement> {
-  const resolvedUrl = resolveAssetUrl(url);
-
-  return new Promise((resolve, reject) => {
-    if (imageCache.has(resolvedUrl)) {
-      const cached = imageCache.get(resolvedUrl)!;
-      if (cached.complete && cached.naturalWidth > 0) {
-        return resolve(cached);
-      }
+function loadCachedImage(url: string): Promise<HTMLImageElement> {
+  const resolved = resolveAssetUrl(url);
+  if (imageCache.has(resolved)) {
+    const existing = imageCache.get(resolved)!;
+    if (existing.complete && existing.naturalWidth > 0) {
+      return Promise.resolve(existing);
     }
-
+  }
+  return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
-      imageCache.set(resolvedUrl, img);
+      imageCache.set(resolved, img);
       resolve(img);
     };
-    img.onerror = (err) => {
-      reject(err);
-    };
-    img.src = resolvedUrl;
+    img.onerror = (err) => reject(err);
+    img.src = resolved;
   });
 }
 
-/**
- * Ensures custom fonts are ready before canvas drawing.
- */
-export async function ensureFontsLoaded(): Promise<void> {
-  if (typeof document !== 'undefined' && document.fonts) {
-    try {
-      await document.fonts.ready;
-      await Promise.allSettled([
-        document.fonts.load("800 64px 'Hind Siliguri'"),
-        document.fonts.load("700 64px 'Tiro Bangla'"),
-        document.fonts.load("700 64px 'Noto Sans Bengali'"),
-        document.fonts.load("800 54px 'Cinzel'"),
-        document.fonts.load("800 64px 'Inter'"),
-        document.fonts.load("120px 'surah-name-v1'"),
-        document.fonts.load("38px 'Amiri'"),
-        document.fonts.load("38px 'Lateef'"),
-        document.fonts.load("38px 'KFGQPC Uthmanic Script HAFS'"),
-        document.fonts.load("38px 'Al Qalam Quran Majeed Web'"),
-        document.fonts.load("38px 'AlQuran IndoPak by QuranWBW'"),
-      ]);
-    } catch {
-      // Font fallback gracefully
-    }
+async function ensureThumbnailFontsLoaded(config: ThumbnailConfig): Promise<void> {
+  if (typeof document === 'undefined' || !('fonts' in document)) return;
+  try {
+    const fontFamilies = [
+      "100px 'surah-name-v1'",
+      `700 48px '${config.titleFontFamily || 'Hind Siliguri'}'`,
+      `700 44px '${config.arabicFontFamily || 'Amiri'}'`,
+      "800 48px 'Hind Siliguri'",
+      "700 48px 'Tiro Bangla'",
+      "700 48px 'Cinzel'",
+      "700 24px 'Inter'",
+    ];
+    await Promise.race([
+      Promise.allSettled([
+        document.fonts.ready,
+        ...fontFamilies.map((spec) => document.fonts.load(spec)),
+      ]),
+      new Promise((r) => setTimeout(r, 900)),
+    ]);
+  } catch {
+    // Non-fatal in headless / restricted contexts
   }
 }
 
-export function getResolutionMultiplier(res?: ThumbnailExportResolution): number {
-  if (res === '4k') return 3.0; // 1280*3 = 3840x2160
-  if (res === '1080p') return 1.5; // 1280*1.5 = 1920x1080
-  return 1.0;
-}
-
-function getLayerTransform(config: ThumbnailConfig, id: string): ThumbnailLayerTransform {
-  const t = config.layerTransforms?.[id];
-  return {
-    offsetX: t?.offsetX || 0,
-    offsetY: t?.offsetY || 0,
-    scale: t?.scale ?? 1,
-    locked: Boolean(t?.locked),
-    hidden: Boolean(t?.hidden),
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return function () {
+    let t = (a += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-function createLiquidGoldGradient(
+// =============================================================================
+// 2. CANVAS GEOMETRY, VECTOR ICONS & TEXT MATERIAL FINISHES
+// =============================================================================
+
+function roundRect(
   ctx: CanvasRenderingContext2D,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
+/**
+ * Vertical 24K liquid gold metallic gradient — top specular highlight down to warm burnished gold,
+ * guaranteeing uniform brightness from first letter to last letter across horizontal lines.
+ */
+function createVerticalLiquidGold(
+  ctx: CanvasRenderingContext2D,
+  topY: number,
+  bottomY: number
 ): CanvasGradient {
-  const grad = ctx.createLinearGradient(x1, y1, x2, y2);
-  grad.addColorStop(0.0, '#FFFFFF');
-  grad.addColorStop(0.2, '#FEF08A');
-  grad.addColorStop(0.5, '#F59E0B');
-  grad.addColorStop(0.8, '#D97706');
-  grad.addColorStop(1.0, '#92400E');
+  const safeBottom = bottomY > topY ? bottomY : topY + 40;
+  const grad = ctx.createLinearGradient(0, topY, 0, safeBottom);
+  grad.addColorStop(0.0, '#FFFDF2');
+  grad.addColorStop(0.28, '#FDE68A');
+  grad.addColorStop(0.62, '#F5B335');
+  grad.addColorStop(1.0, '#C67F12');
   return grad;
 }
 
-function createPlatinumGradient(
+function createVerticalPlatinum(
   ctx: CanvasRenderingContext2D,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number
+  topY: number,
+  bottomY: number
 ): CanvasGradient {
-  const grad = ctx.createLinearGradient(x1, y1, x2, y2);
+  const safeBottom = bottomY > topY ? bottomY : topY + 40;
+  const grad = ctx.createLinearGradient(0, topY, 0, safeBottom);
   grad.addColorStop(0.0, '#FFFFFF');
-  grad.addColorStop(0.4, '#F1F5F9');
-  grad.addColorStop(0.7, '#CBD5E1');
-  grad.addColorStop(1.0, '#94A3B8');
+  grad.addColorStop(0.52, '#F1F5F9');
+  grad.addColorStop(1.0, '#CBD5E1');
   return grad;
 }
 
-function createEmeraldJadeGradient(
+function createVerticalEmeraldJade(
   ctx: CanvasRenderingContext2D,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number
+  topY: number,
+  bottomY: number
 ): CanvasGradient {
-  const grad = ctx.createLinearGradient(x1, y1, x2, y2);
+  const safeBottom = bottomY > topY ? bottomY : topY + 40;
+  const grad = ctx.createLinearGradient(0, topY, 0, safeBottom);
   grad.addColorStop(0.0, '#ECFDF5');
-  grad.addColorStop(0.35, '#6EE7B7');
-  grad.addColorStop(0.75, '#10B981');
-  grad.addColorStop(1.0, '#047857');
+  grad.addColorStop(0.42, '#6EE7B7');
+  grad.addColorStop(1.0, '#10B981');
   return grad;
 }
 
-function createChampagneIvoryGradient(
+function createVerticalChampagneIvory(
   ctx: CanvasRenderingContext2D,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number
+  topY: number,
+  bottomY: number
 ): CanvasGradient {
-  const grad = ctx.createLinearGradient(x1, y1, x2, y2);
+  const safeBottom = bottomY > topY ? bottomY : topY + 40;
+  const grad = ctx.createLinearGradient(0, topY, 0, safeBottom);
   grad.addColorStop(0.0, '#FFFFFF');
-  grad.addColorStop(0.45, '#FEF3C7');
-  grad.addColorStop(0.85, '#FDE68A');
-  grad.addColorStop(1.0, '#D97706');
+  grad.addColorStop(0.55, '#FFF6E0');
+  grad.addColorStop(1.0, '#E8C88B');
   return grad;
 }
 
-function resolveMaterialFill(
+function resolveVerticalMaterialFill(
   ctx: CanvasRenderingContext2D,
   finish: TextMaterialFinish | undefined,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
+  topY: number,
+  bottomY: number,
   customColor?: string
 ): string | CanvasGradient {
   switch (finish) {
     case 'liquid-gold':
-      return createLiquidGoldGradient(ctx, x1, y1, x2, y2);
+      return createVerticalLiquidGold(ctx, topY, bottomY);
     case 'champagne-ivory':
-      return createChampagneIvoryGradient(ctx, x1, y1, x2, y2);
+      return createVerticalChampagneIvory(ctx, topY, bottomY);
     case 'pearl-platinum':
-      return createPlatinumGradient(ctx, x1, y1, x2, y2);
+      return createVerticalPlatinum(ctx, topY, bottomY);
     case 'emerald-jade':
-      return createEmeraldJadeGradient(ctx, x1, y1, x2, y2);
+      return createVerticalEmeraldJade(ctx, topY, bottomY);
     case 'pure-white':
       return '#FFFFFF';
     case 'custom':
       return customColor || '#FFFFFF';
     default:
-      return createLiquidGoldGradient(ctx, x1, y1, x2, y2);
+      return createVerticalLiquidGold(ctx, topY, bottomY);
+  }
+}
+
+function resolveTintHex(tintColor?: string, themeColor: string = '#F59E0B'): string {
+  switch (tintColor) {
+    case 'gold':
+      return '#F59E0B';
+    case 'ivory':
+      return '#FEF3C7';
+    case 'emerald':
+      return '#34D399';
+    case 'white':
+      return '#FFFFFF';
+    default:
+      return tintColor && tintColor.startsWith('#') ? tintColor : themeColor;
   }
 }
 
@@ -214,7 +243,132 @@ function applyLetterSpacing(ctx: CanvasRenderingContext2D, spacingPx: number) {
 }
 
 /**
- * Word-wraps & auto-fits text cleanly within maxWidth and maxLines so long titles never overflow.
+ * Draws crisp hero text with dark separation shadow + tight protective stroke + vertical foil fill.
+ */
+function drawHeroTextLine(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  centerY: number,
+  fontSize: number,
+  finish: TextMaterialFinish,
+  customColor?: string,
+  glowColor?: string
+) {
+  const topY = centerY - fontSize * 0.48;
+  const bottomY = centerY + fontSize * 0.48;
+
+  ctx.save();
+  // 1. Crisp protective edge stroke
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+  ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.055));
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowBlur = Math.max(12, Math.round(fontSize * 0.24));
+  ctx.shadowOffsetY = Math.max(3, Math.round(fontSize * 0.06));
+  ctx.strokeText(text, x, centerY);
+
+  // 2. Subtle atmospheric rim bloom
+  if (glowColor) {
+    ctx.shadowColor = `${glowColor}55`;
+    ctx.shadowBlur = Math.max(10, Math.round(fontSize * 0.18));
+    ctx.shadowOffsetY = 0;
+  } else {
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+  }
+
+  // 3. True vertical foil gradient fill across glyph height
+  ctx.fillStyle = resolveVerticalMaterialFill(ctx, finish, topY, bottomY, customColor);
+  ctx.fillText(text, x, centerY);
+  ctx.restore();
+}
+
+function drawVectorMicIcon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  color: string
+) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1.5, size * 0.11);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const capW = size * 0.38;
+  const capH = size * 0.56;
+  roundRect(ctx, cx - capW / 2, cy - size * 0.44, capW, capH, capW / 2);
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy + size * 0.02, size * 0.34, 0, Math.PI, false);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + size * 0.36);
+  ctx.lineTo(cx, cy + size * 0.50);
+  ctx.moveTo(cx - size * 0.22, cy + size * 0.50);
+  ctx.lineTo(cx + size * 0.22, cy + size * 0.50);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawVectorCrescentIcon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  color: string
+) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0.25 * Math.PI, 1.75 * Math.PI, false);
+  ctx.arc(cx + radius * 0.42, cy - radius * 0.12, radius * 0.78, 1.65 * Math.PI, 0.35 * Math.PI, true);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawGoldDivider(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  y: number,
+  width: number,
+  color: string
+) {
+  ctx.save();
+  const grad = ctx.createLinearGradient(cx - width / 2, y, cx + width / 2, y);
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(0.25, `${color}88`);
+  grad.addColorStop(0.5, '#FEF3C7');
+  grad.addColorStop(0.75, `${color}88`);
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(cx - width / 2, y);
+  ctx.lineTo(cx + width / 2, y);
+  ctx.stroke();
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(cx, y - 4);
+  ctx.lineTo(cx + 4, y);
+  ctx.lineTo(cx, y + 4);
+  ctx.lineTo(cx - 4, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Word-wraps & auto-fits text cleanly within maxWidth and maxLines.
  */
 function layoutAutoFitText(
   ctx: CanvasRenderingContext2D,
@@ -237,33 +391,34 @@ function layoutAutoFitText(
   while (fontSize >= minFontSize) {
     ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
     const fullWidth = ctx.measureText(words.join(' ')).width;
-    if (fullWidth <= maxWidth || maxLines <= 1) {
-      if (fullWidth <= maxWidth) {
-        lines = [words.join(' ')];
-        break;
-      }
-      if (maxLines <= 1) {
-        fontSize -= 2;
-        continue;
-      }
+    if (fullWidth <= maxWidth) {
+      lines = [words.join(' ')];
+      break;
+    }
+    if (maxLines <= 1) {
+      fontSize -= 2;
+      continue;
     }
 
-    // Wrap into candidate lines
     const wrapped: string[] = [];
-    let currentLine = words[0];
+    let current = words[0];
+    let overflowWord = ctx.measureText(current).width > maxWidth;
+
     for (let i = 1; i < words.length; i++) {
-      const testLine = `${currentLine} ${words[i]}`;
-      if (ctx.measureText(testLine).width <= maxWidth) {
-        currentLine = testLine;
+      const candidate = `${current} ${words[i]}`;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
       } else {
-        wrapped.push(currentLine);
-        currentLine = words[i];
+        wrapped.push(current);
+        current = words[i];
+        if (ctx.measureText(current).width > maxWidth) {
+          overflowWord = true;
+        }
       }
     }
-    wrapped.push(currentLine);
+    wrapped.push(current);
 
-    const anySingleWordTooWide = wrapped.some((l) => ctx.measureText(l).width > maxWidth);
-    if (wrapped.length <= maxLines && !anySingleWordTooWide) {
+    if (wrapped.length <= maxLines && !overflowWord) {
       lines = wrapped;
       break;
     }
@@ -271,62 +426,105 @@ function layoutAutoFitText(
   }
 
   if (lines.length === 0) {
+    fontSize = Math.max(minFontSize, fontSize);
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
     lines = [words.join(' ')];
   }
 
-  ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
-  const measuredW = Math.max(...lines.map((l) => ctx.measureText(l).width), 0);
-  const lineHeight = fontSize * 1.16;
+  const lineHeight = Math.round(fontSize * 1.2);
+  let maxMeasuredW = 0;
+  for (const l of lines) {
+    maxMeasuredW = Math.max(maxMeasuredW, ctx.measureText(l).width);
+  }
+
   return {
     lines,
     fontSize,
     lineHeight,
-    width: Math.min(maxWidth, measuredW),
+    width: Math.min(maxWidth, maxMeasuredW),
     height: lines.length * lineHeight,
   };
 }
 
-function roundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number
-) {
-  const r = Math.min(radius, width / 2, height / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + width - r, y);
-  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
-  ctx.lineTo(x + width, y + height - r);
-  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
-  ctx.lineTo(x + r, y + height);
-  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
+function getLayerTransform(config: ThumbnailConfig, id: string): ThumbnailLayerTransform {
+  return config.layerTransforms?.[id] || { offsetX: 0, offsetY: 0, scale: 1 };
 }
+
+function getSurahLigatureCode(surahNumber: number): string {
+  return `surah${String(Math.max(1, Math.min(114, surahNumber))).padStart(3, '0')}`;
+}
+
+function stripAyahEndMarkers(text: string): string {
+  return text.replace(/[\u06DD\u06DE۞۩۝٠-٩0-9()﴿﴾]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function countArabicLetters(text: string): number {
+  const letters = text.match(/[\u0621-\u064A]/g);
+  return letters ? letters.length : 0;
+}
+
+/**
+ * Picks a meaningful verse for Featured Ayah Quote (skipping ultra-short opening letters like الم
+ * unless explicitly selected/overridden by user).
+ */
+function pickBestFeaturedAyah(
+  ayahs: AyahSequenceData[] | undefined,
+  requestedIndex: number
+): { arabic: string; translation: string } | null {
+  const positiveAyahs = (ayahs || []).filter((a) => !a.isInterstitial && a.ayah > 0);
+  if (positiveAyahs.length === 0) return null;
+
+  const startIdx = Math.max(0, Math.min(positiveAyahs.length - 1, requestedIndex));
+  let chosen = positiveAyahs[startIdx];
+
+  if (requestedIndex <= 0) {
+    const firstArabic = stripAyahEndMarkers(
+      (chosen.words || []).filter((w) => !w.isAyahEnd).map((w) => w.text).join(' ')
+    );
+    if (countArabicLetters(firstArabic) < 12) {
+      const substantial = positiveAyahs.find((a) => {
+        const txt = stripAyahEndMarkers(
+          (a.words || []).filter((w) => !w.isAyahEnd).map((w) => w.text).join(' ')
+        );
+        return countArabicLetters(txt) >= 12;
+      });
+      if (substantial) chosen = substantial;
+    }
+  }
+
+  const arabic = (chosen.words || [])
+    .filter((w) => !w.isAyahEnd)
+    .map((w) => w.text)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const translation = (chosen.primaryTranslation || '').trim();
+  if (!arabic) return null;
+  return { arabic, translation };
+}
+
+// =============================================================================
+// 3. PROCEDURAL STUDIO SCENES, LATTICE & FILM GRAIN
+// =============================================================================
 
 function getFilmGrainPatternCanvas(): HTMLCanvasElement {
   if (cachedGrainPattern) return cachedGrainPattern;
+  const size = 128;
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
+  c.width = size;
+  c.height = size;
   const gctx = c.getContext('2d');
   if (gctx) {
-    const imgData = gctx.createImageData(128, 128);
-    // Deterministic PRNG so exports stay consistent across renders
-    let seed = 1337;
-    for (let i = 0; i < imgData.data.length; i += 4) {
-      seed = (seed * 16807) % 2147483647;
-      const v = (seed % 256) | 0;
-      imgData.data[i] = v;
-      imgData.data[i + 1] = v;
-      imgData.data[i + 2] = v;
-      imgData.data[i + 3] = 48;
+    const img = gctx.createImageData(size, size);
+    const rng = mulberry32(42191);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = Math.floor(rng() * 255);
+      img.data[i] = v;
+      img.data[i + 1] = v;
+      img.data[i + 2] = v;
+      img.data[i + 3] = 28;
     }
-    gctx.putImageData(imgData, 0, 0);
+    gctx.putImageData(img, 0, 0);
   }
   cachedGrainPattern = c;
   return c;
@@ -334,29 +532,223 @@ function getFilmGrainPatternCanvas(): HTMLCanvasElement {
 
 function getGeometricLatticeTileCanvas(): HTMLCanvasElement {
   if (cachedLatticeTile) return cachedLatticeTile;
+  const size = 140;
   const c = document.createElement('canvas');
-  c.width = 120;
-  c.height = 120;
+  c.width = size;
+  c.height = size;
   const lctx = c.getContext('2d');
   if (lctx) {
-    lctx.strokeStyle = '#FFFFFF';
-    lctx.lineWidth = 1;
-    // Subtle 8-point Islamic star lattice motif
-    const mid = 60;
+    lctx.strokeStyle = 'rgba(245, 200, 100, 0.72)';
+    lctx.lineWidth = 1.1;
+    const cx = size / 2;
+    const cy = size / 2;
     const r = 42;
-    lctx.strokeRect(mid - r * 0.707, mid - r * 0.707, r * 1.414, r * 1.414);
+    lctx.strokeRect(cx - r, cy - r, r * 2, r * 2);
     lctx.save();
-    lctx.translate(mid, mid);
+    lctx.translate(cx, cy);
     lctx.rotate(Math.PI / 4);
-    lctx.strokeRect(-r * 0.707, -r * 0.707, r * 1.414, r * 1.414);
+    lctx.strokeRect(-r, -r, r * 2, r * 2);
     lctx.restore();
     lctx.beginPath();
-    lctx.arc(mid, mid, 12, 0, Math.PI * 2);
+    lctx.arc(cx, cy, 13, 0, Math.PI * 2);
     lctx.stroke();
   }
   cachedLatticeTile = c;
   return c;
 }
+
+function drawBokehLayer(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  count: number,
+  colors: string[],
+  rng: () => number
+) {
+  ctx.save();
+  for (let i = 0; i < count; i++) {
+    const bx = rng() * w;
+    const by = rng() * h * 0.92;
+    const br = (0.018 + rng() * 0.065) * Math.min(w, h);
+    const col = colors[Math.floor(rng() * colors.length)];
+    const alpha = 0.03 + rng() * 0.11;
+    const bGrad = ctx.createRadialGradient(bx, by, br * 0.15, bx, by, br);
+    bGrad.addColorStop(0, `${col}${Math.round(alpha * 255).toString(16).padStart(2, '0')}`);
+    bGrad.addColorStop(0.75, `${col}${Math.round(alpha * 0.45 * 255).toString(16).padStart(2, '0')}`);
+    bGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bGrad;
+    ctx.beginPath();
+    ctx.arc(bx, by, br, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function renderProceduralScene(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  sceneStyle: ThumbnailSceneStyle,
+  config: ThumbnailConfig,
+  themeColor: string
+) {
+  const isPortraitLayout = config.aspectRatio === '9:16';
+  const portraitLeft = (config.reciterPortraitPosition || 'right') === 'left';
+  const focalX =
+    config.showReciterPortrait !== false && config.layoutMode === 'reciter-focus'
+      ? isPortraitLayout
+        ? w * 0.5
+        : portraitLeft
+        ? w * 0.28
+        : w * 0.72
+      : w * 0.5;
+  const focalY = isPortraitLayout ? h * 0.34 : h * 0.44;
+
+  // Base gradient
+  const angleRad = ((config.bgGradientAngle || 135) * Math.PI) / 180;
+  const x2 = Math.cos(angleRad) * w;
+  const y2 = Math.sin(angleRad) * h;
+  const baseGrad = ctx.createLinearGradient(0, 0, x2, y2);
+  baseGrad.addColorStop(0, config.bgGradientFrom || '#0b0907');
+  baseGrad.addColorStop(1, config.bgGradientTo || '#1c150c');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  const rng = mulberry32(
+    (sceneStyle.length * 997 + (config.preset?.length || 5) * 131 + (isPortraitLayout ? 71 : 17)) >>> 0
+  );
+
+  if (sceneStyle === 'mosque-bokeh') {
+    const keyGrad = ctx.createRadialGradient(focalX, focalY * 0.85, 10, focalX, focalY * 0.85, Math.max(w, h) * 0.72);
+    keyGrad.addColorStop(0, 'rgba(245, 158, 11, 0.24)');
+    keyGrad.addColorStop(0.45, 'rgba(217, 119, 6, 0.08)');
+    keyGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = keyGrad;
+    ctx.fillRect(0, 0, w, h);
+    drawBokehLayer(ctx, w, h, 24, ['#FDE68A', '#F59E0B', '#D97706'], rng);
+  } else if (sceneStyle === 'mihrab-light') {
+    const keyGrad = ctx.createRadialGradient(w * 0.25, h * 0.15, 20, w * 0.25, h * 0.15, Math.max(w, h) * 0.8);
+    keyGrad.addColorStop(0, 'rgba(251, 191, 36, 0.22)');
+    keyGrad.addColorStop(0.5, 'rgba(180, 83, 9, 0.07)');
+    keyGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = keyGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 3 diagonal light shafts
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const startX = w * (0.08 + i * 0.26);
+      const beamW = w * 0.16;
+      const beamGrad = ctx.createLinearGradient(startX, 0, startX + w * 0.28, h);
+      beamGrad.addColorStop(0, 'rgba(253, 230, 138, 0.09)');
+      beamGrad.addColorStop(0.55, 'rgba(245, 158, 11, 0.035)');
+      beamGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = beamGrad;
+      ctx.beginPath();
+      ctx.moveTo(startX, 0);
+      ctx.lineTo(startX + beamW, 0);
+      ctx.lineTo(startX + beamW + w * 0.34, h);
+      ctx.lineTo(startX + w * 0.24, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    drawBokehLayer(ctx, w, h, 14, ['#FDE68A', '#F59E0B'], rng);
+  } else if (sceneStyle === 'emerald-courtyard') {
+    const keyGrad = ctx.createRadialGradient(focalX, focalY * 0.9, 12, focalX, focalY * 0.9, Math.max(w, h) * 0.72);
+    keyGrad.addColorStop(0, 'rgba(16, 185, 129, 0.24)');
+    keyGrad.addColorStop(0.5, 'rgba(5, 150, 105, 0.08)');
+    keyGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = keyGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const horizonMist = ctx.createLinearGradient(0, h * 0.62, 0, h);
+    horizonMist.addColorStop(0, 'rgba(16, 185, 129, 0)');
+    horizonMist.addColorStop(1, 'rgba(6, 78, 59, 0.28)');
+    ctx.fillStyle = horizonMist;
+    ctx.fillRect(0, h * 0.62, w, h * 0.38);
+
+    drawBokehLayer(ctx, w, h, 18, ['#6EE7B7', '#FDE68A', '#34D399'], rng);
+  } else if (sceneStyle === 'starlit-horizon') {
+    const nebula = ctx.createRadialGradient(w * 0.58, h * 0.36, 20, w * 0.58, h * 0.36, Math.max(w, h) * 0.68);
+    nebula.addColorStop(0, 'rgba(56, 189, 248, 0.20)');
+    nebula.addColorStop(0.5, 'rgba(30, 64, 175, 0.10)');
+    nebula.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = nebula;
+    ctx.fillRect(0, 0, w, h);
+
+    // Horizon glow
+    const horizon = ctx.createLinearGradient(0, h * 0.7, 0, h);
+    horizon.addColorStop(0, 'rgba(56, 189, 248, 0)');
+    horizon.addColorStop(1, 'rgba(56, 189, 248, 0.15)');
+    ctx.fillStyle = horizon;
+    ctx.fillRect(0, h * 0.7, w, h * 0.3);
+
+    // Crisp starfield
+    ctx.save();
+    for (let i = 0; i < 110; i++) {
+      const sx = rng() * w;
+      const sy = rng() * h * 0.85;
+      const sr = 0.6 + rng() * 1.6;
+      const alpha = 0.2 + rng() * 0.72;
+      ctx.fillStyle = `rgba(224, 242, 254, ${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (sceneStyle === 'obsidian-studio') {
+    const spotGrad = ctx.createRadialGradient(focalX, h * 0.38, 12, focalX, h * 0.38, Math.max(w, h) * 0.65);
+    spotGrad.addColorStop(0, `${themeColor}24`);
+    spotGrad.addColorStop(0.55, `${themeColor}08`);
+    spotGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = spotGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle architectural light wedge
+    ctx.save();
+    const wedge = ctx.createLinearGradient(0, 0, w * 0.7, h);
+    wedge.addColorStop(0, 'rgba(255, 255, 255, 0.045)');
+    wedge.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = wedge;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(w * 0.55, 0);
+    ctx.lineTo(w * 0.25, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else if (sceneStyle === 'mushaf-parchment') {
+    const lamp = ctx.createRadialGradient(w * 0.5, h * 0.36, 20, w * 0.5, h * 0.36, Math.max(w, h) * 0.68);
+    lamp.addColorStop(0, 'rgba(245, 158, 11, 0.22)');
+    lamp.addColorStop(0.5, 'rgba(180, 83, 9, 0.08)');
+    lamp.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = lamp;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle 12-point Islamic Shamsa medallion watermark behind centerpiece
+    ctx.save();
+    ctx.translate(w * 0.5, h * 0.44);
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.07)';
+    ctx.lineWidth = 1.4;
+    const shamsaR = Math.min(w, h) * 0.38;
+    for (let k = 0; k < 3; k++) {
+      ctx.save();
+      ctx.rotate((k * Math.PI) / 6);
+      ctx.strokeRect(-shamsaR * 0.7, -shamsaR * 0.7, shamsaR * 1.4, shamsaR * 1.4);
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, shamsaR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// =============================================================================
+// 4. DECORATIVE OVERLAYS (GOLD BORDERS, CORNERS & LIGHTS)
+// =============================================================================
 
 function drawMushafBorderOverlay(
   ctx: CanvasRenderingContext2D,
@@ -366,688 +758,723 @@ function drawMushafBorderOverlay(
   themeColor: string
 ) {
   if (style === 'none') return;
+  const pad = w > h ? 22 : 26;
   ctx.save();
-  const inset = 22;
-  ctx.strokeStyle = createLiquidGoldGradient(ctx, inset, inset, w - inset, h - inset);
-  ctx.lineWidth = style === 'double-mushaf' ? 2.2 : 1.4;
-  ctx.globalAlpha = 0.75;
-  ctx.strokeRect(inset, inset, w - inset * 2, h - inset * 2);
+  ctx.strokeStyle = createVerticalLiquidGold(ctx, pad, h - pad);
+  ctx.globalAlpha = style === 'double-mushaf' ? 0.72 : 0.42;
+  ctx.lineWidth = style === 'double-mushaf' ? 2.0 : 1.3;
+  roundRect(ctx, pad, pad, w - pad * 2, h - pad * 2, 10);
+  ctx.stroke();
 
   if (style === 'double-mushaf') {
-    ctx.strokeStyle = themeColor;
-    ctx.lineWidth = 0.9;
-    ctx.globalAlpha = 0.4;
-    ctx.strokeRect(inset + 8, inset + 8, w - (inset + 8) * 2, h - (inset + 8) * 2);
+    ctx.globalAlpha = 0.34;
+    ctx.lineWidth = 1.0;
+    roundRect(ctx, pad + 8, pad + 8, w - (pad + 8) * 2, h - (pad + 8) * 2, 7);
+    ctx.stroke();
+
+    // Subtle corner diamonds
+    ctx.globalAlpha = 0.75;
+    ctx.fillStyle = themeColor;
+    const dPad = pad + 8;
+    const corners: Array<[number, number]> = [
+      [dPad, dPad],
+      [w - dPad, dPad],
+      [dPad, h - dPad],
+      [w - dPad, h - dPad],
+    ];
+    for (const [cx, cy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 5);
+      ctx.lineTo(cx + 5, cy);
+      ctx.lineTo(cx, cy + 5);
+      ctx.lineTo(cx - 5, cy);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
   ctx.restore();
 }
 
-function createIslamicArchPath(
+function drawArabesqueCorner(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  w: number,
-  h: number
+  size: number,
+  color: string,
+  corner: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 ) {
-  const springY = y + h * 0.42;
-  const peakY = y;
-  const cx = x + w / 2;
+  ctx.save();
+  ctx.translate(x, y);
+  if (corner === 'top-right') ctx.scale(-1, 1);
+  if (corner === 'bottom-left') ctx.scale(1, -1);
+  if (corner === 'bottom-right') ctx.scale(-1, -1);
 
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.8;
+  ctx.globalAlpha = 0.55;
   ctx.beginPath();
-  ctx.moveTo(x, y + h);
-  ctx.lineTo(x, springY);
-  ctx.bezierCurveTo(x, y + h * 0.16, cx - w * 0.14, peakY + h * 0.04, cx, peakY);
-  ctx.bezierCurveTo(cx + w * 0.14, peakY + h * 0.04, x + w, y + h * 0.16, x + w, springY);
-  ctx.lineTo(x + w, y + h);
-  ctx.closePath();
+  ctx.moveTo(0, size);
+  ctx.lineTo(0, 4);
+  ctx.quadraticCurveTo(0, 0, 4, 0);
+  ctx.lineTo(size, 0);
+  ctx.stroke();
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(8, 8, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
-function paintPortraitWithLighting(
-  targetCtx: CanvasRenderingContext2D,
+function drawGoldenSparks(ctx: CanvasRenderingContext2D, w: number, h: number, color: string) {
+  const rng = mulberry32(90125);
+  ctx.save();
+  for (let i = 0; i < 36; i++) {
+    const sx = rng() * w;
+    const sy = rng() * h;
+    const sr = 1 + rng() * 2.4;
+    ctx.globalAlpha = 0.16 + rng() * 0.48;
+    ctx.fillStyle = i % 2 === 0 ? '#FEF3C7' : color;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawSunRays(ctx: CanvasRenderingContext2D, w: number, h: number, color: string) {
+  ctx.save();
+  const grad = ctx.createRadialGradient(w * 0.5, 0, 10, w * 0.5, 0, Math.max(w, h) * 0.85);
+  grad.addColorStop(0, `${color}28`);
+  grad.addColorStop(0.5, `${color}0a`);
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+
+// =============================================================================
+// 5. CINEMA-GRADE RECITER PORTRAIT COMPOSITOR
+// =============================================================================
+
+function applyPortraitLightingAndWarmth(
+  ctx: CanvasRenderingContext2D,
   pImg: HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
   dx: number,
   dy: number,
   dw: number,
   dh: number,
-  config: ThumbnailConfig,
-  flipCenterX?: number,
-  flipCenterY?: number
+  config: ThumbnailConfig
 ) {
   const exp = config.reciterPortraitExposure ?? 1.0;
   const con = config.reciterPortraitContrast ?? 1.0;
   const sat = config.reciterPortraitSaturation ?? 1.0;
   const warmth = config.reciterPortraitWarmth ?? 0;
 
-  targetCtx.save();
-  if (Math.abs(exp - 1) > 0.01 || Math.abs(con - 1) > 0.01 || Math.abs(sat - 1) > 0.01) {
-    targetCtx.filter = `brightness(${exp}) contrast(${con}) saturate(${sat})`;
-  }
+  // Tame harsh bright studio backgrounds while keeping facial contrast rich
+  const adjBright = Number((0.88 * exp).toFixed(3));
+  const adjContrast = Number((1.09 * con).toFixed(3));
+  const adjSat = Number((0.95 * sat).toFixed(3));
+
+  ctx.save();
+  ctx.filter = `brightness(${adjBright}) contrast(${adjContrast}) saturate(${adjSat})`;
   if (config.reciterPortraitFlip) {
-    if (flipCenterX !== undefined && flipCenterY !== undefined) {
-      targetCtx.translate(flipCenterX, flipCenterY);
-      targetCtx.scale(-1, 1);
-      targetCtx.translate(-flipCenterX, -flipCenterY);
-    } else {
-      targetCtx.translate(dw, 0);
-      targetCtx.scale(-1, 1);
-    }
+    ctx.translate(dx + dw / 2, dy + dh / 2);
+    ctx.scale(-1, 1);
+    ctx.translate(-(dx + dw / 2), -(dy + dh / 2));
   }
-  targetCtx.drawImage(pImg, dx, dy, dw, dh);
-  targetCtx.restore();
+  ctx.drawImage(pImg, sx, sy, sw, sh, dx, dy, dw, dh);
+  ctx.restore();
 
-  if (Math.abs(warmth) > 1) {
-    targetCtx.save();
-    targetCtx.globalCompositeOperation = 'source-atop';
-    const alpha = Math.min(0.28, (Math.abs(warmth) / 30) * 0.22);
-    targetCtx.fillStyle =
-      warmth > 0 ? `rgba(255, 175, 70, ${alpha})` : `rgba(110, 170, 255, ${alpha})`;
-    targetCtx.fillRect(dx, dy, dw, dh);
-    targetCtx.restore();
+  // Warmth / Cool studio glaze (supports both -1..1 and -30..30)
+  const normWarmth = Math.abs(warmth) > 1 ? Math.max(-1, Math.min(1, warmth / 30)) : warmth;
+  if (Math.abs(normWarmth) > 0.02) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-atop';
+    const alpha = Math.min(0.24, Math.abs(normWarmth) * 0.24);
+    ctx.fillStyle =
+      normWarmth > 0 ? `rgba(255, 178, 72, ${alpha})` : `rgba(96, 165, 250, ${alpha})`;
+    ctx.fillRect(dx, dy, dw, dh);
+    ctx.restore();
   }
 }
 
-function drawFeatheredPortrait(
-  ctx: CanvasRenderingContext2D,
-  pImg: HTMLImageElement,
-  drawX: number,
-  drawY: number,
-  drawW: number,
-  drawH: number,
-  centerX: number,
-  centerY: number,
-  isRight: boolean,
-  config: ThumbnailConfig,
-  themeColor: string
-) {
-  const offCanvas = document.createElement('canvas');
-  offCanvas.width = Math.max(1, Math.ceil(drawW));
-  offCanvas.height = Math.max(1, Math.ceil(drawH));
-  const offCtx = offCanvas.getContext('2d');
-  if (!offCtx) return;
-
-  paintPortraitWithLighting(offCtx, pImg, 0, 0, drawW, drawH, config);
-
-  offCtx.globalCompositeOperation = 'destination-in';
-  const featherPercent = Math.min(0.65, Math.max(0.15, config.reciterPortraitFeatherWidth ?? 0.38));
-  if (isRight) {
-    const hGrad = offCtx.createLinearGradient(0, 0, drawW, 0);
-    hGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
-    hGrad.addColorStop(featherPercent * 0.25, 'rgba(0, 0, 0, 0.12)');
-    hGrad.addColorStop(featherPercent * 0.65, 'rgba(0, 0, 0, 0.60)');
-    hGrad.addColorStop(featherPercent, 'rgba(0, 0, 0, 1.0)');
-    hGrad.addColorStop(1.0, 'rgba(0, 0, 0, 1.0)');
-    offCtx.fillStyle = hGrad;
-    offCtx.fillRect(0, 0, drawW, drawH);
-  } else {
-    const hGrad = offCtx.createLinearGradient(0, 0, drawW, 0);
-    hGrad.addColorStop(0.0, 'rgba(0, 0, 0, 1.0)');
-    hGrad.addColorStop(1.0 - featherPercent, 'rgba(0, 0, 0, 1.0)');
-    hGrad.addColorStop(1.0 - featherPercent * 0.35, 'rgba(0, 0, 0, 0.60)');
-    hGrad.addColorStop(1.0 - featherPercent * 0.1, 'rgba(0, 0, 0, 0.12)');
-    hGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-    offCtx.fillStyle = hGrad;
-    offCtx.fillRect(0, 0, drawW, drawH);
+/**
+ * Computes face-safe cover crop coordinates with headroom protection (srcY biased at 14%).
+ */
+function computeFaceSafeCoverCrop(
+  imgW: number,
+  imgH: number,
+  destW: number,
+  destH: number
+): { sx: number; sy: number; sw: number; sh: number } {
+  const imgAspect = imgW / Math.max(1, imgH);
+  const destAspect = destW / Math.max(1, destH);
+  if (imgAspect > destAspect) {
+    const sw = imgH * destAspect;
+    return { sx: (imgW - sw) * 0.5, sy: 0, sw, sh: imgH };
   }
-
-  if (config.reciterPortraitBottomFade !== false) {
-    const vGrad = offCtx.createLinearGradient(0, 0, 0, drawH);
-    vGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
-    vGrad.addColorStop(0.06, 'rgba(0, 0, 0, 1.0)');
-    vGrad.addColorStop(0.60, 'rgba(0, 0, 0, 1.0)');
-    vGrad.addColorStop(0.85, 'rgba(0, 0, 0, 0.40)');
-    vGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-    offCtx.fillStyle = vGrad;
-    offCtx.fillRect(0, 0, drawW, drawH);
-  }
-
-  offCtx.globalCompositeOperation = 'source-over';
-
-  ctx.save();
-  const rimColor = config.reciterPortraitRimColor || themeColor;
-  if (config.reciterPortraitGlow) {
-    const glowGrad = ctx.createRadialGradient(
-      centerX,
-      centerY,
-      50,
-      centerX,
-      centerY,
-      Math.max(drawW, drawH) * 0.65
-    );
-    glowGrad.addColorStop(0, `${rimColor}44`);
-    glowGrad.addColorStop(0.5, `${rimColor}14`);
-    glowGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = glowGrad;
-    ctx.beginPath();
-    ctx.arc(centerX, centerY, Math.max(drawW, drawH) * 0.65, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  if (config.reciterPortraitShadow !== false) {
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-    ctx.shadowBlur = 40;
-    ctx.shadowOffsetX = isRight ? -14 : 14;
-    ctx.shadowOffsetY = 8;
-  }
-
-  ctx.drawImage(offCanvas, drawX, drawY);
-  ctx.restore();
+  const sh = imgW / destAspect;
+  return { sx: 0, sy: (imgH - sh) * 0.14, sw: imgW, sh };
 }
 
-function drawArchFramedPortrait(
-  ctx: CanvasRenderingContext2D,
-  pImg: HTMLImageElement,
-  drawX: number,
-  drawY: number,
-  drawW: number,
-  drawH: number,
-  centerX: number,
-  centerY: number,
-  config: ThumbnailConfig,
-  themeColor: string
-): { bx: number; by: number; bw: number; bh: number } {
-  const archW = Math.min(drawW * 0.86, 520);
-  const archH = Math.min(drawH * 0.92, 650);
-  const ax = centerX - archW / 2;
-  const ay = centerY - archH / 2;
-  const rimColor = config.reciterPortraitRimColor || themeColor;
-
-  ctx.save();
-  const auraGrad = ctx.createRadialGradient(centerX, centerY, 50, centerX, centerY, archW * 0.8);
-  auraGrad.addColorStop(0, `${rimColor}40`);
-  auraGrad.addColorStop(0.7, `${rimColor}08`);
-  auraGrad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = auraGrad;
+function drawArchClipPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  const springY = y + h * 0.40;
+  const cx = x + w / 2;
   ctx.beginPath();
-  ctx.arc(centerX, centerY, archW * 0.8, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
-  ctx.shadowBlur = 36;
-  ctx.shadowOffsetY = 12;
-
-  ctx.save();
-  createIslamicArchPath(ctx, ax, ay, archW, archH);
-  ctx.fillStyle = 'rgba(5, 8, 15, 0.85)';
-  ctx.fill();
-  ctx.clip();
-
-  paintPortraitWithLighting(ctx, pImg, drawX, drawY, drawW, drawH, config, centerX, centerY);
-
-  if (config.reciterPortraitBottomFade !== false) {
-    const fadeH = archH * 0.30;
-    const bGrad = ctx.createLinearGradient(0, ay + archH - fadeH, 0, ay + archH);
-    bGrad.addColorStop(0, 'rgba(5, 8, 15, 0)');
-    bGrad.addColorStop(0.7, 'rgba(5, 8, 15, 0.7)');
-    bGrad.addColorStop(1, 'rgba(5, 8, 15, 0.98)');
-    ctx.fillStyle = bGrad;
-    ctx.fillRect(ax - 20, ay + archH - fadeH, archW + 40, fadeH + 20);
-  }
-  ctx.restore();
-
-  createIslamicArchPath(ctx, ax, ay, archW, archH);
-  ctx.strokeStyle = createLiquidGoldGradient(ctx, ax, ay, ax + archW, ay + archH);
-  ctx.lineWidth = 3.5;
-  ctx.shadowColor = `${rimColor}AA`;
-  ctx.shadowBlur = 18;
-  ctx.stroke();
-
-  ctx.save();
-  createIslamicArchPath(ctx, ax + 7, ay + 7, archW - 14, archH - 14);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-  ctx.lineWidth = 1.0;
-  ctx.shadowBlur = 0;
-  ctx.stroke();
-  ctx.restore();
-
-  ctx.restore();
-  return { bx: ax, by: ay, bw: archW, bh: archH };
-}
-
-function drawMedallionPortrait(
-  ctx: CanvasRenderingContext2D,
-  pImg: HTMLImageElement,
-  drawX: number,
-  drawY: number,
-  drawW: number,
-  drawH: number,
-  centerX: number,
-  centerY: number,
-  config: ThumbnailConfig,
-  themeColor: string
-): { bx: number; by: number; bw: number; bh: number } {
-  const rad = Math.min(drawW, drawH) * 0.44;
-  const rimColor = config.reciterPortraitRimColor || themeColor;
-
-  ctx.save();
-  const aura = ctx.createRadialGradient(centerX, centerY, rad * 0.3, centerX, centerY, rad * 1.35);
-  aura.addColorStop(0, `${rimColor}55`);
-  aura.addColorStop(0.7, `${rimColor}0A`);
-  aura.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = aura;
-  ctx.beginPath();
-  ctx.arc(centerX, centerY, rad * 1.35, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(centerX, centerY, rad, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(5, 8, 15, 0.9)';
-  ctx.fill();
-  ctx.clip();
-
-  paintPortraitWithLighting(ctx, pImg, drawX, drawY, drawW, drawH, config, centerX, centerY);
-
-  const fadeH = rad * 0.55;
-  const bGrad = ctx.createLinearGradient(0, centerY + rad - fadeH, 0, centerY + rad);
-  bGrad.addColorStop(0, 'rgba(5, 8, 15, 0)');
-  bGrad.addColorStop(1, 'rgba(5, 8, 15, 0.98)');
-  ctx.fillStyle = bGrad;
-  ctx.fillRect(centerX - rad, centerY + rad - fadeH, rad * 2, fadeH);
-  ctx.restore();
-
-  ctx.strokeStyle = createLiquidGoldGradient(ctx, centerX - rad, centerY - rad, centerX + rad, centerY + rad);
-  ctx.lineWidth = 3.5;
-  ctx.shadowColor = `${rimColor}AA`;
-  ctx.shadowBlur = 18;
-  ctx.beginPath();
-  ctx.arc(centerX, centerY, rad, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-  ctx.lineWidth = 1.0;
-  ctx.shadowBlur = 0;
-  ctx.beginPath();
-  ctx.arc(centerX, centerY, rad - 7, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.restore();
-  return { bx: centerX - rad, by: centerY - rad, bw: rad * 2, bh: rad * 2 };
-}
-
-function drawCardGlowPortrait(
-  ctx: CanvasRenderingContext2D,
-  pImg: HTMLImageElement,
-  drawX: number,
-  drawY: number,
-  drawW: number,
-  drawH: number,
-  centerX: number,
-  centerY: number,
-  config: ThumbnailConfig,
-  themeColor: string
-): { bx: number; by: number; bw: number; bh: number } {
-  const cardW = Math.min(drawW * 0.88, 540);
-  const cardH = Math.min(drawH * 0.92, 650);
-  const cx = centerX - cardW / 2;
-  const cy = centerY - cardH / 2;
-  const radius = 24;
-  const rimColor = config.reciterPortraitRimColor || themeColor;
-
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
-  ctx.shadowBlur = 36;
-  ctx.shadowOffsetY = 10;
-
-  ctx.save();
-  roundRect(ctx, cx, cy, cardW, cardH, radius);
-  ctx.fillStyle = 'rgba(8, 12, 22, 0.85)';
-  ctx.fill();
-  ctx.clip();
-
-  paintPortraitWithLighting(ctx, pImg, drawX, drawY, drawW, drawH, config, centerX, centerY);
-
-  const fadeH = cardH * 0.32;
-  const bGrad = ctx.createLinearGradient(0, cy + cardH - fadeH, 0, cy + cardH);
-  bGrad.addColorStop(0, 'rgba(8, 12, 22, 0)');
-  bGrad.addColorStop(1, 'rgba(8, 12, 22, 0.98)');
-  ctx.fillStyle = bGrad;
-  ctx.fillRect(cx, cy + cardH - fadeH, cardW, fadeH);
-  ctx.restore();
-
-  roundRect(ctx, cx, cy, cardW, cardH, radius);
-  ctx.strokeStyle = createLiquidGoldGradient(ctx, cx, cy, cx + cardW, cy + cardH);
-  ctx.lineWidth = 2.5;
-  ctx.shadowColor = `${rimColor}AA`;
-  ctx.shadowBlur = 16;
-  ctx.stroke();
-
-  ctx.restore();
-  return { bx: cx, by: cy, bw: cardW, bh: cardH };
-}
-
-function drawArabesqueCorner(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  size: number,
-  color: string,
-  quadrant: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
-) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  const sx = quadrant === 'top-right' || quadrant === 'bottom-right' ? -1 : 1;
-  const sy = quadrant === 'bottom-left' || quadrant === 'bottom-right' ? -1 : 1;
-  ctx.scale(sx, sy);
-
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = 1.5;
-
-  ctx.beginPath();
-  ctx.moveTo(0, size);
-  ctx.lineTo(0, 0);
-  ctx.lineTo(size, 0);
-  ctx.stroke();
-
-  ctx.fillRect(-2, -2, 4, 4);
-
-  ctx.beginPath();
-  ctx.moveTo(12, 12);
-  ctx.lineTo(24, 12);
-  ctx.lineTo(12, 24);
+  ctx.moveTo(x, y + h);
+  ctx.lineTo(x, springY);
+  ctx.bezierCurveTo(x, y + h * 0.14, cx - w * 0.16, y + h * 0.03, cx, y);
+  ctx.bezierCurveTo(cx + w * 0.16, y + h * 0.03, x + w, y + h * 0.14, x + w, springY);
+  ctx.lineTo(x + w, y + h);
   ctx.closePath();
-  ctx.globalAlpha = 0.35;
-  ctx.fill();
-
-  ctx.restore();
-}
-
-function drawMoorishArch(ctx: CanvasRenderingContext2D, w: number, h: number, color: string) {
-  ctx.save();
-  const centerX = w / 2;
-  const margin = 60;
-  const topY = 65;
-  const springY = 280;
-
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2.0;
-  ctx.globalAlpha = 0.45;
-  ctx.beginPath();
-  ctx.moveTo(margin, h - 40);
-  ctx.lineTo(margin, springY);
-  ctx.quadraticCurveTo(margin, topY + 25, centerX, topY);
-  ctx.quadraticCurveTo(w - margin, topY + 25, w - margin, springY);
-  ctx.lineTo(w - margin, h - 40);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
-  ctx.lineWidth = 1.0;
-  ctx.globalAlpha = 0.35;
-  ctx.beginPath();
-  ctx.moveTo(margin + 12, h - 50);
-  ctx.lineTo(margin + 12, springY + 5);
-  ctx.quadraticCurveTo(margin + 12, topY + 38, centerX, topY + 14);
-  ctx.quadraticCurveTo(w - (margin + 12), topY + 38, w - (margin + 12), springY + 5);
-  ctx.lineTo(w - (margin + 12), h - 50);
-  ctx.stroke();
-
-  ctx.fillStyle = color;
-  ctx.shadowColor = color;
-  ctx.shadowBlur = 15;
-  ctx.globalAlpha = 0.9;
-  ctx.beginPath();
-  ctx.arc(centerX, topY, 6, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.restore();
-}
-
-function drawSunRays(ctx: CanvasRenderingContext2D, w: number, h: number, color: string) {
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  ctx.globalAlpha = 0.14;
-  ctx.fillStyle = color;
-
-  const cx = w / 2;
-  const rays = [
-    [-340, -180],
-    [-140, -40],
-    [30, 140],
-    [210, 360],
-    [-520, -380],
-    [400, 540],
-  ];
-
-  for (const [x1, x2] of rays) {
-    ctx.beginPath();
-    ctx.moveTo(cx, 0);
-    ctx.lineTo(cx + x1, h);
-    ctx.lineTo(cx + x2, h);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  ctx.restore();
-}
-
-function drawGoldenSparks(ctx: CanvasRenderingContext2D, w: number, _h: number, color: string) {
-  ctx.save();
-  const cx = w / 2;
-  const sparks = [
-    { x: cx - 380, y: 140, r: 2.2, a: 0.8 },
-    { x: cx - 240, y: 80, r: 1.8, a: 0.6 },
-    { x: cx + 290, y: 110, r: 3.0, a: 0.9 },
-    { x: cx + 420, y: 220, r: 2.0, a: 0.7 },
-    { x: cx - 440, y: 340, r: 2.2, a: 0.85 },
-    { x: cx + 460, y: 390, r: 1.6, a: 0.6 },
-    { x: cx - 180, y: 430, r: 2.0, a: 0.75 },
-    { x: cx + 210, y: 470, r: 2.8, a: 0.9 },
-  ];
-
-  ctx.fillStyle = color;
-  ctx.shadowColor = color;
-  ctx.shadowBlur = 10;
-
-  for (const s of sparks) {
-    ctx.globalAlpha = s.a;
-    ctx.beginPath();
-    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.restore();
 }
 
 async function renderReciterPortraitLayer(
   ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
   config: ThumbnailConfig,
   reciterInfo: ReciterInfo | undefined,
   themeColor: string,
-  baseCenterX: number,
-  baseCenterY: number,
-  baseBoxW: number,
-  baseBoxH: number,
-  isRightSide: boolean,
   boundsOut: CanvasLayerBounds[]
 ) {
-  const t = getLayerTransform(config, 'reciter-portrait');
-  if (config.showReciterPortrait === false || t.hidden) return;
+  if (config.showReciterPortrait === false) return;
 
-  let reciterSrc: string | null = null;
+  let portraitUrl: string | undefined;
   if (config.reciterPortraitSource === 'custom' && config.reciterPortraitCustomUrl) {
-    reciterSrc = config.reciterPortraitCustomUrl;
+    portraitUrl = config.reciterPortraitCustomUrl;
   } else if (config.reciterPortraitSource === 'captured-frame' && config.bgCapturedDataUrl) {
-    reciterSrc = config.bgCapturedDataUrl;
+    portraitUrl = config.bgCapturedDataUrl;
   } else if (reciterInfo?.local_img) {
-    reciterSrc = `./${reciterInfo.local_img.replace(/^\/+/, '')}`;
-  } else if (reciterInfo?.img) {
-    reciterSrc = reciterInfo.img;
+    portraitUrl = reciterInfo.local_img;
   }
-  if (!reciterSrc) return;
+  if (!portraitUrl) return;
 
+  let pImg: HTMLImageElement;
   try {
-    const pImg = await loadCachedImage(reciterSrc);
-    if (!pImg || pImg.naturalWidth <= 0) return;
+    pImg = await loadCachedImage(portraitUrl);
+  } catch {
+    return;
+  }
+  if (!pImg.naturalWidth || !pImg.naturalHeight) return;
 
-    const totalScale = (config.reciterPortraitScale || 1.15) * (t.scale || 1);
-    const offsetX = (config.reciterPortraitOffsetX || 0) + t.offsetX;
-    const offsetY = (config.reciterPortraitOffsetY || 0) + t.offsetY;
+  const isPortraitLayout = config.aspectRatio === '9:16';
+  const isRight = (config.reciterPortraitPosition || 'right') === 'right';
+  const frameStyle = config.reciterPortraitFrameStyle || 'feathered-bleed';
+  const portraitT = getLayerTransform(config, 'reciter-portrait');
+  const rimColor = config.reciterPortraitRimColor || themeColor;
+  const scaleMod = (config.reciterPortraitScale ?? 1.08) * portraitT.scale;
+  const offX = (config.reciterPortraitOffsetX || 0) + portraitT.offsetX;
+  const offY = (config.reciterPortraitOffsetY || 0) + portraitT.offsetY;
 
-    const boxW = baseBoxW * totalScale;
-    const boxH = baseBoxH * totalScale;
-    const centerX = baseCenterX + offsetX;
-    const centerY = baseCenterY + offsetY;
+  if (frameStyle === 'feathered-bleed') {
+    // Full-bleed edge-anchored portrait box (flush to right/left/top edge — zero gap!)
+    const boxW = isPortraitLayout ? w : Math.round(w * 0.61);
+    const boxH = isPortraitLayout ? Math.round(h * 0.58) : h;
+    const boxX = isPortraitLayout ? 0 : isRight ? w - boxW : 0;
+    const boxY = 0;
 
-    const imgRatio = pImg.naturalWidth / pImg.naturalHeight;
-    const boxRatio = boxW / boxH;
-    let drawW = boxW;
-    let drawH = boxH;
-
-    if (imgRatio > boxRatio) {
-      drawW = boxW;
-      drawH = boxW / imgRatio;
-    } else {
-      drawH = boxH;
-      drawW = boxH * imgRatio;
+    // Backlight rim halo behind portrait focal point
+    if (config.reciterPortraitGlow !== false) {
+      const haloX = isPortraitLayout ? w * 0.5 : isRight ? w * 0.74 : w * 0.26;
+      const haloY = isPortraitLayout ? h * 0.28 : h * 0.44;
+      const haloR = Math.max(boxW, boxH) * 0.62;
+      const halo = ctx.createRadialGradient(haloX, haloY, 16, haloX, haloY, haloR);
+      halo.addColorStop(0, `${rimColor}42`);
+      halo.addColorStop(0.55, `${rimColor}14`);
+      halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.save();
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
     }
 
-    const drawX = centerX - drawW / 2;
-    const drawY = centerY - drawH / 2;
-    const frameStyle = config.reciterPortraitFrameStyle || 'feathered-bleed';
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = Math.max(1, boxW);
+    offCanvas.height = Math.max(1, boxH);
+    const offCtx = offCanvas.getContext('2d');
+    if (!offCtx) return;
 
-    let bx = drawX;
-    let by = drawY;
-    let bw = drawW;
-    let bh = drawH;
+    // Apply user scale + offset cleanly inside the full-bleed stage
+    const drawW = boxW * Math.max(1.0, scaleMod * 0.96);
+    const drawH = boxH * Math.max(1.0, scaleMod * 0.96);
+    const baseDx = isPortraitLayout
+      ? (boxW - drawW) * 0.5
+      : isRight
+      ? boxW - drawW
+      : 0;
+    const baseDy = (boxH - drawH) * 0.25;
+    const crop = computeFaceSafeCoverCrop(pImg.naturalWidth, pImg.naturalHeight, drawW, drawH);
 
-    if (frameStyle === 'islamic-arch') {
-      ({ bx, by, bw, bh } = drawArchFramedPortrait(
-        ctx,
-        pImg,
-        drawX,
-        drawY,
-        drawW,
-        drawH,
-        centerX,
-        centerY,
-        config,
-        themeColor
-      ));
-    } else if (frameStyle === 'circular-medallion') {
-      ({ bx, by, bw, bh } = drawMedallionPortrait(
-        ctx,
-        pImg,
-        drawX,
-        drawY,
-        drawW,
-        drawH,
-        centerX,
-        centerY,
-        config,
-        themeColor
-      ));
-    } else if (frameStyle === 'card-glow') {
-      ({ bx, by, bw, bh } = drawCardGlowPortrait(
-        ctx,
-        pImg,
-        drawX,
-        drawY,
-        drawW,
-        drawH,
-        centerX,
-        centerY,
-        config,
-        themeColor
-      ));
-    } else {
-      drawFeatheredPortrait(
-        ctx,
-        pImg,
-        drawX,
-        drawY,
-        drawW,
-        drawH,
-        centerX,
-        centerY,
-        isRightSide,
-        config,
-        themeColor
-      );
-      bx = drawX + drawW * 0.08;
-      by = drawY + drawH * 0.05;
-      bw = drawW * 0.84;
-      bh = drawH * 0.86;
+    applyPortraitLightingAndWarmth(
+      offCtx,
+      pImg,
+      crop.sx,
+      crop.sy,
+      crop.sw,
+      crop.sh,
+      baseDx + offX,
+      baseDy + offY,
+      drawW,
+      drawH,
+      config
+    );
+
+    // Subtle dark edge burn to blend bright robes naturally into studio backdrop
+    offCtx.save();
+    offCtx.globalCompositeOperation = 'source-atop';
+    const burnX = boxW * (isPortraitLayout ? 0.5 : isRight ? 0.56 : 0.44);
+    const burnY = boxH * 0.42;
+    const burnGrad = offCtx.createRadialGradient(burnX, burnY, Math.min(boxW, boxH) * 0.28, burnX, burnY, Math.max(boxW, boxH) * 0.78);
+    burnGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    burnGrad.addColorStop(0.75, 'rgba(0, 0, 0, 0.22)');
+    burnGrad.addColorStop(1, 'rgba(0, 0, 0, 0.56)');
+    offCtx.fillStyle = burnGrad;
+    offCtx.fillRect(0, 0, boxW, boxH);
+    offCtx.restore();
+
+    // Smooth S-curve directional + bottom alpha dissolve
+    offCtx.save();
+    offCtx.globalCompositeOperation = 'destination-in';
+    const featherW = Math.min(0.65, Math.max(0.20, config.reciterPortraitFeatherWidth ?? 0.42));
+
+    if (!isPortraitLayout) {
+      const hGrad = offCtx.createLinearGradient(0, 0, boxW, 0);
+      if (isRight) {
+        hGrad.addColorStop(0.0, 'rgba(0,0,0,0)');
+        hGrad.addColorStop(featherW * 0.28, 'rgba(0,0,0,0.16)');
+        hGrad.addColorStop(featherW * 0.62, 'rgba(0,0,0,0.68)');
+        hGrad.addColorStop(featherW, 'rgba(0,0,0,1)');
+        hGrad.addColorStop(1.0, 'rgba(0,0,0,1)');
+      } else {
+        hGrad.addColorStop(0.0, 'rgba(0,0,0,1)');
+        hGrad.addColorStop(1.0 - featherW, 'rgba(0,0,0,1)');
+        hGrad.addColorStop(1.0 - featherW * 0.62, 'rgba(0,0,0,0.68)');
+        hGrad.addColorStop(1.0 - featherW * 0.28, 'rgba(0,0,0,0.16)');
+        hGrad.addColorStop(1.0, 'rgba(0,0,0,0)');
+      }
+      offCtx.fillStyle = hGrad;
+      offCtx.fillRect(0, 0, boxW, boxH);
     }
+
+    if (config.reciterPortraitBottomFade !== false) {
+      const vGrad = offCtx.createLinearGradient(0, 0, 0, boxH);
+      vGrad.addColorStop(0.0, 'rgba(0,0,0,0.92)');
+      vGrad.addColorStop(isPortraitLayout ? 0.58 : 0.72, 'rgba(0,0,0,1)');
+      vGrad.addColorStop(isPortraitLayout ? 0.86 : 0.90, 'rgba(0,0,0,0.45)');
+      vGrad.addColorStop(1.0, 'rgba(0,0,0,0)');
+      offCtx.fillStyle = vGrad;
+      offCtx.fillRect(0, 0, boxW, boxH);
+    }
+    offCtx.restore();
+
+    ctx.drawImage(offCanvas, boxX, boxY);
 
     boundsOut.push({
       id: 'reciter-portrait',
       label: 'Reciter Portrait',
       kind: 'builtin',
-      x: bx,
-      y: by,
-      width: bw,
-      height: bh,
-      locked: t.locked,
+      x: isPortraitLayout ? 0 : isRight ? w * 0.45 : 0,
+      y: 0,
+      width: isPortraitLayout ? w : w * 0.55,
+      height: boxH,
+      locked: portraitT.locked,
     });
-  } catch (e) {
-    console.warn('Could not load reciter portrait image:', e);
+    return;
+  }
+
+  // Framed Portraits: circular-medallion / islamic-arch / card-glow
+  const centerX = (isPortraitLayout ? w * 0.5 : isRight ? w * 0.73 : w * 0.27) + offX;
+  const centerY = (isPortraitLayout ? h * 0.28 : h * 0.5) + offY;
+  const baseRadius = (isPortraitLayout ? w * 0.30 : h * 0.34) * scaleMod;
+
+  if (config.reciterPortraitGlow !== false) {
+    const aura = ctx.createRadialGradient(centerX, centerY, baseRadius * 0.4, centerX, centerY, baseRadius * 1.45);
+    aura.addColorStop(0, `${rimColor}48`);
+    aura.addColorStop(0.6, `${rimColor}14`);
+    aura.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.save();
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, baseRadius * 1.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.save();
+  if (config.reciterPortraitShadow !== false) {
+    ctx.shadowColor = 'rgba(0,0,0,0.85)';
+    ctx.shadowBlur = 30;
+    ctx.shadowOffsetY = 10;
+  }
+
+  const fW = baseRadius * 1.9;
+  const fH = frameStyle === 'islamic-arch' ? baseRadius * 2.3 : baseRadius * 2.0;
+  const fx = centerX - fW / 2;
+  const fy = centerY - fH / 2;
+
+  if (frameStyle === 'circular-medallion') {
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, baseRadius, 0, Math.PI * 2);
+  } else if (frameStyle === 'islamic-arch') {
+    drawArchClipPath(ctx, fx, fy, fW, fH);
+  } else {
+    roundRect(ctx, fx, fy, fW, fH, 26);
+  }
+  ctx.fillStyle = '#090d16';
+  ctx.fill();
+  ctx.clip();
+  ctx.shadowBlur = 0;
+
+  const drawX = frameStyle === 'circular-medallion' ? centerX - baseRadius : fx;
+  const drawY = frameStyle === 'circular-medallion' ? centerY - baseRadius : fy;
+  const drawW = frameStyle === 'circular-medallion' ? baseRadius * 2 : fW;
+  const drawH = frameStyle === 'circular-medallion' ? baseRadius * 2 : fH;
+  const crop = computeFaceSafeCoverCrop(pImg.naturalWidth, pImg.naturalHeight, drawW, drawH);
+
+  applyPortraitLightingAndWarmth(
+    ctx,
+    pImg,
+    crop.sx,
+    crop.sy,
+    crop.sw,
+    crop.sh,
+    drawX,
+    drawY,
+    drawW,
+    drawH,
+    config
+  );
+
+  // Inner edge studio vignette so bright studio clothes blend smoothly inside the frame
+  const innerVig = ctx.createRadialGradient(
+    centerX,
+    centerY,
+    Math.min(drawW, drawH) * 0.25,
+    centerX,
+    centerY,
+    Math.max(drawW, drawH) * 0.56
+  );
+  innerVig.addColorStop(0, 'rgba(0,0,0,0)');
+  innerVig.addColorStop(0.75, 'rgba(0,0,0,0.22)');
+  innerVig.addColorStop(1, 'rgba(0,0,0,0.58)');
+  ctx.fillStyle = innerVig;
+  ctx.fillRect(drawX, drawY, drawW, drawH);
+  ctx.restore();
+
+  // Metallic frame rim
+  ctx.save();
+  ctx.strokeStyle = createVerticalLiquidGold(ctx, drawY, drawY + drawH);
+  ctx.lineWidth = 4;
+  if (frameStyle === 'circular-medallion') {
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, baseRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = `${rimColor}66`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, baseRadius + 7, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (frameStyle === 'islamic-arch') {
+    drawArchClipPath(ctx, fx, fy, fW, fH);
+    ctx.stroke();
+  } else {
+    roundRect(ctx, fx, fy, fW, fH, 26);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  boundsOut.push({
+    id: 'reciter-portrait',
+    label: 'Reciter Portrait',
+    kind: 'builtin',
+    x: drawX,
+    y: drawY,
+    width: drawW,
+    height: drawH,
+    locked: portraitT.locked,
+  });
+}
+
+// =============================================================================
+// 6. COLLISION-FREE BADGE, QUOTE, LOGO & SVG RENDERERS
+// =============================================================================
+
+function drawEyebrowBadge(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  anchorX: number,
+  y: number,
+  align: 'left' | 'center',
+  fontSize: number,
+  fontFamily: string,
+  accentColor: string,
+  badgeId?: string
+): { x: number; y: number; width: number; height: number } {
+  // Clean leading emojis so vector crescent/dot renders crisply instead
+  const cleanText = text.replace(/^[\s●🌙🕌⭐🤲📿🎙️🎧💎]+/, '').trim() || text.trim();
+  ctx.save();
+  ctx.font = `700 ${fontSize}px ${fontFamily}`;
+  const textW = ctx.measureText(cleanText).width;
+  const iconSpace = 18;
+  const padX = 14;
+  const pillW = textW + padX * 2 + iconSpace;
+  const pillH = Math.round(fontSize * 1.95);
+  const px = align === 'center' ? anchorX - pillW / 2 : anchorX;
+
+  roundRect(ctx, px, y, pillW, pillH, pillH / 2);
+  ctx.fillStyle = 'rgba(10, 14, 22, 0.82)';
+  ctx.fill();
+  ctx.strokeStyle = `${accentColor}88`;
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  const iconX = px + padX + 5;
+  const iconY = y + pillH / 2;
+  if (badgeId === 'taraweeh' || badgeId === 'tahajjud-qiyam' || badgeId === 'peaceful-sleep') {
+    drawVectorCrescentIcon(ctx, iconX, iconY, 5.5, accentColor);
+  } else {
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.arc(iconX, iconY, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText(cleanText, px + padX + iconSpace, iconY + 0.5);
+  ctx.restore();
+
+  return { x: px, y, width: pillW, height: pillH };
+}
+
+function drawReciterCreditLine(
+  ctx: CanvasRenderingContext2D,
+  nameText: string,
+  x: number,
+  centerY: number,
+  align: 'left' | 'center',
+  fontSize: number,
+  fontFamily: string,
+  color: string,
+  accentColor: string,
+  showMic: boolean
+) {
+  ctx.save();
+  ctx.font = `600 ${fontSize}px ${fontFamily}`;
+  const textW = ctx.measureText(nameText).width;
+  const micGap = showMic ? fontSize * 1.15 : 0;
+  const totalW = textW + micGap;
+  const startX = align === 'center' ? x - totalW / 2 : x;
+
+  ctx.shadowColor = 'rgba(0,0,0,0.9)';
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 2;
+
+  if (showMic) {
+    drawVectorMicIcon(ctx, startX + fontSize * 0.38, centerY, fontSize * 0.82, accentColor);
+  }
+  ctx.fillStyle = color;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(nameText, startX + micGap, centerY);
+  ctx.restore();
+}
+
+function measureAndDrawColumnAyahQuote(
+  ctx: CanvasRenderingContext2D,
+  arabicText: string,
+  translationText: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  align: 'left' | 'center',
+  config: ThumbnailConfig,
+  themeColor: string
+): { x: number; y: number; width: number; height: number } {
+  const arFont = `'${config.ayahQuoteFontFamily || 'Amiri'}', 'KFGQPC Uthmanic Script HAFS', serif`;
+  const portraitScale = maxWidth > 700 ? 1.24 : 1.0;
+  const baseSize = Math.min(34, Math.max(20, Math.round((config.ayahQuoteFontSize || 24) * portraitScale)));
+  const arLayout = layoutAutoFitText(
+    ctx,
+    `﴿ ${arabicText} ﴾`,
+    baseSize,
+    700,
+    arFont,
+    maxWidth - 28,
+    2,
+    16
+  );
+  const trLayout =
+    translationText && config.ayahQuoteShowTranslation !== false
+      ? layoutAutoFitText(
+          ctx,
+          `“${translationText}”`,
+          Math.round(baseSize * 0.56),
+          500,
+          `'Hind Siliguri', 'Inter', sans-serif`,
+          maxWidth - 28,
+          2,
+          12
+        )
+      : null;
+
+  const contentW = Math.max(arLayout.width, trLayout?.width || 0);
+  const boxW = Math.min(maxWidth, Math.max(260, contentW + 34));
+  const boxH = arLayout.height + (trLayout ? trLayout.height + 6 : 0) + 22;
+  const bx = align === 'center' ? x - boxW / 2 : x;
+
+  ctx.save();
+  roundRect(ctx, bx, y, boxW, boxH, 10);
+  ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
+  ctx.fill();
+  ctx.strokeStyle = `${themeColor}55`;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  if (align === 'left') {
+    // Sleek vertical accent bar along left quote edge
+    ctx.fillStyle = themeColor;
+    roundRect(ctx, bx, y + 6, 3.5, boxH - 12, 2);
+    ctx.fill();
+  }
+
+  const textAnchorX = align === 'center' ? bx + boxW / 2 : bx + 18;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 ${arLayout.fontSize}px ${arFont}`;
+  ctx.fillStyle = '#FEF3C7';
+  const arStartY = y + 11 + arLayout.lineHeight * 0.5;
+  arLayout.lines.forEach((line, idx) => {
+    ctx.fillText(line, textAnchorX, arStartY + idx * arLayout.lineHeight);
+  });
+
+  if (trLayout) {
+    ctx.font = `500 ${trLayout.fontSize}px 'Hind Siliguri', 'Inter', sans-serif`;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
+    const trStartY = y + 15 + arLayout.height + trLayout.lineHeight * 0.45;
+    trLayout.lines.forEach((line, idx) => {
+      ctx.fillText(line, textAnchorX, trStartY + idx * trLayout.lineHeight);
+    });
+  }
+  ctx.restore();
+
+  return { x: bx, y, width: boxW, height: boxH };
+}
+
+async function drawOrnamentSvg(
+  ctx: CanvasRenderingContext2D,
+  svgAssetId: string,
+  cx: number,
+  cy: number,
+  scale: number,
+  tintColor: string,
+  opacity: number = 0.94
+): Promise<{ width: number; height: number } | null> {
+  const assetMeta = CALLIGRAPHY_SVG_ASSETS.find((a) => a.id === svgAssetId);
+  if (!assetMeta) return null;
+  try {
+    const img = await loadCachedImage(assetMeta.path);
+    if (!img.naturalWidth || !img.naturalHeight) return null;
+
+    const baseW = 340 * scale;
+    const drawW = baseW;
+    const drawH = (img.naturalHeight / img.naturalWidth) * drawW;
+
+    const off = document.createElement('canvas');
+    off.width = Math.max(1, Math.round(drawW));
+    off.height = Math.max(1, Math.round(drawH));
+    const octx = off.getContext('2d');
+    if (octx) {
+      octx.drawImage(img, 0, 0, off.width, off.height);
+      octx.globalCompositeOperation = 'source-in';
+      octx.fillStyle = tintColor;
+      octx.fillRect(0, 0, off.width, off.height);
+    }
+
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.shadowColor = `${tintColor}77`;
+    ctx.shadowBlur = 16;
+    ctx.drawImage(off, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+    ctx.restore();
+    return { width: drawW, height: drawH };
+  } catch {
+    return null;
   }
 }
 
-/**
- * Main Direct Canvas 2D Rendering Engine. Returns logical layer bounds for interactive selection & manipulation.
- */
+// =============================================================================
+// 7. MAIN CANVAS RENDER PIPELINE
+// =============================================================================
+
 export async function renderThumbnailToCanvas(
   canvas: HTMLCanvasElement,
   options: RenderThumbnailOptions
 ): Promise<CanvasLayerBounds[]> {
-  const { config, videoConfig, reciterInfo, ayahs, exportResolution } = options;
+  const {
+    config,
+    videoConfig,
+    reciterInfo,
+    customTimestamp,
+    ayahs = [],
+    exportResolution = '720p',
+  } = options;
 
-  let w = 1280;
-  let h = 720;
-  if (config.aspectRatio === '9:16') {
-    w = 1080;
-    h = 1920;
-  } else if (config.aspectRatio === '1:1') {
-    w = 1080;
-    h = 1080;
-  }
-
-  const resScale = getResolutionMultiplier(exportResolution);
-  canvas.width = Math.round(w * resScale);
-  canvas.height = Math.round(h * resScale);
-
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Could not get 2d context for thumbnail canvas');
-
-  ctx.setTransform(resScale, 0, 0, resScale, 0, 0);
-  await ensureFontsLoaded();
+  await ensureThumbnailFontsLoaded(config);
 
   const boundsOut: CanvasLayerBounds[] = [];
-  const isSalat = isSalatJammatManifest(options.customTimestamp);
+  const resMult = exportResolution === '4k' ? 3 : exportResolution === '1080p' ? 1.5 : 1;
+  const logicalW = config.aspectRatio === '9:16' ? 1080 : config.aspectRatio === '1:1' ? 1080 : 1280;
+  const logicalH = config.aspectRatio === '9:16' ? 1920 : config.aspectRatio === '1:1' ? 1080 : 720;
+
+  canvas.width = Math.round(logicalW * resMult);
+  canvas.height = Math.round(logicalH * resMult);
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return boundsOut;
+
+  ctx.setTransform(resMult, 0, 0, resMult, 0, 0);
+  const w = logicalW;
+  const h = logicalH;
+
+  const surahMeta = getSurahByNumber(videoConfig.surahNumber);
+  const isSalat = isSalatJammatManifest(customTimestamp);
   const salatMeta = isSalat
-    ? extractSalatMetadata(options.customTimestamp, {
-        salatPrayerType: config.salatPrayerType,
-        salatImamTitle: config.salatImamLabel,
+    ? extractSalatMetadata(customTimestamp, {
+        salatPrayerType: config.salatPrayerType || 'taraweeh',
+        salatImamTitle: config.salatImamLabel || 'imam-qari',
       })
     : null;
 
-  const surahMeta = getSurahByNumber(videoConfig.surahNumber);
-  const surahLigatureCode = `surah${String(videoConfig.surahNumber).padStart(3, '0')}`;
-  const localized = getLocalizedHeader(videoConfig, videoConfig.surahNumber, 0);
+  const localized = getLocalizedHeader(videoConfig, videoConfig.surahNumber, videoConfig.fromAyah || 1);
+  const translationName = config.translationBadgeText || getTranslationBookName(videoConfig);
+  const surahArabicTitle =
+    config.arabicCustomTitleText ||
+    (isSalat && salatMeta ? salatMeta.combinedSurahsAr : `سورة ${surahMeta?.nameArabic || ''}`);
+  const surahLigatureCode = getSurahLigatureCode(videoConfig.surahNumber);
 
-  const reciterName = config.reciterNameText || reciterInfo?.name || 'Holy Quran Recitation';
-  const reciterStyle = config.reciterStyleText || reciterInfo?.style;
-  const translationBook = config.translationBadgeText || getTranslationBookName(videoConfig);
-
-  const fromAyah = videoConfig.fromAyah;
-  const toAyah = videoConfig.toAyah;
-  const isFullSurah = fromAyah === 1 && toAyah === (surahMeta?.totalAyahs || 7);
+  const reciterName = config.reciterNameText || reciterInfo?.name || 'Mishari Rashid Alafasy';
+  const reciterStyle = config.reciterStyleText || reciterInfo?.style || '';
   const ayahRangeText =
     config.ayahRangeBadgeText ||
     (isSalat && salatMeta
-      ? `${salatMeta.prayerNameEn} • ${salatMeta.rakahsTextEn}`
-      : isFullSurah
-      ? `Surah ${videoConfig.surahNumber} • Full Surah (${surahMeta?.totalAyahs || 7} Verses)`
-      : fromAyah === toAyah
-      ? `Ayah ${fromAyah}`
-      : `Ayah ${fromAyah} – ${toAyah}`);
+      ? salatMeta.rakahsTextEn
+      : `Ayah ${videoConfig.fromAyah} - ${videoConfig.toAyah}`);
 
-  const surahEnglishName =
+  const surahEnglishTitle =
     config.englishSurahNameText ||
     (isSalat && salatMeta
-      ? salatMeta.combinedSurahsEn
-      : `Surah ${surahMeta?.nameTransliterated || localized.surahName || 'Al-Quran'}`);
+      ? salatMeta.combinedSurahsEn.toUpperCase()
+      : surahMeta?.nameTransliterated
+      ? `SURAH ${surahMeta.nameTransliterated.toUpperCase()}`
+      : `SURAH ${localized.surahName.toUpperCase()}`);
   const surahEnglishMeaning =
     config.englishMeaningText ||
     (isSalat && salatMeta ? salatMeta.prayerNameEn : surahMeta?.nameEnglish ? `"${surahMeta.nameEnglish}"` : '');
@@ -1055,82 +1482,55 @@ export async function renderThumbnailToCanvas(
   const themeColor = config.accentThemeColor || '#F59E0B';
   const isPortrait = config.aspectRatio === '9:16';
   const isSquare = config.aspectRatio === '1:1';
-  const scaleMod = isPortrait ? 1.45 : isSquare ? 1.15 : 1.0;
+  const sceneStyle: ThumbnailSceneStyle = config.bgSceneStyle || 'mosque-bokeh';
 
-  // Determine Material Finish (bridging legacy goldGradientText / titleMetallicGold flags)
   const resolvedMaterialFinish: TextMaterialFinish =
     config.titleMaterialFinish ||
-    (config.titleMetallicGold === false || config.goldGradientText === false ? 'pure-white' : 'liquid-gold');
+    (config.titleMetallicGold === false || config.goldGradientText === false
+      ? 'pure-white'
+      : 'liquid-gold');
 
-  // 1. Background + Color Grading
-  let bgSrc = config.bgPresetUrl;
-  if (config.bgType === 'captured-frame' && config.bgCapturedDataUrl) {
-    bgSrc = config.bgCapturedDataUrl;
-  } else if (config.bgType === 'custom' && config.bgCustomUrl) {
-    bgSrc = config.bgCustomUrl;
-  }
+  // -------------------------------------------------------------------------
+  // STEP 1: BACKGROUND (Studio Procedural Scene or Photo Frame + Color Grade)
+  // -------------------------------------------------------------------------
+  const imageSrc =
+    config.bgType === 'captured-frame' && config.bgCapturedDataUrl
+      ? config.bgCapturedDataUrl
+      : config.bgType === 'custom' && config.bgCustomUrl
+      ? config.bgCustomUrl
+      : config.bgType === 'preset' && config.bgPresetUrl
+      ? config.bgPresetUrl
+      : undefined;
 
   const gradeDef = getColorGradePreset(config.bgColorGrade);
   const bgExp = config.bgExposure ?? 1.0;
   const bgCon = config.bgContrast ?? 1.0;
   const bgSat = config.bgSaturation ?? 1.0;
-  const filterParts: string[] = [];
-  if (config.bgBlur > 0) filterParts.push(`blur(${config.bgBlur}px)`);
-  if (config.bgColorGrade && config.bgColorGrade !== 'natural') filterParts.push(gradeDef.cssFilter);
-  if (Math.abs(bgExp - 1) > 0.01) filterParts.push(`brightness(${bgExp})`);
-  if (Math.abs(bgCon - 1) > 0.01) filterParts.push(`contrast(${bgCon})`);
-  if (Math.abs(bgSat - 1) > 0.01) filterParts.push(`saturate(${bgSat})`);
 
-  if (config.bgType === 'gradient') {
-    const angleRad = ((config.bgGradientAngle || 135) * Math.PI) / 180;
-    const x2 = Math.cos(angleRad) * w;
-    const y2 = Math.sin(angleRad) * h;
-    const grad = ctx.createLinearGradient(0, 0, x2, y2);
-    grad.addColorStop(0, config.bgGradientFrom || '#03050a');
-    grad.addColorStop(1, config.bgGradientTo || '#0b1329');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-  } else if (bgSrc) {
+  if (imageSrc) {
     try {
-      const img = await loadCachedImage(bgSrc);
+      const img = await loadCachedImage(imageSrc);
+      const filterParts: string[] = [];
+      if (config.bgBlur > 0) filterParts.push(`blur(${config.bgBlur}px)`);
+      if (config.bgColorGrade && config.bgColorGrade !== 'natural') filterParts.push(gradeDef.cssFilter);
+      if (Math.abs(bgExp - 1) > 0.01) filterParts.push(`brightness(${bgExp})`);
+      if (Math.abs(bgCon - 1) > 0.01) filterParts.push(`contrast(${bgCon})`);
+      if (Math.abs(bgSat - 1) > 0.01) filterParts.push(`saturate(${bgSat})`);
+
       ctx.save();
-      if (filterParts.length > 0) {
-        ctx.filter = filterParts.join(' ');
-      }
-      const imgRatio = img.naturalWidth / img.naturalHeight;
-      const canvasRatio = w / h;
-      let drawW = w;
-      let drawH = h;
-      let offsetX = 0;
-      let offsetY = 0;
-
-      if (imgRatio > canvasRatio) {
-        drawH = h;
-        drawW = h * imgRatio;
-        offsetX = (w - drawW) / 2;
-      } else {
-        drawW = w;
-        drawH = w / imgRatio;
-        offsetY = (h - drawH) / 2;
-      }
-
-      // Slightly overscan blur edges so edge pixels stay opaque
+      if (filterParts.length > 0) ctx.filter = filterParts.join(' ');
+      const crop = computeFaceSafeCoverCrop(img.naturalWidth, img.naturalHeight, w, h);
       const pad = config.bgBlur > 0 ? config.bgBlur * 2 : 0;
-      ctx.drawImage(img, offsetX - pad, offsetY - pad, drawW + pad * 2, drawH + pad * 2);
+      ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, -pad, -pad, w + pad * 2, h + pad * 2);
       ctx.restore();
     } catch {
-      const grad = ctx.createLinearGradient(0, 0, w, h);
-      grad.addColorStop(0, '#03050a');
-      grad.addColorStop(1, '#0e1628');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, w, h);
+      renderProceduralScene(ctx, w, h, sceneStyle, config, themeColor);
     }
   } else {
-    ctx.fillStyle = '#03050a';
-    ctx.fillRect(0, 0, w, h);
+    renderProceduralScene(ctx, w, h, sceneStyle, config, themeColor);
   }
 
-  // Optional Color Grade tint overlay
+  // Color grade glaze
   if (config.bgColorGrade && config.bgColorGrade !== 'natural' && gradeDef.cssTintRgba) {
     ctx.save();
     ctx.fillStyle = gradeDef.cssTintRgba;
@@ -1138,68 +1538,62 @@ export async function renderThumbnailToCanvas(
     ctx.restore();
   }
 
-  // 2. Dimming Overlay Tint
+  // Gentle dimming tint
   ctx.save();
-  ctx.fillStyle = config.bgOverlayColor || '#03050a';
-  ctx.globalAlpha = config.bgOverlayOpacity ?? 0.5;
+  ctx.fillStyle = config.bgOverlayColor || '#050403';
+  ctx.globalAlpha = Math.min(0.88, Math.max(0, config.bgOverlayOpacity ?? 0.24));
   ctx.fillRect(0, 0, w, h);
   ctx.restore();
 
-  // 2b. Subtle Islamic Geometric Lattice Watermark
+  // Subtle Islamic lattice watermark
   if ((config.geometricLatticeOpacity ?? 0) > 0.005) {
     ctx.save();
     const tile = getGeometricLatticeTileCanvas();
     const pattern = ctx.createPattern(tile, 'repeat');
     if (pattern) {
-      ctx.globalAlpha = Math.min(0.28, config.geometricLatticeOpacity!);
+      ctx.globalAlpha = Math.min(0.24, config.geometricLatticeOpacity!);
       ctx.fillStyle = pattern;
       ctx.fillRect(0, 0, w, h);
     }
     ctx.restore();
   }
 
-  // 2c. Subtle Film Grain
+  // Film grain
   if ((config.bgFilmGrain ?? 0) > 0.005) {
     ctx.save();
     const grain = getFilmGrainPatternCanvas();
     const pattern = ctx.createPattern(grain, 'repeat');
     if (pattern) {
-      ctx.globalAlpha = Math.min(0.35, config.bgFilmGrain!);
+      ctx.globalAlpha = Math.min(0.30, config.bgFilmGrain!);
       ctx.fillStyle = pattern;
       ctx.fillRect(0, 0, w, h);
     }
     ctx.restore();
   }
 
-  // 3. Cinematic Vignette
+  // Vignette
   if (config.bgVignette) {
     ctx.save();
     const maxRadius = Math.sqrt(w * w + h * h) / 2;
-    const vigGrad = ctx.createRadialGradient(w / 2, h / 2, maxRadius * 0.35, w / 2, h / 2, maxRadius);
+    const vigGrad = ctx.createRadialGradient(w / 2, h / 2, maxRadius * 0.42, w / 2, h / 2, maxRadius);
     vigGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    vigGrad.addColorStop(0.65, 'rgba(0,0,0,0.45)');
-    vigGrad.addColorStop(1.0, 'rgba(0,0,0,0.92)');
+    vigGrad.addColorStop(0.68, 'rgba(0,0,0,0.34)');
+    vigGrad.addColorStop(1.0, 'rgba(0,0,0,0.82)');
     ctx.fillStyle = vigGrad;
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
   }
 
-  // 4-7. Decorative Atmosphere (now honors user toggles across all layouts)
-  if (config.showSunRays) {
-    drawSunRays(ctx, w, h, themeColor);
-  }
-  if (config.showGoldenSparks) {
-    drawGoldenSparks(ctx, w, h, themeColor);
-  }
-  if (config.showIslamicArchFrame) {
-    drawMoorishArch(ctx, w, h, themeColor);
-  }
+  if (config.showSunRays) drawSunRays(ctx, w, h, themeColor);
+  if (config.showGoldenSparks) drawGoldenSparks(ctx, w, h, themeColor);
+
+  // Subtle architectural framing (keep Mushaf borders inset & non-intrusive)
   if (config.mushafBorderStyle && config.mushafBorderStyle !== 'none') {
     drawMushafBorderOverlay(ctx, w, h, config.mushafBorderStyle, themeColor);
   }
   if (config.showArabesqueCorners) {
-    const margin = isPortrait ? 52 : 36;
-    const size = isPortrait ? 54 : 40;
+    const margin = isPortrait ? 44 : 34;
+    const size = isPortrait ? 46 : 36;
     drawArabesqueCorner(ctx, margin, margin, size, themeColor, 'top-left');
     drawArabesqueCorner(ctx, w - margin, margin, size, themeColor, 'top-right');
     drawArabesqueCorner(ctx, margin, h - margin, size, themeColor, 'bottom-left');
@@ -1208,1252 +1602,893 @@ export async function renderThumbnailToCanvas(
 
   const layoutMode: ThumbnailLayoutMode = config.layoutMode || 'reciter-focus';
 
+  // Resolve Smart Featured Ayah text if enabled
+  const quoteData = config.showAyahQuote
+    ? (() => {
+        if (config.ayahQuoteArabicText?.trim()) {
+          return {
+            arabic: config.ayahQuoteArabicText.trim(),
+            translation: config.ayahQuoteTranslationText?.trim() || '',
+          };
+        }
+        const auto = pickBestFeaturedAyah(ayahs, config.ayahQuoteIndex ?? 0);
+        if (!auto) return null;
+        return {
+          arabic: auto.arabic,
+          translation: config.ayahQuoteTranslationText?.trim() || auto.translation,
+        };
+      })()
+    : null;
+
+  // Resolve localized display title & reciter strings based on language mode
+  const langMode = config.titleLanguageMode || 'bengali';
+  const bnFont = `'${config.titleFontFamily || 'Hind Siliguri'}', 'Noto Sans Bengali', 'Tiro Bangla', sans-serif`;
+  const enFont = `'${config.titleFontFamily || 'Cinzel'}', 'Inter', sans-serif`;
+  const arFont = `'${config.arabicFontFamily || 'Amiri'}', 'KFGQPC Uthmanic Script HAFS', serif`;
+
+  const resolvedTitle =
+    langMode === 'bengali'
+      ? config.bengaliSurahTitleText ||
+        (isSalat && salatMeta
+          ? salatMeta.combinedSurahsBn
+          : getBengaliSurahTitle(videoConfig.surahNumber, config.bengaliSurahPrefix ?? 'সূরা: '))
+      : langMode === 'arabic'
+      ? surahArabicTitle
+      : langMode === 'bilingual'
+      ? surahMeta?.nameTransliterated?.toUpperCase() || surahEnglishTitle
+      : surahEnglishTitle;
+
+  const resolvedReciter =
+    langMode === 'bengali'
+      ? config.bengaliReciterNameText || getBengaliReciterName(reciterName)
+      : langMode === 'arabic'
+      ? config.arabicReciterNameText || getArabicReciterName(reciterName)
+      : reciterStyle
+      ? `${reciterName} • ${reciterStyle}`
+      : reciterName;
+
+  const titleFontSpec =
+    langMode === 'bengali' ? bnFont : langMode === 'arabic' ? arFont : enFont;
+  const reciterFontSpec =
+    langMode === 'bengali' ? bnFont : langMode === 'arabic' ? arFont : `'Inter', sans-serif`;
+
+  const activeBadgePreset =
+    config.activeBadge && config.activeBadge !== 'none'
+      ? THUMBNAIL_BADGE_PRESETS.find((b) => b.id === config.activeBadge)
+      : null;
+  const eyebrowText = activeBadgePreset
+    ? activeBadgePreset.label
+    : config.showHookTitle && config.hookTitleText
+    ? config.hookTitleText
+    : '';
+  const eyebrowColor = activeBadgePreset?.dot && activeBadgePreset.dot !== 'transparent'
+    ? activeBadgePreset.dot
+    : themeColor;
+
   // =========================================================================
-  // 8. LAYOUT ARCHETYPES
+  // STEP 2: ARCHETYPE RENDERERS (MEASURED DYNAMIC STACKS — ZERO COLLISIONS)
   // =========================================================================
+
   if (layoutMode === 'reciter-focus') {
-    const isRight = (config.reciterPortraitPosition || 'right') === 'right';
-    const textOnLeft = isRight;
+    await renderReciterPortraitLayer(ctx, w, h, config, reciterInfo, themeColor, boundsOut);
 
-    await renderReciterPortraitLayer(
-      ctx,
-      config,
-      reciterInfo,
-      themeColor,
-      isPortrait ? w * 0.5 : isRight ? w * 0.72 : w * 0.28,
-      isPortrait ? h * 0.35 : h * 0.52,
-      isPortrait ? w * 0.85 : w * 0.58,
-      isPortrait ? h * 0.55 : h * 1.08,
-      isRight,
-      boundsOut
-    );
-
+    // Protective directional shadow ramp on the text side
+    const isRightPortrait = (config.reciterPortraitPosition || 'right') === 'right';
     if (config.directionalShadowRamp !== false) {
-      const rampW = w * (config.directionalShadowWidth || 0.62);
-      const opacity = config.directionalShadowOpacity ?? 0.88;
+      const opacity = config.directionalShadowOpacity ?? 0.90;
       ctx.save();
-      let rampGrad: CanvasGradient;
       if (isPortrait) {
-        rampGrad = ctx.createLinearGradient(0, h, 0, h * 0.45);
-        rampGrad.addColorStop(0, `rgba(0, 0, 0, ${opacity})`);
-        rampGrad.addColorStop(0.5, `rgba(0, 0, 0, ${opacity * 0.85})`);
-        rampGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = rampGrad;
-        ctx.fillRect(0, h * 0.45, w, h * 0.55);
-      } else if (textOnLeft) {
-        rampGrad = ctx.createLinearGradient(0, 0, rampW, 0);
-        rampGrad.addColorStop(0, `rgba(0, 0, 0, ${opacity})`);
-        rampGrad.addColorStop(0.45, `rgba(0, 0, 0, ${opacity * 0.82})`);
-        rampGrad.addColorStop(0.8, `rgba(0, 0, 0, ${opacity * 0.4})`);
-        rampGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = rampGrad;
-        ctx.fillRect(0, 0, rampW, h);
+        const ramp = ctx.createLinearGradient(0, h * 0.40, 0, h * 0.72);
+        ramp.addColorStop(0, 'rgba(0,0,0,0)');
+        ramp.addColorStop(0.55, `rgba(0,0,0,${opacity * 0.82})`);
+        ramp.addColorStop(1, `rgba(0,0,0,${opacity})`);
+        ctx.fillStyle = ramp;
+        ctx.fillRect(0, h * 0.40, w, h * 0.60);
       } else {
-        rampGrad = ctx.createLinearGradient(w, 0, w - rampW, 0);
-        rampGrad.addColorStop(0, `rgba(0, 0, 0, ${opacity})`);
-        rampGrad.addColorStop(0.45, `rgba(0, 0, 0, ${opacity * 0.82})`);
-        rampGrad.addColorStop(0.8, `rgba(0, 0, 0, ${opacity * 0.4})`);
-        rampGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = rampGrad;
-        ctx.fillRect(w - rampW, 0, rampW, h);
+        const rampW = w * (config.directionalShadowWidth || 0.62);
+        if (isRightPortrait) {
+          const ramp = ctx.createLinearGradient(0, 0, rampW, 0);
+          ramp.addColorStop(0, `rgba(0,0,0,${opacity})`);
+          ramp.addColorStop(0.55, `rgba(0,0,0,${opacity * 0.85})`);
+          ramp.addColorStop(0.84, `rgba(0,0,0,${opacity * 0.35})`);
+          ramp.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = ramp;
+          ctx.fillRect(0, 0, rampW, h);
+        } else {
+          const ramp = ctx.createLinearGradient(w, 0, w - rampW, 0);
+          ramp.addColorStop(0, `rgba(0,0,0,${opacity})`);
+          ramp.addColorStop(0.55, `rgba(0,0,0,${opacity * 0.85})`);
+          ramp.addColorStop(0.84, `rgba(0,0,0,${opacity * 0.35})`);
+          ramp.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = ramp;
+          ctx.fillRect(w - rampW, 0, rampW, h);
+        }
       }
       ctx.restore();
     }
 
     const titleT = getLayerTransform(config, 'title-block');
     const badgeT = getLayerTransform(config, 'badge');
-    const baseTextX = (isPortrait ? w * 0.08 : textOnLeft ? w * 0.08 : w * 0.50) + titleT.offsetX;
-    const textMaxW = isPortrait ? w * 0.84 : w * 0.44;
-    const fontMultiplier = (config.titleFontSizeMultiplier || 1.0) * (isPortrait ? 1.25 : 1.0) * titleT.scale;
-    const langMode = config.titleLanguageMode || 'bengali';
+    const quoteT = getLayerTransform(config, 'ayah-quote');
+    const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
 
-    if (langMode === 'bengali') {
-      const contentCenterY = (isPortrait ? h * 0.76 : h * 0.50) + titleT.offsetY;
-      const titleText =
-        config.bengaliSurahTitleText ||
-        (isSalat && salatMeta
+    const textAlign: 'left' | 'center' = isPortrait ? 'center' : 'left';
+    const textMaxW = isPortrait ? w * 0.86 : isSquare ? w * 0.48 : w * 0.45;
+    const anchorX =
+      (isPortrait
+        ? w * 0.5
+        : isRightPortrait
+        ? w * 0.065
+        : w * 0.495) + titleT.offsetX;
+
+    // Measure components so whole stack centers cleanly inside its zone
+    const baseHeroSize = Math.round((isPortrait ? 96 : langMode === 'bengali' ? 92 : 76) * fontScale);
+    const titleLayout = layoutAutoFitText(
+      ctx,
+      resolvedTitle,
+      baseHeroSize,
+      800,
+      titleFontSpec,
+      textMaxW,
+      2,
+      36
+    );
+
+    const hasCalligCrest = Boolean(config.showSurahCalligraphy);
+    const calligCrestH = hasCalligCrest ? (isPortrait ? 86 : 74) : 0;
+    const eyebrowH = !badgeT.hidden && eyebrowText ? 38 : 0;
+    const bilingualSub =
+      langMode === 'bilingual'
+        ? isSalat && salatMeta
           ? salatMeta.combinedSurahsBn
-          : getBengaliSurahTitle(videoConfig.surahNumber, config.bengaliSurahPrefix ?? 'সূরা: '));
+          : getBengaliSurahTitle(videoConfig.surahNumber, config.bengaliSurahPrefix ?? 'সূরা: ')
+        : '';
+    const bilingualSubH = bilingualSub ? 32 : 0;
+    const dividerH = 22;
+    const reciterSize = Math.round((isPortrait ? 32 : 27) * fontScale);
+    const reciterH = reciterSize + 10;
 
-      const bnFont = `'${config.titleFontFamily || 'Hind Siliguri'}', 'Noto Sans Bengali', 'Tiro Bangla', sans-serif`;
-      const baseTitleSize = Math.round(62 * fontMultiplier);
-      const layout = layoutAutoFitText(ctx, titleText, baseTitleSize, 800, bnFont, textMaxW, 2, 26);
+    let quoteHeightEstimate = 0;
+    if (quoteData && !quoteT.hidden) {
+      quoteHeightEstimate = config.ayahQuoteShowTranslation !== false && quoteData.translation ? 96 : 64;
+    }
 
-      // Badge / Hook above title
-      const hasActiveBadge = config.activeBadge && config.activeBadge !== 'none';
-      if (!badgeT.hidden && (hasActiveBadge || (config.showHookTitle && config.hookTitleText))) {
-        ctx.save();
-        const hookFontSize = Math.round(15 * fontMultiplier * badgeT.scale);
-        ctx.font = `700 ${hookFontSize}px ${bnFont}`;
-        let badgePillText = config.hookTitleText;
-        if (hasActiveBadge) {
-          const badgePreset = THUMBNAIL_BADGE_PRESETS.find((b) => b.id === config.activeBadge);
-          badgePillText = config.badgeCustomText || badgePreset?.label || config.hookTitleText;
-        }
-        const bx = (isPortrait ? w * 0.08 : textOnLeft ? w * 0.08 : w * 0.50) + badgeT.offsetX;
-        const hookMetrics = ctx.measureText(badgePillText);
-        const hookPillW = Math.min(textMaxW, hookMetrics.width + 30);
-        const hookPillH = 28 * (isPortrait ? 1.2 : 1.0) * badgeT.scale;
-        const by = contentCenterY - layout.height / 2 - hookPillH - 18 + badgeT.offsetY;
+    const totalStackH =
+      (eyebrowH ? eyebrowH + 16 : 0) +
+      (calligCrestH ? calligCrestH + 10 : 0) +
+      titleLayout.height +
+      bilingualSubH +
+      dividerH +
+      reciterH +
+      (quoteHeightEstimate ? 20 + quoteHeightEstimate : 0);
 
-        roundRect(ctx, bx, by, hookPillW, hookPillH, 6);
-        ctx.fillStyle = hasActiveBadge ? 'rgba(16, 185, 129, 0.22)' : 'rgba(245, 158, 11, 0.2)';
-        ctx.fill();
-        ctx.strokeStyle = hasActiveBadge ? 'rgba(16, 185, 129, 0.55)' : 'rgba(245, 158, 11, 0.5)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
+    const stageTop = isPortrait ? h * 0.49 : h * 0.08;
+    const stageH = isPortrait ? h * 0.40 : h * 0.84;
+    let cursorY = Math.max(stageTop, stageTop + (stageH - totalStackH) / 2) + titleT.offsetY;
 
-        ctx.fillStyle = hasActiveBadge ? '#A7F3D0' : '#FDE68A';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(badgePillText, bx + 15, by + hookPillH / 2, hookPillW - 24);
-        ctx.restore();
+    // 1. Optional eyebrow pill
+    if (eyebrowH > 0) {
+      const bBounds = drawEyebrowBadge(
+        ctx,
+        eyebrowText,
+        anchorX + badgeT.offsetX,
+        cursorY + badgeT.offsetY,
+        textAlign,
+        15,
+        bnFont,
+        eyebrowColor,
+        config.activeBadge
+      );
+      boundsOut.push({
+        id: 'badge',
+        label: 'Status Badge',
+        kind: 'builtin',
+        ...bBounds,
+        locked: badgeT.locked,
+      });
+      cursorY += eyebrowH + 16;
+    }
 
-        boundsOut.push({
-          id: 'badge',
-          label: 'Badge / Tag',
-          kind: 'builtin',
-          x: bx,
-          y: by,
-          width: hookPillW,
-          height: hookPillH,
-          locked: badgeT.locked,
-        });
-      }
+    // 2. Luminous Surah Calligraphy Crest
+    if (hasCalligCrest) {
+      ctx.save();
+      const crestSize = Math.round((isPortrait ? 84 : 74) * (config.surahCalligraphyScale || 1.0));
+      ctx.font = `${crestSize}px 'surah-name-v1', sans-serif`;
+      ctx.textAlign = textAlign;
+      ctx.textBaseline = 'middle';
+      const crestY = cursorY + calligCrestH * 0.48;
+      drawHeroTextLine(
+        ctx,
+        surahLigatureCode,
+        anchorX,
+        crestY,
+        crestSize,
+        resolvedMaterialFinish,
+        config.surahCalligraphyColor || themeColor,
+        config.surahCalligraphyGlow ? themeColor : undefined
+      );
+      ctx.restore();
+      cursorY += calligCrestH + 8;
+    }
 
-      if (!titleT.hidden) {
-        ctx.save();
-        applyLetterSpacing(ctx, config.titleLetterSpacing || 0);
-        ctx.font = `800 ${layout.fontSize}px ${bnFont}`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
+    // 3. Commanding Hero Surah Title
+    const titleStartTop = cursorY;
+    ctx.save();
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+    ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
+    ctx.textAlign = textAlign;
+    ctx.textBaseline = 'middle';
+    titleLayout.lines.forEach((line, idx) => {
+      const ly = cursorY + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48;
+      drawHeroTextLine(
+        ctx,
+        line,
+        anchorX,
+        ly,
+        titleLayout.fontSize,
+        resolvedMaterialFinish,
+        config.englishSurahNameColor,
+        themeColor
+      );
+    });
+    ctx.restore();
+    cursorY += titleLayout.height;
 
-        const topLineY = contentCenterY - ((layout.lines.length - 1) * layout.lineHeight) / 2;
-        layout.lines.forEach((line, idx) => {
-          const ly = topLineY + idx * layout.lineHeight;
-          ctx.strokeStyle = 'rgba(12, 6, 2, 0.95)';
-          ctx.lineWidth = Math.max(2, Math.round(layout.fontSize * 0.035));
-          ctx.lineJoin = 'round';
-          ctx.shadowBlur = 0;
-          ctx.strokeText(line, baseTextX, ly);
+    if (bilingualSub) {
+      ctx.save();
+      ctx.font = `700 ${Math.round(24 * fontScale)}px ${bnFont}`;
+      ctx.fillStyle = 'rgba(254, 243, 199, 0.92)';
+      ctx.textAlign = textAlign;
+      ctx.textBaseline = 'top';
+      ctx.fillText(bilingualSub, anchorX, cursorY + 2, textMaxW);
+      ctx.restore();
+      cursorY += bilingualSubH;
+    }
 
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.98)';
-          ctx.shadowBlur = 28;
-          ctx.shadowOffsetX = 3;
-          ctx.shadowOffsetY = 6;
-          ctx.fillStyle = resolveMaterialFill(
-            ctx,
-            resolvedMaterialFinish,
-            baseTextX,
-            ly - layout.fontSize * 0.55,
-            baseTextX,
-            ly + layout.fontSize * 0.45,
-            config.englishSurahNameColor
-          );
-          ctx.fillText(line, baseTextX, ly);
-        });
-
-        const reciterBn = config.bengaliReciterNameText || getBengaliReciterName(reciterName);
-        const mic = config.showMicIcon !== false ? '🎤 ' : '';
-        const imamPrefix = isSalat && salatMeta ? `${salatMeta.imamTitleBn}: ` : '';
-        const reciterFullText = `${mic}${imamPrefix}${reciterBn}`;
-        const reciterFontSize = Math.round(28 * fontMultiplier);
-        const reciterY = topLineY + (layout.lines.length - 1) * layout.lineHeight + layout.fontSize * 0.72;
-
-        ctx.font = `700 ${reciterFontSize}px ${bnFont}`;
-        const rWidth = Math.min(textMaxW, ctx.measureText(reciterFullText).width);
-        ctx.strokeStyle = 'rgba(10, 5, 2, 0.85)';
-        ctx.lineWidth = 2;
-        ctx.shadowBlur = 0;
-        ctx.strokeText(reciterFullText, baseTextX, reciterY, textMaxW);
-
-        ctx.shadowBlur = 18;
-        ctx.shadowOffsetY = 3;
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-        ctx.fillStyle = resolvedMaterialFinish === 'liquid-gold' ? '#FEF3C7' : '#E5E7EB';
-        ctx.fillText(reciterFullText, baseTextX, reciterY, textMaxW);
-        ctx.restore();
-
-        const blockTop = topLineY - layout.fontSize * 0.55;
-        const blockBottom = reciterY + reciterFontSize * 0.6;
-        boundsOut.push({
-          id: 'title-block',
-          label: 'Surah Title & Reciter',
-          kind: 'builtin',
-          x: baseTextX,
-          y: blockTop,
-          width: Math.max(layout.width, rWidth),
-          height: blockBottom - blockTop,
-          locked: titleT.locked,
-        });
-      }
-    } else if (langMode === 'arabic') {
-      const contentCenterY = (isPortrait ? h * 0.74 : h * 0.50) + titleT.offsetY;
-      const arFont = `'${config.arabicFontFamily || 'Amiri'}', 'KFGQPC Uthmanic Script HAFS', serif`;
-      const calligT = getLayerTransform(config, 'calligraphy');
-      const anchorX = isPortrait ? w * 0.92 : textOnLeft ? w * 0.48 : w * 0.92;
-
-      if (config.showSurahCalligraphy !== false && !calligT.hidden) {
-        ctx.save();
-        const calligSize = Math.round(92 * fontMultiplier * calligT.scale);
-        ctx.font = `${calligSize}px 'surah-name-v1', sans-serif`;
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'middle';
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
-        ctx.shadowBlur = 24;
-        ctx.shadowOffsetY = 5;
-        const cx = anchorX + calligT.offsetX;
-        const cy = contentCenterY - 82 + calligT.offsetY;
-        ctx.fillStyle = resolveMaterialFill(ctx, resolvedMaterialFinish, cx - 200, cy - 30, cx, cy + 30);
-        ctx.fillText(surahLigatureCode, cx, cy);
-        ctx.restore();
-        boundsOut.push({
-          id: 'calligraphy',
-          label: 'Calligraphy Emblem',
-          kind: 'builtin',
-          x: cx - 220,
-          y: cy - calligSize * 0.5,
-          width: 220,
-          height: calligSize,
-          locked: calligT.locked,
-        });
-      }
-
-      if (!titleT.hidden) {
-        ctx.save();
-        const arTitle =
-          config.arabicCustomTitleText ||
-          (isSalat && salatMeta ? salatMeta.combinedSurahsAr : `سُورَةُ ${surahMeta?.nameArabic || ''}`);
-        const arLayout = layoutAutoFitText(ctx, arTitle, Math.round(58 * fontMultiplier), 700, arFont, textMaxW, 2, 28);
-        ctx.font = `700 ${arLayout.fontSize}px ${arFont}`;
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'middle';
-        ctx.shadowColor = 'rgba(0,0,0,0.95)';
-        ctx.shadowBlur = 24;
-        ctx.shadowOffsetY = 5;
-
-        const rx = anchorX + titleT.offsetX;
-        const topY = contentCenterY - ((arLayout.lines.length - 1) * arLayout.lineHeight) / 2;
-        arLayout.lines.forEach((line, idx) => {
-          const ly = topY + idx * arLayout.lineHeight;
-          ctx.fillStyle = resolveMaterialFill(ctx, resolvedMaterialFinish, rx - textMaxW, ly - 30, rx, ly + 30);
-          ctx.fillText(line, rx, ly);
-        });
-
-        const arReciter = config.arabicReciterNameText || getArabicReciterName(reciterName);
-        const rSize = Math.round(28 * fontMultiplier);
-        const reciterY = topY + (arLayout.lines.length - 1) * arLayout.lineHeight + arLayout.fontSize * 0.72;
-        ctx.font = `700 ${rSize}px ${arFont}`;
-        ctx.fillStyle = '#E2E8F0';
-        ctx.fillText(`القارئ: ${arReciter}`, rx, reciterY, textMaxW);
-        ctx.restore();
-
-        boundsOut.push({
-          id: 'title-block',
-          label: 'Arabic Title & Reciter',
-          kind: 'builtin',
-          x: anchorX + titleT.offsetX - Math.max(arLayout.width, 200),
-          y: topY - arLayout.fontSize * 0.55,
-          width: Math.max(arLayout.width, 200),
-          height: reciterY + rSize * 0.6 - (topY - arLayout.fontSize * 0.55),
-          locked: titleT.locked,
-        });
-      }
-    } else if (langMode === 'calligraphy-english' || langMode === 'bilingual') {
-      const contentCenterY = (isPortrait ? h * 0.74 : h * 0.48) + titleT.offsetY;
-      const calligT = getLayerTransform(config, 'calligraphy');
-      const enFont = `'${config.titleFontFamily || 'Cinzel'}', 'Inter', serif`;
-
-      if (config.showSurahCalligraphy !== false && !calligT.hidden) {
-        ctx.save();
-        const calligSize = Math.round(92 * fontMultiplier * calligT.scale);
-        ctx.font = `${calligSize}px 'surah-name-v1', sans-serif`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
-        ctx.shadowBlur = 24;
-        ctx.shadowOffsetY = 5;
-        const cx = (isPortrait ? w * 0.08 : textOnLeft ? w * 0.08 : w * 0.50) + calligT.offsetX;
-        const cy = (isPortrait ? h * 0.74 : h * 0.48) - 68 + calligT.offsetY;
-        ctx.fillStyle = resolveMaterialFill(ctx, resolvedMaterialFinish, cx, cy - 30, cx + 220, cy + 30);
-        ctx.fillText(surahLigatureCode, cx, cy);
-        ctx.restore();
-        boundsOut.push({
-          id: 'calligraphy',
-          label: 'Calligraphy Emblem',
-          kind: 'builtin',
-          x: cx,
-          y: cy - calligSize * 0.5,
-          width: 220,
-          height: calligSize,
-          locked: calligT.locked,
-        });
-      }
-
-      if (!titleT.hidden) {
-        ctx.save();
-        applyLetterSpacing(ctx, config.titleLetterSpacing || 0);
-        const englishTitle =
-          config.englishSurahNameText ||
-          surahMeta?.nameTransliterated?.toUpperCase() ||
-          `SURAH ${videoConfig.surahNumber}`;
-        const enLayout = layoutAutoFitText(ctx, englishTitle, Math.round(48 * fontMultiplier), 800, enFont, textMaxW, 2, 24);
-        ctx.font = `800 ${enLayout.fontSize}px ${enFont}`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
-        ctx.shadowBlur = 24;
-        ctx.shadowOffsetY = 4;
-
-        const topY = contentCenterY + 6;
-        enLayout.lines.forEach((line, idx) => {
-          const ly = topY + idx * enLayout.lineHeight;
-          ctx.fillStyle = resolveMaterialFill(
-            ctx,
-            resolvedMaterialFinish,
-            baseTextX,
-            ly - 25,
-            baseTextX + 260,
-            ly + 25,
-            config.englishSurahNameColor || '#FFFFFF'
-          );
-          ctx.fillText(line, baseTextX, ly);
-        });
-
-        let curY = topY + (enLayout.lines.length - 1) * enLayout.lineHeight + enLayout.fontSize * 0.68;
-        if (config.showHookTitle && config.hookTitleText) {
-          const hookFontSize = Math.round(17 * fontMultiplier);
-          ctx.font = `700 ${hookFontSize}px 'Inter', sans-serif`;
-          ctx.fillStyle = config.hookTitleColor || '#93C5FD';
-          ctx.shadowBlur = 12;
-          ctx.fillText(config.hookTitleText.toUpperCase(), baseTextX, curY, textMaxW);
-          curY += 32;
-        }
-
-        const reciterEn = (config.reciterNameText || reciterName).toUpperCase();
-        const reciterFontSize = Math.round(18 * fontMultiplier);
-        ctx.font = `600 ${reciterFontSize}px 'Inter', sans-serif`;
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-        ctx.shadowBlur = 10;
-        ctx.fillText(reciterEn, baseTextX, curY, textMaxW);
-        ctx.restore();
-
-        boundsOut.push({
-          id: 'title-block',
-          label: 'Surah Title & Reciter',
-          kind: 'builtin',
-          x: baseTextX,
-          y: topY - enLayout.fontSize * 0.5,
-          width: Math.max(enLayout.width, 220),
-          height: curY + 18 - (topY - enLayout.fontSize * 0.5),
-          locked: titleT.locked,
-        });
-      }
+    // 4. Thin Ornamental Accent Rule
+    const barW = Math.min(textMaxW * 0.45, 90);
+    if (isPortrait) {
+      drawGoldDivider(ctx, anchorX, cursorY + 10, barW * 1.6, themeColor);
     } else {
-      // Standard English Mode
-      if (!titleT.hidden) {
-        ctx.save();
-        applyLetterSpacing(ctx, config.titleLetterSpacing || 0);
-        const enFont = `'${config.titleFontFamily || 'Inter'}', sans-serif`;
-        const englishTitle =
-          config.englishSurahNameText ||
-          surahMeta?.nameTransliterated?.toUpperCase() ||
-          `SURAH ${videoConfig.surahNumber}`;
-        const enLayout = layoutAutoFitText(ctx, englishTitle, Math.round(54 * fontMultiplier), 800, enFont, textMaxW, 2, 26);
-        ctx.font = `800 ${enLayout.fontSize}px ${enFont}`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
-        ctx.shadowBlur = 24;
-        ctx.shadowOffsetY = 4;
+      ctx.save();
+      const barGrad = ctx.createLinearGradient(anchorX, 0, anchorX + barW, 0);
+      barGrad.addColorStop(0, '#FEF3C7');
+      barGrad.addColorStop(0.5, themeColor);
+      barGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = barGrad;
+      roundRect(ctx, anchorX, cursorY + 8, barW, 3, 1.5);
+      ctx.fill();
+      ctx.restore();
+    }
+    cursorY += dividerH;
 
-        const baseY = (isPortrait ? h * 0.74 : h * 0.48) + titleT.offsetY;
-        enLayout.lines.forEach((line, idx) => {
-          const ly = baseY + idx * enLayout.lineHeight;
-          ctx.fillStyle = resolveMaterialFill(ctx, resolvedMaterialFinish, baseTextX, ly - 30, baseTextX + 280, ly + 30);
-          ctx.fillText(line, baseTextX, ly);
-        });
+    // 5. Reciter Credit with Vector Microphone
+    if (config.showReciterBadge !== false) {
+      drawReciterCreditLine(
+        ctx,
+        resolvedReciter,
+        anchorX,
+        cursorY + reciterSize * 0.48,
+        textAlign,
+        reciterSize,
+        reciterFontSpec,
+        'rgba(248, 250, 252, 0.94)',
+        themeColor,
+        config.showMicIcon !== false
+      );
+      cursorY += reciterH;
+    }
 
-        const reciterText = config.reciterNameText || reciterName;
-        const reciterY = baseY + (enLayout.lines.length - 1) * enLayout.lineHeight + enLayout.fontSize * 0.78;
-        ctx.font = `600 ${Math.round(24 * fontMultiplier)}px 'Inter', sans-serif`;
-        ctx.fillStyle = '#E5E7EB';
-        ctx.fillText(`${config.showMicIcon !== false ? '🎙️ ' : ''}${reciterText}`, baseTextX, reciterY, textMaxW);
-        ctx.restore();
+    boundsOut.push({
+      id: 'title-block',
+      label: 'Title & Reciter',
+      kind: 'builtin',
+      x: isPortrait ? anchorX - titleLayout.width / 2 : anchorX,
+      y: titleStartTop,
+      width: Math.max(titleLayout.width, 220),
+      height: cursorY - titleStartTop,
+      locked: titleT.locked,
+    });
 
-        boundsOut.push({
-          id: 'title-block',
-          label: 'Surah Title & Reciter',
-          kind: 'builtin',
-          x: baseTextX,
-          y: baseY - enLayout.fontSize * 0.5,
-          width: Math.max(enLayout.width, 220),
-          height: reciterY + 20 - (baseY - enLayout.fontSize * 0.5),
-          locked: titleT.locked,
-        });
-      }
+    // 6. Optional Ayah Quote neatly inside text column (never collides with portrait!)
+    if (quoteData && !quoteT.hidden) {
+      const qBounds = measureAndDrawColumnAyahQuote(
+        ctx,
+        quoteData.arabic,
+        quoteData.translation,
+        anchorX + quoteT.offsetX,
+        cursorY + 14 + quoteT.offsetY,
+        textMaxW,
+        textAlign,
+        config,
+        themeColor
+      );
+      boundsOut.push({
+        id: 'ayah-quote',
+        label: 'Featured Ayah Quote',
+        kind: 'builtin',
+        ...qBounds,
+        locked: quoteT.locked,
+      });
     }
   } else if (layoutMode === 'split-screen' && !isPortrait) {
     // -----------------------------------------------------------------------
-    // LAYOUT 1: SPLIT-SCREEN
+    // SPLIT-SCREEN: Glowing Left Medallion + Commanding Right Typography Stack
     // -----------------------------------------------------------------------
     const calligT = getLayerTransform(config, 'calligraphy');
     const titleT = getLayerTransform(config, 'title-block');
     const hookT = getLayerTransform(config, 'hook-card');
     const badgeT = getLayerTransform(config, 'badge');
 
-    const leftCenterX = w * 0.27 + calligT.offsetX;
-    const leftCenterY = h * 0.48 + calligT.offsetY;
-    const rightLeftX = w * 0.51 + titleT.offsetX;
-    const rightMaxW = w * 0.44;
+    const medCenterX = w * 0.255 + calligT.offsetX;
+    const medCenterY = h * 0.50 + calligT.offsetY;
+    const medR = 148 * (config.surahCalligraphyScale || 1.05) * calligT.scale;
 
     if (config.showSurahCalligraphy && !calligT.hidden) {
       ctx.save();
-      const medRadius = 135 * (config.surahCalligraphyScale || 1.15) * calligT.scale;
       if (config.calligraphyMedallion !== false) {
-        const auraGrad = ctx.createRadialGradient(leftCenterX, leftCenterY, 20, leftCenterX, leftCenterY, medRadius * 1.5);
-        auraGrad.addColorStop(0, `${themeColor}66`);
-        auraGrad.addColorStop(0.6, `${themeColor}15`);
-        auraGrad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = auraGrad;
+        const aura = ctx.createRadialGradient(medCenterX, medCenterY, 20, medCenterX, medCenterY, medR * 1.5);
+        aura.addColorStop(0, `${themeColor}55`);
+        aura.addColorStop(0.55, `${themeColor}14`);
+        aura.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = aura;
         ctx.beginPath();
-        ctx.arc(leftCenterX, leftCenterY, medRadius * 1.5, 0, Math.PI * 2);
+        ctx.arc(medCenterX, medCenterY, medR * 1.5, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = 'rgba(10, 15, 26, 0.78)';
+        ctx.fillStyle = 'rgba(10, 14, 22, 0.86)';
         ctx.beginPath();
-        ctx.arc(leftCenterX, leftCenterY, medRadius, 0, Math.PI * 2);
+        ctx.arc(medCenterX, medCenterY, medR, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.strokeStyle = createLiquidGoldGradient(ctx, leftCenterX - medRadius, leftCenterY - medRadius, leftCenterX + medRadius, leftCenterY + medRadius);
-        ctx.lineWidth = 2.5;
-        ctx.shadowColor = `${themeColor}AA`;
-        ctx.shadowBlur = 18;
+        ctx.strokeStyle = createVerticalLiquidGold(ctx, medCenterY - medR, medCenterY + medR);
+        ctx.lineWidth = 2.6;
         ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-        ctx.lineWidth = 1.0;
-        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(leftCenterX, leftCenterY, medRadius - 7, 0, Math.PI * 2);
+        ctx.arc(medCenterX, medCenterY, medR - 8, 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      const fontSize = 130 * (config.surahCalligraphyScale || 1.15) * calligT.scale;
-      ctx.font = `${fontSize}px 'surah-name-v1', sans-serif`;
+      const glyphSize = Math.round(134 * (config.surahCalligraphyScale || 1.05) * calligT.scale);
+      ctx.font = `${glyphSize}px 'surah-name-v1', sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
-      ctx.shadowBlur = 24;
-      ctx.shadowOffsetY = 6;
-      ctx.fillStyle = resolveMaterialFill(ctx, resolvedMaterialFinish, leftCenterX - 100, leftCenterY - 80, leftCenterX + 100, leftCenterY + 80, config.surahCalligraphyColor || themeColor);
-      ctx.fillText(surahLigatureCode, leftCenterX, leftCenterY);
-
-      if (config.showArabicSurahName) {
-        const arabicY = leftCenterY + 160 * (config.surahCalligraphyScale || 1.15) * calligT.scale;
-        const arFont = `'${config.arabicFontFamily || 'Amiri'}', 'KFGQPC Uthmanic Script HAFS', serif`;
-        ctx.font = `700 ${config.arabicSurahNameSize * 1.1}px ${arFont}`;
-        ctx.fillStyle = config.arabicSurahNameColor || '#FFFFFF';
-        ctx.shadowBlur = 16;
-        ctx.shadowOffsetY = 4;
-        ctx.fillText(`سُورَةُ ${surahMeta?.nameArabic || ''}`, leftCenterX, arabicY);
-      }
+      drawHeroTextLine(
+        ctx,
+        surahLigatureCode,
+        medCenterX,
+        medCenterY,
+        glyphSize,
+        resolvedMaterialFinish,
+        config.surahCalligraphyColor || themeColor,
+        themeColor
+      );
       ctx.restore();
 
       boundsOut.push({
         id: 'calligraphy',
         label: 'Calligraphy Medallion',
         kind: 'builtin',
-        x: leftCenterX - medRadius,
-        y: leftCenterY - medRadius,
-        width: medRadius * 2,
-        height: medRadius * 2 + (config.showArabicSurahName ? 55 : 0),
+        x: medCenterX - medR,
+        y: medCenterY - medR,
+        width: medR * 2,
+        height: medR * 2,
         locked: calligT.locked,
       });
     }
 
-    let currentY = 135 + titleT.offsetY;
+    const rightX = w * 0.49 + titleT.offsetX;
+    const rightMaxW = w * 0.45;
+    const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
+    const heroBase = Math.round((langMode === 'bengali' ? 84 : 76) * fontScale);
+    const titleLayout = layoutAutoFitText(ctx, resolvedTitle, heroBase, 800, titleFontSpec, rightMaxW, 2, 34);
 
-    if (config.activeBadge !== 'none' && !badgeT.hidden) {
-      ctx.save();
-      const foundBadge = THUMBNAIL_BADGE_PRESETS.find((b) => b.id === config.activeBadge);
-      const badgeText = config.badgeCustomText || foundBadge?.label || '● FULL SURAH • 4K UHD';
-      ctx.font = '800 13px Inter, sans-serif';
-      const textMetrics = ctx.measureText(badgeText);
-      const pillW = Math.min(rightMaxW, textMetrics.width + 36);
-      const pillH = 34;
-      const bx = w * 0.51 + badgeT.offsetX;
-      const by = 135 - 17 + badgeT.offsetY;
+    const hasHook = config.showHookTitle && config.hookTitleText && !hookT.hidden;
+    const hasEyebrow = !badgeT.hidden && Boolean(eyebrowText) && !hasHook;
+    const hookCardH = hasHook ? (config.hookTitleSubtitle ? 64 : 46) : 0;
+    const meaningH = config.showEnglishMeaning && surahEnglishMeaning ? 32 : 0;
+    const totalH =
+      (hasEyebrow ? 44 : 0) +
+      titleLayout.height +
+      meaningH +
+      (hasHook ? hookCardH + 22 : 16) +
+      36;
 
-      roundRect(ctx, bx, by, pillW, pillH, 17);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
-      ctx.shadowBlur = 12;
-      ctx.fill();
-      ctx.strokeStyle = `${themeColor}88`;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
+    let cy = Math.max(54, (h - totalH) / 2) + titleT.offsetY;
 
-      ctx.fillStyle = '#FFFFFF';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.shadowBlur = 0;
-      ctx.fillText(badgeText, bx + 18, by + pillH / 2, pillW - 28);
-      ctx.restore();
-      currentY += 58;
-
-      boundsOut.push({
-        id: 'badge',
-        label: 'Status Badge',
-        kind: 'builtin',
-        x: bx,
-        y: by,
-        width: pillW,
-        height: pillH,
-        locked: badgeT.locked,
-      });
-    }
-
-    if (config.showEnglishSurahName && !titleT.hidden) {
-      ctx.save();
-      const titleFont = `'${config.titleFontFamily || 'Inter'}', sans-serif`;
-      const layout = layoutAutoFitText(
+    if (hasEyebrow) {
+      const b = drawEyebrowBadge(
         ctx,
-        surahEnglishName.toUpperCase(),
-        config.englishSurahNameSize * 1.12 * titleT.scale,
-        900,
-        titleFont,
-        rightMaxW,
-        2,
-        24
+        eyebrowText,
+        rightX + badgeT.offsetX,
+        cy + badgeT.offsetY,
+        'left',
+        14,
+        bnFont,
+        eyebrowColor,
+        config.activeBadge
       );
-      applyLetterSpacing(ctx, config.titleLetterSpacing || 0);
-      ctx.font = `900 ${layout.fontSize}px ${titleFont}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
-      ctx.shadowBlur = 28;
-      ctx.shadowOffsetY = 8;
-
-      const startTop = currentY - layout.fontSize;
-      layout.lines.forEach((line, idx) => {
-        const ly = currentY + idx * layout.lineHeight;
-        ctx.fillStyle = resolveMaterialFill(
-          ctx,
-          resolvedMaterialFinish,
-          rightLeftX,
-          ly - 50,
-          rightLeftX + 400,
-          ly,
-          config.englishSurahNameColor || '#FFFFFF'
-        );
-        ctx.fillText(line, rightLeftX, ly);
-      });
-      currentY += (layout.lines.length - 1) * layout.lineHeight + 28;
-
-      if (config.showEnglishMeaning && surahEnglishMeaning) {
-        ctx.font = '600 19px Inter, sans-serif';
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-        ctx.shadowBlur = 12;
-        ctx.shadowOffsetY = 3;
-        ctx.fillText(surahEnglishMeaning, rightLeftX, currentY, rightMaxW);
-        currentY += 36;
-      } else {
-        currentY += 16;
-      }
-      ctx.restore();
-
-      boundsOut.push({
-        id: 'title-block',
-        label: 'Surah Title',
-        kind: 'builtin',
-        x: rightLeftX,
-        y: startTop,
-        width: layout.width,
-        height: currentY - startTop - 16,
-        locked: titleT.locked,
-      });
+      boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', ...b, locked: badgeT.locked });
+      cy += b.height + 14;
     }
 
-    if (config.showHookTitle && !hookT.hidden) {
+    const titleStartTop = cy;
+    ctx.save();
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+    ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    titleLayout.lines.forEach((line, idx) => {
+      const ly = cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48;
+      drawHeroTextLine(ctx, line, rightX, ly, titleLayout.fontSize, resolvedMaterialFinish, config.englishSurahNameColor, themeColor);
+    });
+    ctx.restore();
+    cy += titleLayout.height;
+
+    if (config.showEnglishMeaning && surahEnglishMeaning) {
       ctx.save();
-      const hookText = config.hookTitleText.toUpperCase();
-      ctx.font = `900 ${config.hookTitleFontSize * 1.05 * hookT.scale}px Inter, sans-serif`;
-      const hookMetrics = ctx.measureText(hookText);
-      const cardW = Math.min(rightMaxW, hookMetrics.width + 42);
-      const cardH = config.hookTitleSubtitle ? 68 : 50;
-      const hx = rightLeftX + hookT.offsetX;
-      const hy = currentY - 12 + hookT.offsetY;
-
-      roundRect(ctx, hx, hy, cardW, cardH, 16);
-      ctx.fillStyle = config.hookTitleBgColor || 'rgba(12, 17, 29, 0.85)';
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
-      ctx.shadowBlur = 20;
-      ctx.fill();
-      ctx.strokeStyle = config.hookTitleStrokeColor || `${themeColor}66`;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
+      ctx.font = '600 21px Inter, sans-serif';
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
+      ctx.fillText(surahEnglishMeaning, rightX, cy + 4, rightMaxW);
+      ctx.restore();
+      cy += 34;
+    } else {
+      cy += 10;
+    }
+
+    boundsOut.push({
+      id: 'title-block',
+      label: 'Surah Title',
+      kind: 'builtin',
+      x: rightX,
+      y: titleStartTop,
+      width: titleLayout.width,
+      height: cy - titleStartTop,
+      locked: titleT.locked,
+    });
+
+    if (hasHook) {
+      const hx = rightX + hookT.offsetX;
+      const hy = cy + 6 + hookT.offsetY;
+      ctx.save();
+      ctx.font = `700 ${Math.round(18 * hookT.scale)}px ${bnFont}`;
+      const hm = ctx.measureText(config.hookTitleText);
+      const subW = config.hookTitleSubtitle
+        ? (() => {
+            ctx.font = '500 13px Inter, sans-serif';
+            return ctx.measureText(config.hookTitleSubtitle).width;
+          })()
+        : 0;
+      const cardW = Math.min(rightMaxW, Math.max(hm.width, subW) + 42);
+      roundRect(ctx, hx, hy, cardW, hookCardH, 12);
+      ctx.fillStyle = config.hookTitleBgColor || 'rgba(12, 16, 26, 0.82)';
+      ctx.fill();
+      ctx.strokeStyle = `${themeColor}66`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.font = `700 ${Math.round(18 * hookT.scale)}px ${bnFont}`;
       ctx.fillStyle = config.hookTitleColor || '#FDE68A';
-      ctx.shadowColor = `${themeColor}88`;
-      ctx.shadowBlur = config.hookTitleGlow ? 14 : 0;
-      ctx.fillText(hookText, hx + 20, hy + 12, cardW - 36);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(config.hookTitleText, hx + 18, hy + 11, cardW - 32);
 
       if (config.hookTitleSubtitle) {
-        ctx.font = '600 13px Inter, sans-serif';
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-        ctx.shadowBlur = 0;
-        ctx.fillText(config.hookTitleSubtitle, hx + 20, hy + 42, cardW - 36);
+        ctx.font = '500 13px Inter, sans-serif';
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
+        ctx.fillText(config.hookTitleSubtitle, hx + 18, hy + 36, cardW - 32);
       }
       ctx.restore();
-      currentY += cardH + 28;
-
       boundsOut.push({
         id: 'hook-card',
-        label: 'Hook Banner',
+        label: 'Subtitle Banner',
         kind: 'builtin',
         x: hx,
         y: hy,
         width: cardW,
-        height: cardH,
+        height: hookCardH,
         locked: hookT.locked,
       });
+      cy = hy + hookCardH + 18;
+    } else {
+      cy += 8;
     }
 
-    if (config.showReciterBadge || config.showAyahRangeBadge) {
-      ctx.save();
-      let footerText = '';
-      if (config.showReciterBadge) footerText += `🎙️ ${reciterName}${reciterStyle ? ` (${reciterStyle})` : ''}`;
-      if (config.showAyahRangeBadge) {
-        if (footerText) footerText += '   •   ';
-        footerText += ayahRangeText;
-      }
-      ctx.font = '700 13px Inter, sans-serif';
-      const fMetrics = ctx.measureText(footerText);
-      const pillW = Math.min(rightMaxW, fMetrics.width + 36);
-      const pillH = 34;
-
-      roundRect(ctx, rightLeftX, currentY - 14, pillW, pillH, 17);
-      ctx.fillStyle = 'rgba(10, 15, 26, 0.85)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
-      ctx.lineWidth = 1.0;
-      ctx.stroke();
-
-      ctx.fillStyle = '#FFFFFF';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(footerText, rightLeftX + 18, currentY + 3, pillW - 28);
-      ctx.restore();
-    }
-  } else if (layoutMode === 'cinematic-hero' && !isPortrait) {
+    // Reciter + Ayah footer line
+    const footerStr =
+      config.showAyahRangeBadge && ayahRangeText
+        ? `${resolvedReciter}   •   ${ayahRangeText}`
+        : resolvedReciter;
+    drawReciterCreditLine(
+      ctx,
+      footerStr,
+      rightX,
+      cy + 14,
+      'left',
+      21,
+      reciterFontSpec,
+      '#FFFFFF',
+      themeColor,
+      config.showMicIcon !== false
+    );
+  } else if (layoutMode === 'centerpiece') {
     // -----------------------------------------------------------------------
-    // LAYOUT 3: CINEMATIC WIDESCREEN EDITORIAL
-    // Optional faint atmospheric portrait + lower editorial dark band + 1px gold hairline + wide-tracked title
+    // CENTERPIECE: Dynamic Measured Sacred Stack (Bismillah -> Calligraphy -> Title -> Quote -> Reciter)
     // -----------------------------------------------------------------------
-    if (config.showReciterPortrait) {
-      await renderReciterPortraitLayer(
-        ctx,
-        config,
-        reciterInfo,
-        themeColor,
-        w * 0.5,
-        h * 0.42,
-        w * 0.56,
-        h * 0.84,
-        true,
-        boundsOut
-      );
-    }
-
-    // Deep bottom editorial gradient band
-    ctx.save();
-    const band = ctx.createLinearGradient(0, h * 0.36, 0, h);
-    band.addColorStop(0, 'rgba(3, 5, 10, 0)');
-    band.addColorStop(0.55, 'rgba(3, 5, 10, 0.82)');
-    band.addColorStop(1, 'rgba(3, 5, 10, 0.96)');
-    ctx.fillStyle = band;
-    ctx.fillRect(0, h * 0.36, w, h * 0.64);
-    ctx.restore();
-
-    const centerX = w / 2;
     const calligT = getLayerTransform(config, 'calligraphy');
     const titleT = getLayerTransform(config, 'title-block');
-    const hookT = getLayerTransform(config, 'hook-card');
-    const badgeT = getLayerTransform(config, 'badge');
+    const quoteT = getLayerTransform(config, 'ayah-quote');
+    const centerX = w * 0.5;
+    const topSafeY = config.mushafBorderStyle === 'double-mushaf' ? 54 : 44;
+    const bottomSafeY = h - (config.mushafBorderStyle === 'double-mushaf' ? 52 : 42);
+    const maxCenterW = w * 0.78;
 
-    if (config.activeBadge !== 'none' && !badgeT.hidden) {
-      ctx.save();
-      const foundBadge = THUMBNAIL_BADGE_PRESETS.find((b) => b.id === config.activeBadge);
-      const badgeText = config.badgeCustomText || foundBadge?.label || '● NOBLE QURAN';
-      ctx.font = '800 12px Inter, sans-serif';
-      const pillW = ctx.measureText(badgeText).width + 36;
-      const bx = centerX - pillW / 2 + badgeT.offsetX;
-      const by = 40 + badgeT.offsetY;
-      roundRect(ctx, bx, by, pillW, 32, 16);
-      ctx.fillStyle = 'rgba(10, 15, 26, 0.82)';
-      ctx.fill();
-      ctx.strokeStyle = `${themeColor}77`;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(badgeText, bx + pillW / 2, by + 16);
-      ctx.restore();
-      boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', x: bx, y: by, width: pillW, height: 32, locked: badgeT.locked });
+    const ornamentLayer = (config.customLayers || []).find(
+      (l) => l.visible && l.id.startsWith('preset_ornament_') && l.kind === 'calligraphy-svg' && l.svgAssetId
+    );
+    const hasBismillah = Boolean(ornamentLayer);
+    const hasQuote = Boolean(quoteData && !quoteT.hidden);
+    const bismillahH = hasBismillah ? 56 : 0;
+    const calligGlyphSize = Math.round(
+      (hasBismillah && hasQuote ? 112 : 128) * (config.surahCalligraphyScale || 1.0) * calligT.scale
+    );
+    const calligH = config.showSurahCalligraphy && !calligT.hidden ? calligGlyphSize * 0.92 : 0;
+
+    const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
+    const titleLayout = layoutAutoFitText(
+      ctx,
+      langMode === 'arabic' ? surahArabicTitle : surahEnglishTitle,
+      Math.round((hasBismillah && hasQuote ? 64 : 78) * fontScale),
+      800,
+      langMode === 'arabic' ? arFont : titleFontSpec,
+      maxCenterW,
+      1,
+      36
+    );
+    const subTitleStr =
+      langMode === 'arabic'
+        ? surahEnglishTitle
+        : config.showEnglishMeaning && surahEnglishMeaning
+        ? surahEnglishMeaning
+        : '';
+    const subTitleH = subTitleStr ? 28 : 0;
+    const quoteEstH = hasQuote
+      ? config.ayahQuoteShowTranslation !== false && quoteData?.translation
+        ? 86
+        : 58
+      : 0;
+    const reciterH = config.showReciterBadge !== false ? 36 : 0;
+
+    const gapsTotal =
+      (bismillahH ? 12 : 0) +
+      (calligH ? 12 : 0) +
+      (subTitleH ? 6 : 0) +
+      (quoteEstH ? 22 : 14) +
+      (reciterH ? 16 : 0);
+
+    const totalStackH = bismillahH + calligH + titleLayout.height + subTitleH + quoteEstH + reciterH + gapsTotal;
+    const availH = bottomSafeY - topSafeY;
+    let cy = topSafeY + Math.max(0, (availH - totalStackH) / 2);
+
+    // 1. Preset Bismillah ornament cleanly above Surah glyph
+    if (ornamentLayer && ornamentLayer.svgAssetId) {
+      const drawn = await drawOrnamentSvg(
+        ctx,
+        ornamentLayer.svgAssetId,
+        centerX,
+        cy + bismillahH / 2,
+        0.58,
+        resolveTintHex(ornamentLayer.tintColor, themeColor),
+        ornamentLayer.opacity ?? 0.94
+      );
+      if (drawn) {
+        boundsOut.push({
+          id: ornamentLayer.id,
+          label: ornamentLayer.name || 'Bismillah Ornament',
+          kind: 'custom',
+          x: centerX - drawn.width / 2,
+          y: cy + bismillahH / 2 - drawn.height / 2,
+          width: drawn.width,
+          height: drawn.height,
+          locked: ornamentLayer.locked,
+        });
+      }
+      cy += bismillahH + 12;
     }
 
-    if (config.showSurahCalligraphy && !calligT.hidden) {
-      ctx.save();
-      const cSize = Math.round(118 * (config.surahCalligraphyScale || 1.1) * calligT.scale);
+    // 2. Surah Calligraphy
+    if (calligH > 0) {
       const cx = centerX + calligT.offsetX;
-      const cy = h * 0.36 + calligT.offsetY;
-      ctx.font = `${cSize}px 'surah-name-v1', sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.shadowColor = 'rgba(0,0,0,0.95)';
-      ctx.shadowBlur = 24;
-      ctx.fillStyle = resolveMaterialFill(ctx, resolvedMaterialFinish, cx - 140, cy - 50, cx + 140, cy + 50, themeColor);
-      ctx.fillText(surahLigatureCode, cx, cy);
-      ctx.restore();
-      boundsOut.push({ id: 'calligraphy', label: 'Calligraphy Crest', kind: 'builtin', x: cx - 140, y: cy - cSize * 0.5, width: 280, height: cSize, locked: calligT.locked });
-    }
-
-    // 1px Hairline Gold Divider
-    ctx.save();
-    const divGrad = ctx.createLinearGradient(w * 0.2, 0, w * 0.8, 0);
-    divGrad.addColorStop(0, 'rgba(245, 158, 11, 0)');
-    divGrad.addColorStop(0.5, themeColor);
-    divGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
-    ctx.strokeStyle = divGrad;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(w * 0.2, h * 0.52);
-    ctx.lineTo(w * 0.8, h * 0.52);
-    ctx.stroke();
-    ctx.restore();
-
-    if (config.showEnglishSurahName && !titleT.hidden) {
+      const calY = cy + calligH * 0.5 + calligT.offsetY;
       ctx.save();
-      const font = `'${config.titleFontFamily || 'Cinzel'}', 'Inter', serif`;
-      applyLetterSpacing(ctx, config.titleLetterSpacing ?? 4);
-      const layout = layoutAutoFitText(
-        ctx,
-        surahEnglishName.toUpperCase(),
-        Math.round((config.englishSurahNameSize || 50) * titleT.scale),
-        800,
-        font,
-        w * 0.84,
-        1,
-        26
-      );
-      const tx = centerX + titleT.offsetX;
-      const ty = h * 0.62 + titleT.offsetY;
-      ctx.font = `800 ${layout.fontSize}px ${font}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.shadowColor = 'rgba(0,0,0,0.95)';
-      ctx.shadowBlur = 24;
-      ctx.fillStyle = resolveMaterialFill(ctx, resolvedMaterialFinish, tx - 300, ty - 30, tx + 300, ty + 30);
-      ctx.fillText(layout.lines[0], tx, ty);
-
-      if (config.showEnglishMeaning && surahEnglishMeaning) {
-        applyLetterSpacing(ctx, 1.5);
-        ctx.font = `600 17px 'Inter', sans-serif`;
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
-        ctx.fillText(`${surahEnglishMeaning}  •  ${ayahRangeText}`, tx, ty + 42, w * 0.8);
+      if (config.calligraphyMedallion) {
+        const medR = calligH * 0.62;
+        ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
+        ctx.beginPath();
+        ctx.arc(cx, calY, medR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = createVerticalLiquidGold(ctx, calY - medR, calY + medR);
+        ctx.lineWidth = 2;
+        ctx.stroke();
       }
-      ctx.restore();
-      boundsOut.push({
-        id: 'title-block',
-        label: 'Editorial Title',
-        kind: 'builtin',
-        x: tx - layout.width / 2,
-        y: ty - layout.fontSize * 0.5,
-        width: Math.max(layout.width, 260),
-        height: layout.fontSize + 52,
-        locked: titleT.locked,
-      });
-    }
-
-    if (config.showHookTitle && config.hookTitleText && !hookT.hidden) {
-      ctx.save();
-      const hx = centerX + hookT.offsetX;
-      const hy = h * 0.84 + hookT.offsetY;
-      ctx.font = `700 16px 'Inter', sans-serif`;
-      const text = `${config.hookTitleText.toUpperCase()}  •  ${reciterName.toUpperCase()}`;
-      const pillW = Math.min(w * 0.86, ctx.measureText(text).width + 48);
-      roundRect(ctx, hx - pillW / 2, hy - 18, pillW, 36, 18);
-      ctx.fillStyle = 'rgba(12, 17, 29, 0.85)';
-      ctx.fill();
-      ctx.strokeStyle = `${themeColor}77`;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = config.hookTitleColor || '#FDE68A';
+      ctx.font = `${calligGlyphSize}px 'surah-name-v1', sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, hx, hy, pillW - 24);
-      ctx.restore();
-      boundsOut.push({ id: 'hook-card', label: 'Footer Banner', kind: 'builtin', x: hx - pillW / 2, y: hy - 18, width: pillW, height: 36, locked: hookT.locked });
-    }
-  } else if (layoutMode === 'high-impact-focus' && !isPortrait) {
-    // -----------------------------------------------------------------------
-    // LAYOUT 4: HIGH-CONTRAST MOBILE CLARITY
-    // Left vertical gold accent pillar + oversized Surah display + punchy subtitle
-    // -----------------------------------------------------------------------
-    const titleT = getLayerTransform(config, 'title-block');
-    const hookT = getLayerTransform(config, 'hook-card');
-    const badgeT = getLayerTransform(config, 'badge');
-    const calligT = getLayerTransform(config, 'calligraphy');
-
-    if (config.showReciterPortrait) {
-      await renderReciterPortraitLayer(ctx, config, reciterInfo, themeColor, w * 0.78, h * 0.52, w * 0.48, h * 1.02, true, boundsOut);
-    }
-
-    // Left dark legibility scrim
-    ctx.save();
-    const scrim = ctx.createLinearGradient(0, 0, w * 0.76, 0);
-    scrim.addColorStop(0, 'rgba(3, 5, 10, 0.94)');
-    scrim.addColorStop(0.65, 'rgba(3, 5, 10, 0.78)');
-    scrim.addColorStop(1, 'rgba(3, 5, 10, 0)');
-    ctx.fillStyle = scrim;
-    ctx.fillRect(0, 0, w * 0.76, h);
-    ctx.restore();
-
-    const leftX = 88;
-    // Left gold vertical pillar
-    ctx.save();
-    ctx.fillStyle = createLiquidGoldGradient(ctx, leftX - 24, 120, leftX - 16, h - 120);
-    roundRect(ctx, leftX - 24, 120, 8, h - 240, 4);
-    ctx.fill();
-    ctx.restore();
-
-    if (config.activeBadge !== 'none' && !badgeT.hidden) {
-      ctx.save();
-      const foundBadge = THUMBNAIL_BADGE_PRESETS.find((b) => b.id === config.activeBadge);
-      const bText = config.badgeCustomText || foundBadge?.label || '● FULL SURAH';
-      ctx.font = '800 14px Inter, sans-serif';
-      const pillW = ctx.measureText(bText).width + 32;
-      const bx = leftX + badgeT.offsetX;
-      const by = 122 + badgeT.offsetY;
-      roundRect(ctx, bx, by, pillW, 34, 8);
-      ctx.fillStyle = `${themeColor}28`;
-      ctx.fill();
-      ctx.strokeStyle = themeColor;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(bText, bx + 16, by + 17);
-      ctx.restore();
-      boundsOut.push({ id: 'badge', label: 'Badge', kind: 'builtin', x: bx, y: by, width: pillW, height: 34, locked: badgeT.locked });
-    }
-
-    if (!titleT.hidden) {
-      ctx.save();
-      const maxW = config.showReciterPortrait ? w * 0.48 : w * 0.72;
-      const font = `'${config.titleFontFamily || 'Inter'}', sans-serif`;
-      const layout = layoutAutoFitText(
+      drawHeroTextLine(
         ctx,
-        surahEnglishName.toUpperCase(),
-        Math.round((config.englishSurahNameSize || 60) * 1.18 * titleT.scale),
-        900,
-        font,
-        maxW,
-        2,
-        30
+        surahLigatureCode,
+        cx,
+        calY,
+        calligGlyphSize,
+        resolvedMaterialFinish,
+        config.surahCalligraphyColor || themeColor,
+        themeColor
       );
-      const tx = leftX + titleT.offsetX;
-      const ty = 260 + titleT.offsetY;
-      ctx.font = `900 ${layout.fontSize}px ${font}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.shadowColor = 'rgba(0,0,0,0.95)';
-      ctx.shadowBlur = 26;
-      layout.lines.forEach((line, idx) => {
-        const ly = ty + idx * layout.lineHeight;
-        ctx.fillStyle = resolveMaterialFill(ctx, resolvedMaterialFinish, tx, ly - 35, tx + 360, ly + 35);
-        ctx.fillText(line, tx, ly);
-      });
-      const recY = ty + (layout.lines.length - 1) * layout.lineHeight + layout.fontSize * 0.78;
-      ctx.font = `700 22px 'Inter', sans-serif`;
-      ctx.fillStyle = '#F1F5F9';
-      ctx.fillText(`🎙️ ${reciterName}   •   ${ayahRangeText}`, tx, recY, maxW);
       ctx.restore();
       boundsOut.push({
-        id: 'title-block',
-        label: 'High-Contrast Title',
+        id: 'calligraphy',
+        label: 'Surah Calligraphy',
         kind: 'builtin',
-        x: tx,
-        y: ty - layout.fontSize * 0.5,
-        width: Math.max(layout.width, 280),
-        height: recY + 20 - (ty - layout.fontSize * 0.5),
-        locked: titleT.locked,
+        x: cx - calligH * 0.7,
+        y: calY - calligH * 0.55,
+        width: calligH * 1.4,
+        height: calligH * 1.1,
+        locked: calligT.locked,
       });
+      cy += calligH + 12;
     }
 
-    if (config.showHookTitle && config.hookTitleText && !hookT.hidden) {
-      ctx.save();
-      const hx = leftX + hookT.offsetX;
-      const hy = 515 + hookT.offsetY;
-      const hText = config.hookTitleText.toUpperCase();
-      ctx.font = `800 22px 'Inter', sans-serif`;
-      const pillW = Math.min(w * 0.65, ctx.measureText(hText).width + 44);
-      roundRect(ctx, hx, hy, pillW, 54, 12);
-      ctx.fillStyle = 'rgba(12, 17, 29, 0.9)';
-      ctx.fill();
-      ctx.strokeStyle = themeColor;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.fillStyle = config.hookTitleColor || '#FDE68A';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(hText, hx + 22, hy + 27, pillW - 32);
-      ctx.restore();
-      boundsOut.push({ id: 'hook-card', label: 'Hook Banner', kind: 'builtin', x: hx, y: hy, width: pillW, height: 54, locked: hookT.locked });
-    }
+    // 3. Hero Title
+    const titleTop = cy;
+    ctx.save();
+    ctx.font = `800 ${titleLayout.fontSize}px ${langMode === 'arabic' ? arFont : titleFontSpec}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    drawHeroTextLine(
+      ctx,
+      titleLayout.lines[0],
+      centerX + titleT.offsetX,
+      cy + titleLayout.lineHeight * 0.48 + titleT.offsetY,
+      titleLayout.fontSize,
+      resolvedMaterialFinish,
+      config.englishSurahNameColor,
+      themeColor
+    );
+    ctx.restore();
+    cy += titleLayout.height;
 
-    if (config.showSurahCalligraphy && !config.showReciterPortrait && !calligT.hidden) {
+    if (subTitleStr) {
       ctx.save();
-      const cx = w * 0.80 + calligT.offsetX;
-      const cy = h * 0.48 + calligT.offsetY;
-      ctx.font = `140px 'surah-name-v1', sans-serif`;
+      ctx.font = '600 20px Inter, sans-serif';
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.82)';
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = resolveMaterialFill(ctx, resolvedMaterialFinish, cx - 100, cy - 60, cx + 100, cy + 60);
-      ctx.fillText(surahLigatureCode, cx, cy);
+      ctx.textBaseline = 'top';
+      ctx.fillText(subTitleStr, centerX + titleT.offsetX, cy + 4 + titleT.offsetY, maxCenterW);
       ctx.restore();
-      boundsOut.push({ id: 'calligraphy', label: 'Calligraphy Emblem', kind: 'builtin', x: cx - 120, y: cy - 70, width: 240, height: 140, locked: calligT.locked });
+      cy += subTitleH;
+    }
+
+    boundsOut.push({
+      id: 'title-block',
+      label: 'Title Block',
+      kind: 'builtin',
+      x: centerX - titleLayout.width / 2 + titleT.offsetX,
+      y: titleTop + titleT.offsetY,
+      width: titleLayout.width,
+      height: cy - titleTop,
+      locked: titleT.locked,
+    });
+
+    // 4. Compact Auto-Sized Ayah Quote
+    if (quoteData && !quoteT.hidden) {
+      cy += 16;
+      const qb = measureAndDrawColumnAyahQuote(
+        ctx,
+        quoteData.arabic,
+        quoteData.translation,
+        centerX + quoteT.offsetX,
+        cy + quoteT.offsetY,
+        maxCenterW,
+        'center',
+        config,
+        themeColor
+      );
+      boundsOut.push({ id: 'ayah-quote', label: 'Ayah Quote', kind: 'builtin', ...qb, locked: quoteT.locked });
+      cy += qb.height;
+    } else {
+      cy += 14;
+      drawGoldDivider(ctx, centerX, cy, 180, themeColor);
+      cy += 8;
+    }
+
+    // 5. Crisp Reciter Attribution
+    if (config.showReciterBadge !== false) {
+      cy += 14;
+      const cleanTranslation =
+        langMode === 'arabic' ||
+        !translationName ||
+        translationName === 'No Translation' ||
+        /^[a-z0-9-]+$/i.test(translationName)
+          ? ''
+          : translationName;
+      const creditStr = cleanTranslation
+        ? `${resolvedReciter}  •  ${cleanTranslation}`
+        : resolvedReciter;
+      drawReciterCreditLine(
+        ctx,
+        creditStr,
+        centerX,
+        cy + 14,
+        'center',
+        21,
+        reciterFontSpec,
+        'rgba(248, 250, 252, 0.92)',
+        themeColor,
+        config.showMicIcon !== false
+      );
     }
   } else {
     // -----------------------------------------------------------------------
-    // LAYOUT 2: CENTERPIECE / PORTRAIT (9:16) / SQUARE
+    // CINEMATIC-HERO & HIGH-IMPACT-FOCUS: Monumental Centered Editorial Stage
     // -----------------------------------------------------------------------
     const calligT = getLayerTransform(config, 'calligraphy');
     const titleT = getLayerTransform(config, 'title-block');
-    const hookT = getLayerTransform(config, 'hook-card');
-    const badgeT = getLayerTransform(config, 'badge');
+    const quoteT = getLayerTransform(config, 'ayah-quote');
+    const centerX = w * 0.5;
+    const maxW = w * 0.82;
+    const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
+    const titleLayout = layoutAutoFitText(
+      ctx,
+      resolvedTitle,
+      Math.round((isPortrait ? 92 : 88) * fontScale),
+      800,
+      titleFontSpec,
+      maxW,
+      2,
+      36
+    );
 
-    const centerX = w / 2;
-    const calligraphyY = (isPortrait ? 520 : isSquare ? 360 : 255) + calligT.offsetY;
-    const hookY = (isPortrait ? 1380 : isSquare ? 820 : 540) + hookT.offsetY;
+    const hasCallig = Boolean(config.showSurahCalligraphy && !calligT.hidden);
+    const calligH = hasCallig ? 90 : 0;
+    const meaningH = config.showEnglishMeaning && surahEnglishMeaning ? 32 : 0;
+    const quoteH = quoteData && !quoteT.hidden ? 86 : 0;
+    const totalH = (calligH ? calligH + 14 : 0) + titleLayout.height + meaningH + 28 + (quoteH ? quoteH + 18 : 0) + 34;
+    let cy = Math.max(48, (h - totalH) / 2);
 
-    if (config.activeBadge !== 'none' && !badgeT.hidden) {
+    if (hasCallig) {
+      const cSize = Math.round(92 * (config.surahCalligraphyScale || 1.0) * calligT.scale);
       ctx.save();
-      const foundBadge = THUMBNAIL_BADGE_PRESETS.find((b) => b.id === config.activeBadge);
-      const badgeText = config.badgeCustomText || foundBadge?.label || '● FULL SURAH • 4K UHD';
-      ctx.font = `800 ${13 * scaleMod}px Inter, sans-serif`;
-      const pillW = Math.min(w * 0.88, ctx.measureText(badgeText).width + 40 * scaleMod);
-      const pillH = 36 * scaleMod;
-      const bx = centerX - pillW / 2 + badgeT.offsetX;
-      const pillY = (isPortrait ? 180 : 42) + badgeT.offsetY;
-
-      roundRect(ctx, bx, pillY, pillW, pillH, pillH / 2);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-      ctx.fill();
-      ctx.strokeStyle = `${themeColor}88`;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `${cSize}px 'surah-name-v1', sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(badgeText, bx + pillW / 2, pillY + pillH / 2, pillW - 24);
+      drawHeroTextLine(ctx, surahLigatureCode, centerX + calligT.offsetX, cy + calligH * 0.45 + calligT.offsetY, cSize, resolvedMaterialFinish, config.surahCalligraphyColor || themeColor, themeColor);
       ctx.restore();
-      boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', x: bx, y: pillY, width: pillW, height: pillH, locked: badgeT.locked });
+      cy += calligH + 10;
     }
 
-    if (config.showSurahCalligraphy && !calligT.hidden) {
+    const tTop = cy;
+    ctx.save();
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 2);
+    ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    titleLayout.lines.forEach((line, idx) => {
+      drawHeroTextLine(
+        ctx,
+        line,
+        centerX + titleT.offsetX,
+        cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48 + titleT.offsetY,
+        titleLayout.fontSize,
+        resolvedMaterialFinish,
+        config.englishSurahNameColor,
+        themeColor
+      );
+    });
+    ctx.restore();
+    cy += titleLayout.height;
+
+    if (config.showEnglishMeaning && surahEnglishMeaning) {
       ctx.save();
-      const cx = centerX + calligT.offsetX;
-      const medRadius = 120 * (config.surahCalligraphyScale || 1.15) * scaleMod * calligT.scale;
-      if (config.calligraphyMedallion !== false) {
-        const auraGrad = ctx.createRadialGradient(cx, calligraphyY, 15, cx, calligraphyY, medRadius * 1.5);
-        auraGrad.addColorStop(0, `${themeColor}66`);
-        auraGrad.addColorStop(0.6, `${themeColor}15`);
-        auraGrad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = auraGrad;
-        ctx.beginPath();
-        ctx.arc(cx, calligraphyY, medRadius * 1.5, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = 'rgba(10, 15, 26, 0.78)';
-        ctx.beginPath();
-        ctx.arc(cx, calligraphyY, medRadius, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.strokeStyle = createLiquidGoldGradient(ctx, cx - medRadius, calligraphyY - medRadius, cx + medRadius, calligraphyY + medRadius);
-        ctx.lineWidth = 2.5 * scaleMod;
-        ctx.stroke();
-      }
-      const fontSize = 125 * (config.surahCalligraphyScale || 1.15) * scaleMod * calligT.scale;
-      ctx.font = `${fontSize}px 'surah-name-v1', sans-serif`;
+      ctx.font = '600 22px Inter, sans-serif';
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.shadowColor = 'rgba(0,0,0,0.95)';
-      ctx.shadowBlur = 24;
-      ctx.fillStyle = resolveMaterialFill(ctx, resolvedMaterialFinish, cx - 120, calligraphyY - 80, cx + 120, calligraphyY + 80, config.surahCalligraphyColor || themeColor);
-      ctx.fillText(surahLigatureCode, cx, calligraphyY);
+      ctx.textBaseline = 'top';
+      ctx.fillText(surahEnglishMeaning, centerX + titleT.offsetX, cy + 4 + titleT.offsetY, maxW);
       ctx.restore();
-      boundsOut.push({ id: 'calligraphy', label: 'Calligraphy Medallion', kind: 'builtin', x: cx - medRadius, y: calligraphyY - medRadius, width: medRadius * 2, height: medRadius * 2, locked: calligT.locked });
+      cy += 34;
     }
 
-    if (!titleT.hidden) {
-      const tx = centerX + titleT.offsetX;
-      const baseTitleY = (isPortrait ? 520 : isSquare ? 360 : 255) + titleT.offsetY;
-      if (config.showArabicSurahName) {
-        ctx.save();
-        const arabicY = baseTitleY + (isPortrait ? 180 : 90) * scaleMod;
-        const arFont = `'${config.arabicFontFamily || 'Amiri'}', 'KFGQPC Uthmanic Script HAFS', serif`;
-        ctx.font = `700 ${config.arabicSurahNameSize * scaleMod}px ${arFont}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = config.arabicSurahNameColor || '#FFFFFF';
-        ctx.shadowColor = 'rgba(0,0,0,0.95)';
-        ctx.shadowBlur = 18;
-        ctx.fillText(`سُورَةُ ${surahMeta?.nameArabic || ''}`, tx, arabicY);
-        ctx.restore();
-      }
+    boundsOut.push({
+      id: 'title-block',
+      label: 'Hero Title',
+      kind: 'builtin',
+      x: centerX - titleLayout.width / 2 + titleT.offsetX,
+      y: tTop + titleT.offsetY,
+      width: titleLayout.width,
+      height: cy - tTop,
+      locked: titleT.locked,
+    });
 
-      if (config.showEnglishSurahName) {
-        ctx.save();
-        const titleFont = `'${config.titleFontFamily || 'Inter'}', sans-serif`;
-        const titleY = baseTitleY + (isPortrait ? 260 : 145) * scaleMod;
-        const layout = layoutAutoFitText(ctx, surahEnglishName.toUpperCase(), config.englishSurahNameSize * scaleMod * titleT.scale, 900, titleFont, w * 0.86, 2, 26);
-        ctx.font = `900 ${layout.fontSize}px ${titleFont}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
-        ctx.shadowBlur = 26;
-        layout.lines.forEach((line, idx) => {
-          const ly = titleY + idx * layout.lineHeight;
-          ctx.fillStyle = resolveMaterialFill(ctx, resolvedMaterialFinish, tx - 250, ly - 30, tx + 250, ly + 30, config.englishSurahNameColor || '#FFFFFF');
-          ctx.fillText(line, tx, ly);
-        });
-        if (config.showEnglishMeaning && surahEnglishMeaning) {
-          ctx.font = `600 ${18 * scaleMod}px Inter, sans-serif`;
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-          ctx.fillText(surahEnglishMeaning, tx, titleY + (layout.lines.length - 1) * layout.lineHeight + 34 * scaleMod, w * 0.84);
-        }
-        ctx.restore();
-        boundsOut.push({
-          id: 'title-block',
-          label: 'Surah Title',
-          kind: 'builtin',
-          x: tx - layout.width / 2,
-          y: titleY - layout.fontSize * 0.5,
-          width: Math.max(layout.width, 220),
-          height: layout.height + 42,
-          locked: titleT.locked,
-        });
-      }
+    drawGoldDivider(ctx, centerX, cy + 12, 200, themeColor);
+    cy += 28;
+
+    if (quoteData && !quoteT.hidden) {
+      const qb = measureAndDrawColumnAyahQuote(
+        ctx,
+        quoteData.arabic,
+        quoteData.translation,
+        centerX + quoteT.offsetX,
+        cy + quoteT.offsetY,
+        maxW * 0.85,
+        'center',
+        config,
+        themeColor
+      );
+      boundsOut.push({ id: 'ayah-quote', label: 'Ayah Quote', kind: 'builtin', ...qb, locked: quoteT.locked });
+      cy += qb.height + 16;
     }
 
-    if (config.showAyahRangeBadge) {
-      ctx.save();
-      const badgeY = calligraphyY + (isPortrait ? 370 : 205) * scaleMod;
-      ctx.font = `700 ${13 * scaleMod}px Inter, sans-serif`;
-      const pillW = Math.min(w * 0.86, ctx.measureText(ayahRangeText.toUpperCase()).width + 40 * scaleMod);
-      const pillH = 34 * scaleMod;
-      roundRect(ctx, centerX - pillW / 2, badgeY - pillH / 2, pillW, pillH, pillH / 2);
-      ctx.fillStyle = 'rgba(10, 15, 26, 0.85)';
-      ctx.fill();
-      ctx.strokeStyle = `${themeColor}88`;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(ayahRangeText.toUpperCase(), centerX, badgeY, pillW - 24);
-      ctx.restore();
-    }
-
-    if (config.showHookTitle && !hookT.hidden) {
-      ctx.save();
-      const hx = centerX + hookT.offsetX;
-      const hookText = config.hookTitleText.toUpperCase();
-      ctx.font = `900 ${config.hookTitleFontSize * scaleMod * hookT.scale}px Inter, sans-serif`;
-      const cardW = Math.min(w * 0.88, ctx.measureText(hookText).width + 60 * scaleMod);
-      const cardH = (config.hookTitleSubtitle ? 76 : 56) * scaleMod;
-      roundRect(ctx, hx - cardW / 2, hookY - cardH / 2, cardW, cardH, 20 * scaleMod);
-      ctx.fillStyle = config.hookTitleBgColor || 'rgba(12, 17, 29, 0.85)';
-      ctx.fill();
-      ctx.strokeStyle = config.hookTitleStrokeColor || `${themeColor}88`;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = config.hookTitleColor || '#FDE68A';
-      const titleY = config.hookTitleSubtitle ? hookY - 12 * scaleMod : hookY;
-      ctx.fillText(hookText, hx, titleY, cardW - 32);
-      if (config.hookTitleSubtitle) {
-        ctx.font = `600 ${14 * scaleMod}px Inter, sans-serif`;
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-        ctx.fillText(config.hookTitleSubtitle, hx, hookY + 18 * scaleMod, cardW - 32);
-      }
-      ctx.restore();
-      boundsOut.push({ id: 'hook-card', label: 'Hook Banner', kind: 'builtin', x: hx - cardW / 2, y: hookY - cardH / 2, width: cardW, height: cardH, locked: hookT.locked });
-    }
-
-    const footerY = h - (isPortrait ? 100 : 54);
-    if (config.showReciterBadge || (config.showTranslationBadge && translationBook)) {
-      ctx.save();
-      let footerText = '';
-      if (config.showReciterBadge) footerText += `🎙️ ${reciterName}${reciterStyle ? ` (${reciterStyle})` : ''}`;
-      if (config.showTranslationBadge && translationBook) {
-        if (footerText) footerText += '   •   ';
-        footerText += `📖 ${translationBook}`;
-      }
-      ctx.font = `700 ${13 * scaleMod}px Inter, sans-serif`;
-      const pillW = Math.min(w * 0.9, ctx.measureText(footerText).width + 44 * scaleMod);
-      const pillH = 34 * scaleMod;
-      roundRect(ctx, centerX - pillW / 2, footerY - pillH / 2, pillW, pillH, pillH / 2);
-      ctx.fillStyle = 'rgba(10, 15, 26, 0.85)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
-      ctx.lineWidth = 1.0;
-      ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(footerText, centerX, footerY, pillW - 28);
-      ctx.restore();
-    }
+    drawReciterCreditLine(
+      ctx,
+      resolvedReciter,
+      centerX,
+      cy + 12,
+      'center',
+      23,
+      reciterFontSpec,
+      '#FFFFFF',
+      themeColor,
+      config.showMicIcon !== false
+    );
   }
 
   // =========================================================================
-  // 9. FEATURED SACRED AYAH QUOTE LAYER
-  // =========================================================================
-  const quoteT = getLayerTransform(config, 'ayah-quote');
-  if (config.showAyahQuote && !quoteT.hidden) {
-    const positiveAyahs = (ayahs || []).filter((a) => !a.isInterstitial && a.ayah > 0);
-    const chosenIdx = Math.max(0, Math.min(positiveAyahs.length - 1, config.ayahQuoteIndex ?? 0));
-    const chosenAyah = positiveAyahs[chosenIdx];
-    const arabicQuote =
-      config.ayahQuoteArabicText?.trim() ||
-      (chosenAyah
-        ? (chosenAyah.words || []).filter((word) => !word.isAyahEnd).map((word) => word.text).join(' ').trim()
-        : '');
-    const translationQuote =
-      config.ayahQuoteShowTranslation !== false
-        ? config.ayahQuoteTranslationText?.trim() || chosenAyah?.primaryTranslation?.trim() || ''
-        : '';
-
-    if (arabicQuote) {
-      ctx.save();
-      const qFont = `'${config.ayahQuoteFontFamily || 'Amiri'}', 'KFGQPC Uthmanic Script HAFS', serif`;
-      const baseSize = (config.ayahQuoteFontSize || 28) * quoteT.scale;
-      const boxW = Math.min(w * 0.62, 680);
-      const qLayout = layoutAutoFitText(ctx, `﴿ ${arabicQuote} ﴾`, baseSize, 700, qFont, boxW - 44, 2, 18);
-      const tLayout = translationQuote
-        ? layoutAutoFitText(ctx, `"${translationQuote}"`, Math.round(baseSize * 0.56), 500, `'Hind Siliguri', 'Inter', sans-serif`, boxW - 44, 2, 12)
-        : null;
-
-      const totalH = qLayout.height + (tLayout ? tLayout.height + 10 : 0) + 28;
-      const qCenterX = w * 0.5 + quoteT.offsetX;
-      const qCenterY = (isPortrait ? h * 0.56 : h * 0.80) + quoteT.offsetY;
-      const qx = qCenterX - boxW / 2;
-      const qy = qCenterY - totalH / 2;
-
-      const style = config.ayahQuoteStyle || 'glass-plaque';
-      if (style === 'glass-plaque' || style === 'mushaf-ribbon') {
-        roundRect(ctx, qx, qy, boxW, totalH, style === 'mushaf-ribbon' ? 8 : 16);
-        ctx.fillStyle = style === 'mushaf-ribbon' ? 'rgba(18, 13, 6, 0.88)' : 'rgba(8, 12, 22, 0.84)';
-        ctx.shadowColor = 'rgba(0,0,0,0.75)';
-        ctx.shadowBlur = 18;
-        ctx.fill();
-        ctx.strokeStyle = style === 'mushaf-ribbon' ? createLiquidGoldGradient(ctx, qx, qy, qx + boxW, qy + totalH) : `${themeColor}66`;
-        ctx.lineWidth = style === 'mushaf-ribbon' ? 1.8 : 1.2;
-        ctx.stroke();
-      } else {
-        // clean-divider
-        ctx.strokeStyle = `${themeColor}77`;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(qx + 40, qy);
-        ctx.lineTo(qx + boxW - 40, qy);
-        ctx.stroke();
-      }
-
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = `700 ${qLayout.fontSize}px ${qFont}`;
-      ctx.fillStyle = '#FEF3C7';
-      ctx.shadowColor = 'rgba(0,0,0,0.95)';
-      ctx.shadowBlur = 10;
-      const firstArY = qy + 16 + qLayout.lineHeight * 0.5;
-      qLayout.lines.forEach((line, idx) => {
-        ctx.fillText(line, qCenterX, firstArY + idx * qLayout.lineHeight);
-      });
-
-      if (tLayout) {
-        ctx.font = `500 ${tLayout.fontSize}px 'Hind Siliguri', 'Inter', sans-serif`;
-        ctx.fillStyle = 'rgba(241, 245, 249, 0.9)';
-        const firstTrY = qy + 22 + qLayout.height + tLayout.lineHeight * 0.45;
-        tLayout.lines.forEach((line, idx) => {
-          ctx.fillText(line, qCenterX, firstTrY + idx * tLayout.lineHeight);
-        });
-      }
-
-      ctx.restore();
-      boundsOut.push({
-        id: 'ayah-quote',
-        label: 'Featured Ayah Quote',
-        kind: 'builtin',
-        x: qx,
-        y: qy,
-        width: boxW,
-        height: totalH,
-        locked: quoteT.locked,
-      });
-    }
-  }
-
-  // =========================================================================
-  // 10. CHANNEL LOGO WATERMARK LAYER
+  // STEP 3: CHANNEL LOGO WATERMARK LAYER
   // =========================================================================
   const logoT = getLayerTransform(config, 'channel-logo');
   if (config.showChannelLogo && videoConfig.logoPath && !logoT.hidden) {
     try {
       const logoImg = await loadCachedImage(videoConfig.logoPath);
-      if (logoImg && logoImg.naturalWidth > 0) {
-        const size = (config.channelLogoSize || 54) * logoT.scale;
-        const margin = 32;
+      if (logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
+        const size = (config.channelLogoSize || 50) * logoT.scale;
+        const pad = isPortrait ? 38 : 34;
         const pos = config.channelLogoPosition || 'top-left';
-        const baseX = pos === 'top-right' ? w - margin - size : margin;
-        const baseY = pos === 'bottom-left' ? h - margin - size : margin;
-        const lx = baseX + logoT.offsetX;
-        const ly = baseY + logoT.offsetY;
-        const cx = lx + size / 2;
-        const cy = ly + size / 2;
+        const lx = (pos === 'top-right' ? w - pad - size : pad) + logoT.offsetX;
+        const ly = (pos === 'bottom-left' ? h - pad - size : pad) + logoT.offsetY;
 
         ctx.save();
         ctx.globalAlpha = config.channelLogoOpacity ?? 0.92;
         ctx.beginPath();
-        ctx.arc(cx, cy, size / 2, 0, Math.PI * 2);
-        ctx.save();
+        ctx.arc(lx + size / 2, ly + size / 2, size / 2, 0, Math.PI * 2);
         ctx.clip();
         ctx.drawImage(logoImg, lx, ly, size, size);
         ctx.restore();
 
         if (config.channelLogoGoldRing !== false) {
-          ctx.strokeStyle = createLiquidGoldGradient(ctx, lx, ly, lx + size, ly + size);
-          ctx.lineWidth = 2.2;
+          ctx.save();
+          ctx.strokeStyle = createVerticalLiquidGold(ctx, ly, ly + size);
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.arc(lx + size / 2, ly + size / 2, size / 2, 0, Math.PI * 2);
           ctx.stroke();
+          ctx.restore();
         }
 
-        let totalW = size;
-        if (config.channelLogoShowHandle && videoConfig.channelHandle?.trim()) {
-          const handle = videoConfig.channelHandle.trim();
-          ctx.font = '700 13px Inter, sans-serif';
-          const hw = ctx.measureText(handle).width + 20;
-          const hx = pos === 'top-right' ? lx - hw - 8 : lx + size + 8;
-          roundRect(ctx, hx, cy - 13, hw, 26, 13);
-          ctx.fillStyle = 'rgba(10, 15, 26, 0.78)';
+        let totalLogoW = size;
+        if (config.channelLogoShowHandle !== false && videoConfig.channelHandle?.trim()) {
+          const handleText = videoConfig.channelHandle.trim();
+          ctx.save();
+          ctx.font = '700 14px Inter, sans-serif';
+          const hw = ctx.measureText(handleText).width + 20;
+          const hx = pos === 'top-right' ? lx - hw - 10 : lx + size + 10;
+          const hy = ly + size / 2 - 13;
+          roundRect(ctx, hx, hy, hw, 26, 13);
+          ctx.fillStyle = 'rgba(10, 14, 22, 0.80)';
           ctx.fill();
           ctx.strokeStyle = `${themeColor}55`;
           ctx.lineWidth = 1;
@@ -2461,32 +2496,34 @@ export async function renderThumbnailToCanvas(
           ctx.fillStyle = '#F8FAFC';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(handle, hx + hw / 2, cy);
-          totalW += hw + 8;
+          ctx.fillText(handleText, hx + hw / 2, ly + size / 2);
+          ctx.restore();
+          totalLogoW += hw + 10;
         }
-        ctx.restore();
 
         boundsOut.push({
           id: 'channel-logo',
           label: 'Channel Logo',
           kind: 'builtin',
-          x: pos === 'top-right' ? lx - (totalW - size) : lx,
+          x: pos === 'top-right' ? lx - (totalLogoW - size) : lx,
           y: ly,
-          width: totalW,
+          width: totalLogoW,
           height: size,
           locked: logoT.locked,
         });
       }
     } catch {
-      // Ignore missing logo image gracefully
+      // Ignore missing logo gracefully
     }
   }
 
   // =========================================================================
-  // 11. CUSTOM INTERACTIVE LAYERS (Text, Calligraphy SVG, Custom Images)
+  // STEP 4: USER CUSTOM INTERACTIVE LAYERS (skip preset_ornament_ already drawn in centerpiece)
   // =========================================================================
   for (const layer of config.customLayers || []) {
     if (!layer.visible) continue;
+    if (layoutMode === 'centerpiece' && layer.id.startsWith('preset_ornament_')) continue;
+
     const cx = layer.x * w;
     const cy = layer.y * h;
 
@@ -2496,8 +2533,7 @@ export async function renderThumbnailToCanvas(
       const fSize = Math.round((layer.fontSize || 34) * (layer.scale || 1));
       const fFamily = `'${layer.fontFamily || 'Hind Siliguri'}', 'Inter', sans-serif`;
       const fWeight = layer.fontWeight || 700;
-      const maxW = w * 0.8;
-      const layout = layoutAutoFitText(ctx, layer.text, fSize, fWeight, fFamily, maxW, 3, 14);
+      const layout = layoutAutoFitText(ctx, layer.text, fSize, fWeight, fFamily, w * 0.8, 3, 14);
       ctx.font = `${fWeight} ${layout.fontSize}px ${fFamily}`;
       ctx.textAlign = layer.align || 'center';
       ctx.textBaseline = 'middle';
@@ -2516,7 +2552,7 @@ export async function renderThumbnailToCanvas(
 
       if (layer.bgPill) {
         roundRect(ctx, boxX, boxY, boxW, boxH, 12);
-        ctx.fillStyle = layer.bgColor || 'rgba(10, 15, 26, 0.82)';
+        ctx.fillStyle = layer.bgColor || 'rgba(10, 15, 26, 0.84)';
         ctx.fill();
         ctx.strokeStyle = `${themeColor}66`;
         ctx.lineWidth = 1.2;
@@ -2526,25 +2562,15 @@ export async function renderThumbnailToCanvas(
       const firstY = cy - ((layout.lines.length - 1) * layout.lineHeight) / 2;
       layout.lines.forEach((line, idx) => {
         const ly = firstY + idx * layout.lineHeight;
-        if (layer.stroke !== false) {
-          ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-          ctx.lineWidth = Math.max(2, Math.round(layout.fontSize * 0.06));
-          ctx.lineJoin = 'round';
-          ctx.shadowBlur = 0;
-          ctx.strokeText(line, cx, ly);
-        }
-        ctx.shadowColor = 'rgba(0,0,0,0.9)';
-        ctx.shadowBlur = 16;
-        ctx.fillStyle = resolveMaterialFill(
+        drawHeroTextLine(
           ctx,
+          line,
+          cx,
+          ly,
+          layout.fontSize,
           layer.materialFinish || 'custom',
-          boxX,
-          ly - layout.fontSize * 0.5,
-          boxX + boxW,
-          ly + layout.fontSize * 0.5,
           layer.color || '#FFFFFF'
         );
-        ctx.fillText(line, cx, ly);
       });
       ctx.restore();
 
@@ -2554,59 +2580,36 @@ export async function renderThumbnailToCanvas(
         kind: 'custom',
         x: boxX,
         y: boxY,
-        width: Math.max(40, boxW),
-        height: Math.max(28, boxH),
+        width: boxW,
+        height: boxH,
         locked: layer.locked,
       });
     } else if (layer.kind === 'calligraphy-svg' && layer.svgAssetId) {
-      const asset = CALLIGRAPHY_SVG_ASSETS.find((a) => a.id === layer.svgAssetId);
-      if (asset) {
-        try {
-          const svgImg = await loadCachedImage(asset.path);
-          const natW = svgImg.naturalWidth || 420;
-          const natH = svgImg.naturalHeight || 160;
-          const targetW = 300 * (layer.scale || 1);
-          const targetH = (natH / natW) * targetW;
-
-          const off = document.createElement('canvas');
-          off.width = Math.max(1, Math.ceil(targetW));
-          off.height = Math.max(1, Math.ceil(targetH));
-          const octx = off.getContext('2d');
-          if (octx) {
-            octx.drawImage(svgImg, 0, 0, targetW, targetH);
-            octx.globalCompositeOperation = 'source-in';
-            octx.fillStyle =
-              layer.tintColor === 'gold' || !layer.tintColor
-                ? createLiquidGoldGradient(octx, 0, 0, targetW, targetH)
-                : layer.tintColor;
-            octx.fillRect(0, 0, targetW, targetH);
-
-            ctx.save();
-            ctx.globalAlpha = layer.opacity ?? 0.95;
-            ctx.shadowColor = layer.glow ? themeColor : 'rgba(0,0,0,0.9)';
-            ctx.shadowBlur = layer.glow ? 20 : 12;
-            ctx.drawImage(off, cx - targetW / 2, cy - targetH / 2);
-            ctx.restore();
-
-            boundsOut.push({
-              id: layer.id,
-              label: layer.name || asset.label,
-              kind: 'custom',
-              x: cx - targetW / 2,
-              y: cy - targetH / 2,
-              width: targetW,
-              height: targetH,
-              locked: layer.locked,
-            });
-          }
-        } catch {
-          // Ignore failed SVG load
-        }
+      const drawn = await drawOrnamentSvg(
+        ctx,
+        layer.svgAssetId,
+        cx,
+        cy,
+        layer.scale || 1,
+        resolveTintHex(layer.tintColor, themeColor),
+        layer.opacity ?? 0.94
+      );
+      if (drawn) {
+        boundsOut.push({
+          id: layer.id,
+          label: layer.name || 'Calligraphy SVG',
+          kind: 'custom',
+          x: cx - drawn.width / 2,
+          y: cy - drawn.height / 2,
+          width: drawn.width,
+          height: drawn.height,
+          locked: layer.locked,
+        });
       }
     } else if (layer.kind === 'image' && layer.imageUrl) {
       try {
         const img = await loadCachedImage(layer.imageUrl);
-        if (img && img.naturalWidth > 0) {
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
           const baseSize = 260 * (layer.scale || 1);
           const ratio = img.naturalWidth / img.naturalHeight;
           const drawW = ratio >= 1 ? baseSize : baseSize * ratio;

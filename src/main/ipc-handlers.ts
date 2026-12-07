@@ -553,8 +553,18 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       return null;
     }
     const chosen = result.filePaths[0];
-    recitationService.setConfiguredLibraryRoot(chosen);
-    return recitationService.getLocalLibraryStatus(chosen);
+    const validRoot = recitationService.normalizeLibraryRootCandidate(chosen);
+    if (!validRoot) {
+      return {
+        rootPath: null,
+        configuredRootPath: chosen,
+        availableSlugs: [],
+        surahCountsBySlug: {},
+        totalAvailableReciters: 0,
+      };
+    }
+    recitationService.setConfiguredLibraryRoot(validRoot);
+    return recitationService.getLocalLibraryStatus(validRoot);
   });
 
   ipcMain.handle('settings:reset', async () => {

@@ -8,7 +8,10 @@ import {
   CALLIGRAPHY_SVG_ASSETS,
   THUMBNAIL_FONT_OPTIONS,
   TEXT_MATERIAL_FINISH_OPTIONS,
+  THUMBNAIL_SCENE_OPTIONS,
   ThumbnailLayoutMode,
+  ThumbnailPresetCategory,
+  ThumbnailPresetOption,
   MushafThumbnailBorder,
   TextMaterialFinish,
   CalligraphySvgId,
@@ -54,6 +57,202 @@ import { getArabicReciterName } from '../../../shared/quran-seo-knowledge';
 import { isSalatJammatManifest, ColorGradePresetId } from '../../../shared/types';
 import { extractSalatMetadata } from '../../../shared/youtube-seo-generator';
 import { captureBackgroundFrameForThumbnail } from '../../utils/capture-video-frame';
+
+const PRESET_CATEGORY_TABS: Array<{ id: 'all' | ThumbnailPresetCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'bengali', label: 'Bengali' },
+  { id: 'reciter', label: 'Reciter' },
+  { id: 'mushaf', label: 'Mushaf' },
+  { id: 'editorial', label: 'Editorial' },
+  { id: 'prayer', label: 'Prayer' },
+  { id: 'shorts', label: 'Shorts' },
+];
+
+const PresetMiniPreview: React.FC<{ preset: ThumbnailPresetOption }> = ({ preset }) => {
+  const { bgStart, bgEnd, accent, titleColor } = preset.previewPalette;
+  const isShorts = preset.recommendedAspectRatio === '9:16';
+  const showPortrait = preset.showReciterPortrait !== false;
+  const isLeftPortrait = (preset.reciterPortraitPosition || 'right') === 'left';
+  const hasBorder = preset.mushafBorderStyle && preset.mushafBorderStyle !== 'none';
+
+  return (
+    <div
+      className="relative w-full aspect-video rounded-lg overflow-hidden border border-gray-800/90 flex items-center justify-center"
+      style={{
+        background: `linear-gradient(135deg, ${bgStart} 0%, ${bgEnd} 100%)`,
+      }}
+    >
+      {/* Subtle radial glow matching focal side */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background: `radial-gradient(circle at ${
+            showPortrait && preset.layoutMode === 'reciter-focus'
+              ? isLeftPortrait
+                ? '28% 48%'
+                : '72% 48%'
+              : '50% 45%'
+          }, ${accent}38 0%, transparent 65%)`,
+        }}
+      />
+
+      {/* Inner container (cropped vertical card for 9:16 Shorts presets) */}
+      <div
+        className={`relative flex flex-col justify-center overflow-hidden ${
+          isShorts ? 'w-[34%] h-[92%] rounded border border-white/15 bg-black/25' : 'w-full h-full'
+        }`}
+      >
+        {/* Mushaf Gold Trim */}
+        {hasBorder && (
+          <div
+            className="absolute inset-1 rounded-[4px] pointer-events-none"
+            style={{
+              border: `1px solid ${accent}88`,
+              boxShadow:
+                preset.mushafBorderStyle === 'double-mushaf'
+                  ? `inset 0 0 0 2px ${accent}44`
+                  : undefined,
+            }}
+          />
+        )}
+
+        {/* Islamic Arch Silhouette */}
+        {preset.showArchFrame && (
+          <div
+            className="absolute inset-x-2 top-1.5 bottom-0 rounded-t-full pointer-events-none"
+            style={{ borderTop: `1.5px solid ${accent}88`, borderLeft: `1px solid ${accent}55`, borderRight: `1px solid ${accent}55` }}
+          />
+        )}
+
+        {/* Portrait Silhouette for Reciter Presets */}
+        {showPortrait && preset.layoutMode === 'reciter-focus' && (
+          <div
+            className={`absolute flex flex-col items-center justify-end pointer-events-none ${
+              isShorts
+                ? 'top-2 left-1/2 -translate-x-1/2 w-8 h-9'
+                : isLeftPortrait
+                ? 'left-2 bottom-0 w-[34%] h-[82%]'
+                : 'right-2 bottom-0 w-[34%] h-[82%]'
+            }`}
+          >
+            {preset.reciterPortraitFrameStyle === 'circular-medallion' ? (
+              <div
+                className="w-10 h-10 rounded-full mb-2 flex items-center justify-center"
+                style={{
+                  border: `2px solid ${accent}`,
+                  background: `radial-gradient(circle, ${accent}44, rgba(15,23,42,0.9))`,
+                }}
+              >
+                <div className="w-4 h-4 rounded-full bg-white/35" />
+              </div>
+            ) : (
+              <div
+                className={`w-full h-full flex flex-col items-center justify-end ${
+                  preset.reciterPortraitFrameStyle === 'islamic-arch'
+                    ? 'rounded-t-full border-t border-x'
+                    : preset.reciterPortraitFrameStyle === 'card-glow'
+                    ? 'rounded-t-lg border-t border-x'
+                    : ''
+                }`}
+                style={{
+                  borderColor: `${accent}88`,
+                  background: `linear-gradient(to top, rgba(0,0,0,0.45), ${accent}30)`,
+                }}
+              >
+                <div className="w-4 h-4 rounded-full bg-white/30 mb-0.5" />
+                <div className="w-8 h-5 rounded-t-xl bg-white/20" />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Split-Screen Left Medallion */}
+        {preset.layoutMode === 'split-screen' && (
+          <div
+            className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full flex items-center justify-center"
+            style={{
+              border: `1.5px solid ${accent}`,
+              background: 'rgba(10,15,26,0.8)',
+              boxShadow: `0 0 10px ${accent}55`,
+            }}
+          >
+            <div className="w-5 h-2 rounded-full opacity-80" style={{ backgroundColor: accent }} />
+          </div>
+        )}
+
+        {/* Centerpiece Composition */}
+        {preset.layoutMode === 'centerpiece' && (
+          <div className="flex flex-col items-center justify-center gap-1 px-3 z-10">
+            <div
+              className="w-7 h-7 rounded-full flex items-center justify-center"
+              style={{ border: `1.5px solid ${accent}`, background: 'rgba(10,15,26,0.75)' }}
+            >
+              <div className="w-3.5 h-1.5 rounded-full" style={{ backgroundColor: accent }} />
+            </div>
+            <div className="w-20 h-2 rounded-full" style={{ backgroundColor: titleColor }} />
+            <div className="w-12 h-1 rounded-full bg-white/55" />
+            {preset.showAyahQuote && (
+              <div
+                className="mt-0.5 w-24 h-2.5 rounded-sm border"
+                style={{ backgroundColor: 'rgba(18,13,6,0.85)', borderColor: `${accent}88` }}
+              />
+            )}
+          </div>
+        )}
+
+        {/* Typography Stack (Reciter / Split / Cinematic) */}
+        {preset.layoutMode !== 'centerpiece' && (
+          <div
+            className={`relative z-10 flex flex-col gap-1 ${
+              isShorts
+                ? 'mt-auto pb-2 px-1.5 items-center'
+                : preset.layoutMode === 'split-screen'
+                ? 'ml-[42%] mr-2.5 items-start'
+                : preset.layoutMode === 'cinematic-hero'
+                ? 'mx-auto items-center px-4'
+                : isLeftPortrait
+                ? 'ml-[42%] mr-2.5 items-start'
+                : 'ml-2.5 mr-[42%] items-start'
+            }`}
+          >
+            {preset.activeBadge && preset.activeBadge !== 'none' && (
+              <span
+                className="px-1.5 py-[1px] rounded-full text-[7px] font-bold"
+                style={{ backgroundColor: `${accent}33`, color: accent, border: `1px solid ${accent}66` }}
+              >
+                •
+              </span>
+            )}
+            <div
+              className={`h-2 rounded-full ${isShorts ? 'w-11' : 'w-20'}`}
+              style={{ backgroundColor: titleColor }}
+            />
+            <div
+              className={`h-1.5 rounded-full opacity-80 ${isShorts ? 'w-8' : 'w-14'}`}
+              style={{ backgroundColor: accent }}
+            />
+            {preset.showHookTitle && (
+              <div className="mt-0.5 w-16 h-2 rounded bg-white/15 border border-white/15" />
+            )}
+            {preset.showAyahQuote && (
+              <div
+                className={`mt-0.5 h-2 rounded border ${isShorts ? 'w-12' : 'w-16'}`}
+                style={{ backgroundColor: 'rgba(8,12,22,0.85)', borderColor: `${accent}66` }}
+              />
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Aspect ratio chip for Shorts presets */}
+      {isShorts && (
+        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/75 border border-amber-500/40 text-[8px] font-bold text-amber-300">
+          9:16
+        </span>
+      )}
+    </div>
+  );
+};
 
 export const ThumbnailTab: React.FC = () => {
   const {
@@ -114,8 +313,9 @@ export const ThumbnailTab: React.FC = () => {
   );
 
   const [activeSection, setActiveSection] = useState<
-    'layers' | 'presets' | 'reciter' | 'layout' | 'background' | 'scripture' | 'hook' | 'badges'
-  >('layers');
+    'presets' | 'layers' | 'reciter' | 'layout' | 'background' | 'scripture' | 'hook' | 'badges'
+  >('presets');
+  const [presetCategory, setPresetCategory] = useState<'all' | ThumbnailPresetCategory>('all');
   const [isCapturingFrame, setIsCapturingFrame] = useState(false);
   const [newTemplateName, setNewTemplateName] = useState('');
 
@@ -287,8 +487,8 @@ export const ThumbnailTab: React.FC = () => {
       {/* Sub-Section Navigation Pills (4x2 Grid) */}
       <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-gray-950 border border-gray-800 text-[10px] font-medium">
         {[
-          { id: 'layers', label: 'Layers', icon: Layers },
           { id: 'presets', label: 'Presets', icon: Star },
+          { id: 'layers', label: 'Layers', icon: Layers },
           { id: 'reciter', label: 'Reciter', icon: UserCheck },
           { id: 'scripture', label: 'Title & Font', icon: Type },
           { id: 'background', label: 'Grade & BG', icon: ImageIcon },
@@ -935,68 +1135,86 @@ export const ThumbnailTab: React.FC = () => {
 
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-gray-200">
-              Modern 2026 Thumbnail Presets
+              Ready-to-Go Thumbnail Presets
             </label>
             <span className="text-[10px] text-amber-400 font-medium">1-Click Pro Design</span>
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5">
-            {THUMBNAIL_PRESET_OPTIONS.map((preset) => {
-              const isSelected = thumbnailConfig.preset === preset.id;
+          {/* Preset Category Filter Pills */}
+          <div className="flex flex-wrap gap-1">
+            {PRESET_CATEGORY_TABS.map((cat) => {
+              const count =
+                cat.id === 'all'
+                  ? THUMBNAIL_PRESET_OPTIONS.length
+                  : THUMBNAIL_PRESET_OPTIONS.filter((p) => p.category === cat.id).length;
+              const isActive = presetCategory === cat.id;
               return (
-                <div
-                  key={preset.id}
-                  onClick={() => applyThumbnailPreset(preset.id)}
-                  className={`p-3 rounded-xl border transition cursor-pointer flex flex-col justify-between ${
-                    isSelected
-                      ? 'bg-amber-500/15 border-amber-500/70 ring-1 ring-amber-500/40 shadow-lg'
-                      : 'bg-gray-950/70 border-gray-800 hover:border-gray-700 hover:bg-gray-900/60'
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setPresetCategory(cat.id)}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-medium border transition ${
+                    isActive
+                      ? 'bg-amber-500 text-black border-amber-400 font-bold shadow-sm'
+                      : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-gray-200 hover:border-gray-700'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2 mb-1">
-                    <div>
-                      <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shadow-sm"
-                          style={{ backgroundColor: preset.accentColor }}
-                        />
-                        {preset.name}
-                      </div>
-                      <div className="text-[10px] text-amber-400/90 font-medium">
-                        {preset.subtitle}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <span className="text-[9px] uppercase font-mono px-1.5 py-0.5 rounded bg-gray-900 border border-gray-750 text-gray-300">
-                        {preset.layoutMode === 'reciter-focus'
-                          ? 'RECITER #1'
-                          : preset.layoutMode === 'split-screen'
-                          ? 'SPLIT #1 CTR'
-                          : preset.layoutMode === 'centerpiece'
-                          ? 'ROYAL'
-                          : preset.layoutMode === 'cinematic-hero'
-                          ? 'CINEMATIC'
-                          : 'VIRAL'}
+                  {cat.label} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            {THUMBNAIL_PRESET_OPTIONS.filter(
+              (p) => presetCategory === 'all' || p.category === presetCategory
+            ).map((preset) => {
+              const isSelected = thumbnailConfig.preset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyThumbnailPreset(preset.id)}
+                  title={preset.description}
+                  className={`p-2 rounded-xl border text-left transition flex flex-col gap-2 ${
+                    isSelected
+                      ? 'bg-amber-500/15 border-amber-500/80 ring-1 ring-amber-500/40 shadow-lg'
+                      : 'bg-gray-950/75 border-gray-800 hover:border-gray-700 hover:bg-gray-900/60'
+                  }`}
+                >
+                  <div className="relative w-full">
+                    <PresetMiniPreview preset={preset} />
+                    {isSelected && (
+                      <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-amber-500 text-black flex items-center justify-center shadow">
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
                       </span>
-                      {isSelected && (
-                        <span className="p-0.5 rounded-full bg-amber-500/30 text-amber-300">
-                          <Check className="w-3 h-3" />
-                        </span>
-                      )}
+                    )}
+                  </div>
+
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-[11px] font-bold text-white truncate flex items-center gap-1.5">
+                      <span
+                        className="w-2 h-2 rounded-full flex-shrink-0"
+                        style={{ backgroundColor: preset.accentColor }}
+                      />
+                      <span className="truncate">{preset.name}</span>
+                    </div>
+                    <div className="text-[9px] text-gray-400 truncate">
+                      {preset.subtitle}
                     </div>
                   </div>
-                  <p className="text-[10px] text-gray-400 leading-relaxed mb-2">
-                    {preset.description}
-                  </p>
-                  <div className="flex items-center justify-between text-[10px] pt-1.5 border-t border-gray-800/60">
-                    <span className="text-gray-300 font-semibold font-mono">
-                      {preset.badgeText}
-                    </span>
-                    <span className="text-amber-400/90 font-mono truncate max-w-[180px]">
-                      {preset.hookTitle}
-                    </span>
+
+                  <div className="flex flex-wrap gap-1 mt-auto">
+                    {preset.tags.slice(0, 3).map((tag) => (
+                      <span
+                        key={tag}
+                        className="px-1.5 py-0.5 rounded bg-gray-900 border border-gray-800 text-[8.5px] text-gray-300 font-medium"
+                      >
+                        {tag}
+                      </span>
+                    ))}
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -1186,8 +1404,8 @@ export const ThumbnailTab: React.FC = () => {
               {/* Left / Right Position Segmented Buttons */}
               <div className="grid grid-cols-2 gap-2">
                 {[
-                  { id: 'right', label: 'Right Side (Ref 1, 3)', desc: 'Standard Bengali YouTube' },
-                  { id: 'left', label: 'Left Side (Ref 2, 4, 5)', desc: 'Western & Arabic Standard' },
+                  { id: 'right', label: 'Right Side', desc: 'Standard Bengali YouTube' },
+                  { id: 'left', label: 'Left Side', desc: 'Classic Editorial Balance' },
                 ].map((pos) => {
                   const isSelected = (thumbnailConfig.reciterPortraitPosition || 'right') === pos.id;
                   return (
@@ -1222,7 +1440,7 @@ export const ThumbnailTab: React.FC = () => {
                     {
                       id: 'feathered-bleed',
                       label: 'Feathered Bleed (সফট ফেড)',
-                      desc: 'Seamless edge dissolve into background (Ref 1 & 2)',
+                      desc: 'Seamless edge dissolve into background',
                     },
                     {
                       id: 'islamic-arch',
@@ -1415,7 +1633,7 @@ export const ThumbnailTab: React.FC = () => {
                   Directional Shadow Ramp (টেক্সট শ্যাডো র‍্যাম্প)
                 </span>
                 <span className="text-[10px] text-gray-400">
-                  Dark gradient behind text area for 100% legibility (Ref 1, 3)
+                  Dark gradient behind text area for clear legibility
                 </span>
               </div>
               <input
@@ -1632,6 +1850,47 @@ export const ThumbnailTab: React.FC = () => {
       {/* ========================================================= */}
       {activeSection === 'background' && (
         <div className="space-y-4">
+          {/* Offline Studio Scene Backdrop Selector */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-gray-300 block">
+                Offline Studio Scene Backdrop
+              </label>
+              <span className="text-[10px] text-emerald-400 font-medium">100% Procedural</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {THUMBNAIL_SCENE_OPTIONS.map((scene) => {
+                const isSelected =
+                  thumbnailConfig.bgType === 'gradient' &&
+                  (thumbnailConfig.bgSceneStyle || 'mosque-bokeh') === scene.id;
+                return (
+                  <button
+                    key={scene.id}
+                    type="button"
+                    onClick={() =>
+                      updateThumbnailConfig({
+                        bgType: 'gradient',
+                        bgSceneStyle: scene.id,
+                      })
+                    }
+                    title={scene.description}
+                    className={`p-2 rounded-xl border text-left transition flex items-center gap-2 ${
+                      isSelected
+                        ? 'bg-amber-500/15 border-amber-500 text-amber-200 ring-1 ring-amber-500/30'
+                        : 'bg-gray-900/75 border-gray-800 text-gray-300 hover:border-gray-700'
+                    }`}
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded-full flex-shrink-0 border border-white/20"
+                      style={{ backgroundColor: scene.swatch }}
+                    />
+                    <span className="text-[11px] font-semibold truncate">{scene.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Background Source Type */}
           <div className="space-y-2">
             <label className="text-xs font-semibold text-gray-300 block">
@@ -1881,9 +2140,9 @@ export const ThumbnailTab: React.FC = () => {
             </label>
             <div className="grid grid-cols-2 gap-1.5">
               {[
-                { id: 'bengali', label: 'বাংলা (Bengali)', desc: 'Ref 1, 2, 3 Style' },
+                { id: 'bengali', label: 'বাংলা (Bengali)', desc: 'Classic Bengali Title' },
                 { id: 'arabic', label: 'العربية (Arabic)', desc: 'RTL Uthmani Title' },
-                { id: 'calligraphy-english', label: 'Calligraphy + EN', desc: 'Ref 4, 5 Standard' },
+                { id: 'calligraphy-english', label: 'Calligraphy + EN', desc: 'Arabic Crest + English' },
                 { id: 'english', label: 'English Only', desc: 'Clean Editorial' },
               ].map((m) => {
                 const isSelected = (thumbnailConfig.titleLanguageMode || 'bengali') === m.id;
@@ -2023,7 +2282,7 @@ export const ThumbnailTab: React.FC = () => {
                     <Sparkles className="w-3.5 h-3.5" />
                   </div>
                   <div>
-                    <span className="text-xs font-bold text-white block">বাংলা ইউটিউব টাইটেল (Ref 1, 2, 3)</span>
+                    <span className="text-xs font-bold text-white block">বাংলা ইউটিউব টাইটেল (Bengali Title)</span>
                     <span className="text-[10px] text-amber-400/90">সূরা ও কারির গোল্ডেন টেক্সট</span>
                   </div>
                 </div>
@@ -2104,7 +2363,7 @@ export const ThumbnailTab: React.FC = () => {
                     <Mic className="w-3.5 h-3.5 text-amber-400" />
                     <div>
                       <span className="text-xs text-gray-300 block">Show Microphone Icon (🎤)</span>
-                      <span className="text-[10px] text-gray-500">Adds 🎤 badge before reciter name (Ref 1)</span>
+                      <span className="text-[10px] text-gray-500">Adds 🎤 badge before reciter name</span>
                     </div>
                   </div>
                   <input
@@ -2338,7 +2597,7 @@ export const ThumbnailTab: React.FC = () => {
       {activeSection === 'hook' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-white">High-CTR Hook Banner</span>
+            <span className="text-xs font-semibold text-white">Subtitle & Reflection Banner</span>
             <input
               type="checkbox"
               checked={thumbnailConfig.showHookTitle !== false}

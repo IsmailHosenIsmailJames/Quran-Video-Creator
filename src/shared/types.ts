@@ -364,6 +364,7 @@ export type AyahEndMarkerStyle = 'ornate' | 'plain' | 'hidden';
 export type ArabicHighlightStyle = 'glow' | 'tint' | 'focus-dim' | 'underline' | 'gold-leaf';
 export type ArabicShadowStrength = 'soft' | 'crisp' | 'deep';
 export type ExportQualityPreset = 'fast' | 'balanced' | 'master';
+export type ExportPerformanceMode = 'balanced' | 'high' | 'turbo';
 
 export interface AudioWaveformEnvelope {
   sampleRateHz: number;
@@ -560,6 +561,8 @@ export interface VideoTemplateConfig {
   fps: 30 | 60;
   resolution: '1080p' | '4k' | '720p';
   exportQuality?: ExportQualityPreset;
+  exportPerformanceMode?: ExportPerformanceMode;
+  useGpuRasterization?: boolean;
   useHardwareEncoder?: boolean;
   customExportFileName?: string;
 }
@@ -574,9 +577,15 @@ export interface HardwareEncoderInfo {
   vaapiDevice?: string;
   hwDecodeAccel?: 'vaapi' | 'cuda' | 'd3d11va' | 'qsv' | 'videotoolbox' | null;
   vramMB: number | null;
+  gttMB?: number | null;
+  systemRamMB?: number;
   recommendedConcurrency: number;
   recommended4kConcurrency: number;
-  chromiumGl: 'angle' | null;
+  recommendedHighConcurrency: number;
+  recommendedTurboConcurrency: number;
+  recommendedHigh4kConcurrency: number;
+  recommendedTurbo4kConcurrency: number;
+  chromiumGl: 'angle' | 'angle-egl' | null;
   supportsHybridCompositor: boolean;
 }
 

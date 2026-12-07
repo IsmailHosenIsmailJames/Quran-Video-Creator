@@ -545,6 +545,11 @@ export function reconcileSegmentsToSpokenWords(
       continue;
     }
 
+    if (!iSkel) {
+      i++;
+      continue;
+    }
+
     if (jSkel === iSkel) {
       mapping.set(j + 1, [i + 1]);
       j++;

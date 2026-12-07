@@ -22,7 +22,10 @@ const {
   THUMBNAIL_FONT_OPTIONS,
   TEXT_MATERIAL_FINISH_OPTIONS,
   DEFAULT_THUMBNAIL_CONFIG,
+  THUMBNAIL_SCENE_OPTIONS,
   extractReusableTemplateConfig,
+  resolveThumbnailPresetOption,
+  LEGACY_THUMBNAIL_PRESET_MAP,
 } = require(path.join(tempOutDir, 'thumbnail-types.js'));
 
 const { COLOR_GRADE_PRESETS } = require(path.join(tempOutDir, 'visual-effects-utils.js'));
@@ -41,18 +44,57 @@ for (const asset of CALLIGRAPHY_SVG_ASSETS) {
   assert(fs.existsSync(fullPath), `Exists public/${rel}`);
 }
 
-console.log('\n2. Dignified Presets & Badges (Zero Clickbait Copy):');
-const badCopyPattern = /(viral|🔥)/i;
+console.log('\n2. Dignified Presets & Badges (Zero Clickbait / Annotated Copy):');
+const badCopyPattern = /(viral|🔥|\(Ref\s*\d|#1\s*CTR|2026 Gold Standard)/i;
 const cleanPresets = THUMBNAIL_PRESET_OPTIONS.every(
-  (p) => !badCopyPattern.test(p.name) && !badCopyPattern.test(p.subtitle) && !badCopyPattern.test(p.badgeText)
+  (p) =>
+    !badCopyPattern.test(p.name) &&
+    !badCopyPattern.test(p.subtitle) &&
+    !badCopyPattern.test(p.description) &&
+    !badCopyPattern.test(p.badgeText)
 );
 const cleanBadges = THUMBNAIL_BADGE_PRESETS.every((b) => !badCopyPattern.test(b.label));
-assert(cleanPresets, 'All preset names, subtitles, and badges use dignified language');
+const tabSrc = fs.readFileSync(
+  path.join(rootDir, 'src/renderer/components/thumbnail/ThumbnailTab.tsx'),
+  'utf-8'
+);
+const cleanUiLabels = !/(\(Ref\s*\d|SPLIT #1 CTR|'VIRAL'|RECITER #1|High-CTR Hook Banner)/i.test(tabSrc);
+assert(cleanPresets, 'All preset names, subtitles, descriptions, and badges are clean & dignified');
 assert(cleanBadges, 'All badge presets use dignified language');
+assert(cleanUiLabels, 'ThumbnailTab UI contains zero annotated (Ref ...) or #1 CTR / VIRAL labels');
 assert(
   THUMBNAIL_PRESET_OPTIONS.some((p) => p.id === 'nufais-gold') &&
     THUMBNAIL_PRESET_OPTIONS.some((p) => p.id === 'taraweeh-emerald'),
-  'All legacy preset IDs preserved'
+  'Core preset IDs preserved'
+);
+
+const validCategories = new Set(['bengali', 'reciter', 'mushaf', 'editorial', 'prayer', 'shorts']);
+const validScenes = new Set(THUMBNAIL_SCENE_OPTIONS.map((s) => s.id));
+const presetsHaveMetadataAndGradients = THUMBNAIL_PRESET_OPTIONS.every(
+  (p) =>
+    validCategories.has(p.category) &&
+    validScenes.has(p.bgSceneStyle) &&
+    Array.isArray(p.tags) &&
+    p.tags.length >= 2 &&
+    p.previewPalette &&
+    typeof p.previewPalette.bgStart === 'string' &&
+    typeof p.previewPalette.bgEnd === 'string' &&
+    typeof p.previewPalette.accent === 'string' &&
+    typeof p.bgGradientFrom === 'string' &&
+    typeof p.bgGradientTo === 'string'
+);
+assert(
+  THUMBNAIL_PRESET_OPTIONS.length === 13 &&
+    THUMBNAIL_SCENE_OPTIONS.length === 6 &&
+    presetsHaveMetadataAndGradients,
+  '13 curated presets + 6 procedural scenes define valid category, sceneStyle, tags, previewPalette, and offline gradients'
+);
+const resolvedLegacy = resolveThumbnailPresetOption('grand-gold-calligraphy');
+assert(
+  Boolean(LEGACY_THUMBNAIL_PRESET_MAP['grand-gold-calligraphy']) &&
+    resolvedLegacy &&
+    resolvedLegacy.id === 'liquid-gold',
+  'Legacy preset ID resolves cleanly to modern preset via LEGACY_THUMBNAIL_PRESET_MAP'
 );
 
 console.log('\n3. Font Catalog Alignment with src/renderer/index.css:');

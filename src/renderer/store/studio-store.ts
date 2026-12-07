@@ -33,7 +33,7 @@ import {
   SavedThumbnailTemplate,
   extractReusableTemplateConfig,
   DEFAULT_THUMBNAIL_CONFIG,
-  THUMBNAIL_PRESET_OPTIONS,
+  resolveThumbnailPresetOption,
 } from '../../shared/thumbnail-types';
 import {
   YouTubeDescriptionOptions,
@@ -906,10 +906,39 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     );
   },
   applyThumbnailPreset: (presetId) => {
-    const preset = THUMBNAIL_PRESET_OPTIONS.find((p) => p.id === presetId);
-    if (!preset) return;
+    const preset = resolveThumbnailPresetOption(presetId);
     set((state) => {
       const nextPast = [...state.pastThumbnailConfigs, state.thumbnailConfig].slice(-30);
+      const nextAspect = preset.recommendedAspectRatio ?? state.thumbnailConfig.aspectRatio;
+      const nextDimensions =
+        nextAspect === '9:16'
+          ? { aspectRatio: '9:16' as const, width: 1080, height: 1920 }
+          : nextAspect === '1:1'
+          ? { aspectRatio: '1:1' as const, width: 1080, height: 1080 }
+          : { aspectRatio: '16:9' as const, width: 1280, height: 720 };
+
+      const preservedCustomLayers = (state.thumbnailConfig.customLayers || []).filter(
+        (l) => !l.id.startsWith('preset_ornament_')
+      );
+      const nextCustomLayers: ThumbnailCustomLayer[] = preset.calligraphyOrnament
+        ? [
+            ...preservedCustomLayers,
+            {
+              id: `preset_ornament_${preset.id}`,
+              name: 'Bismillah Calligraphy',
+              kind: 'calligraphy-svg',
+              visible: true,
+              x: preset.calligraphyOrnament.x,
+              y: preset.calligraphyOrnament.y,
+              scale: preset.calligraphyOrnament.scale,
+              opacity: 0.94,
+              svgAssetId: preset.calligraphyOrnament.svgAssetId,
+              tintColor: preset.calligraphyOrnament.tintColor,
+              glow: true,
+            },
+          ]
+        : preservedCustomLayers;
+
       return {
         pastThumbnailConfigs: nextPast,
         futureThumbnailConfigs: [],
@@ -917,37 +946,83 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         canRedoThumbnail: false,
         thumbnailConfig: {
           ...state.thumbnailConfig,
+          ...nextDimensions,
           preset: preset.id,
           layoutMode: preset.layoutMode,
+          layerTransforms: {},
+          customLayers: nextCustomLayers,
           accentThemeColor: preset.accentColor,
           surahCalligraphyColor: preset.accentColor,
+          showSurahCalligraphy: preset.showSurahCalligraphy ?? true,
+          calligraphyMedallion: preset.calligraphyMedallion ?? true,
           hookTitleText: preset.hookTitle,
           hookTitleSubtitle: preset.hookSubtitle,
           hookTitleColor: preset.secondaryColor,
+          hookTitleBgStyle: preset.hookTitleBgStyle ?? 'glass-card',
+          bgType: preset.bgType ?? 'gradient',
+          bgSceneStyle: preset.bgSceneStyle ?? 'mosque-bokeh',
           bgPresetUrl: preset.bgPresetUrl,
+          bgGradientFrom: preset.bgGradientFrom ?? '#060a14',
+          bgGradientTo: preset.bgGradientTo ?? '#141a2b',
+          bgGradientAngle: preset.bgGradientAngle ?? 135,
           bgOverlayOpacity: preset.bgOverlayOpacity,
           bgOverlayColor: preset.bgOverlayColor,
-          bgBlur: preset.bgBlur !== undefined ? preset.bgBlur : (preset.layoutMode === 'reciter-focus' ? 14 : 0),
+          bgBlur: preset.bgBlur ?? 0,
+          bgColorGrade: preset.bgColorGrade ?? 'natural',
+          bgExposure: 1.0,
+          bgContrast: 1.0,
+          bgSaturation: 1.0,
+          bgFilmGrain: preset.bgFilmGrain ?? 0,
+          geometricLatticeOpacity: preset.geometricLatticeOpacity ?? 0,
+          mushafBorderStyle: preset.mushafBorderStyle ?? 'none',
           showIslamicArchFrame: preset.showArchFrame,
           showArabesqueCorners: preset.showArabesqueCorners,
           showSunRays: preset.showSunRays,
           showGoldenSparks: preset.showGoldenSparks,
           badgeCustomText: preset.badgeText,
           goldGradientText: preset.goldGradientText,
-          titleMaterialFinish: preset.goldGradientText ? 'liquid-gold' : 'pure-white',
-          calligraphyMedallion: true,
-          reciterPortraitPosition: preset.reciterPortraitPosition ?? (preset.id === 'nufais-gold' ? 'right' : 'left'),
+          titleMetallicGold: preset.goldGradientText,
+          titleMaterialFinish:
+            preset.titleMaterialFinish ?? (preset.goldGradientText ? 'liquid-gold' : 'pure-white'),
+          titleFontFamily: preset.titleFontFamily ?? 'Hind Siliguri',
+          arabicFontFamily: preset.arabicFontFamily ?? 'Amiri',
+          titleFontSizeMultiplier: preset.titleFontSizeMultiplier ?? 1.0,
+          titleLetterSpacing: 0,
+          reciterPortraitPosition: preset.reciterPortraitPosition ?? 'right',
           reciterPortraitFrameStyle: preset.reciterPortraitFrameStyle ?? 'feathered-bleed',
           reciterPortraitFeatherWidth: preset.reciterPortraitFeatherWidth ?? 0.38,
-          titleLanguageMode: preset.titleLanguageMode ?? (preset.layoutMode === 'reciter-focus' ? 'bengali' : 'calligraphy-english'),
-          showHookTitle: preset.showHookTitle !== undefined ? preset.showHookTitle : (preset.layoutMode === 'reciter-focus' ? false : true),
+          reciterPortraitScale: preset.reciterPortraitScale ?? 1.15,
+          reciterPortraitOffsetX: 0,
+          reciterPortraitOffsetY: 0,
+          reciterPortraitGlow: preset.reciterPortraitGlow ?? false,
+          reciterPortraitWarmth: preset.reciterPortraitWarmth ?? 0,
+          reciterPortraitRimColor: preset.reciterPortraitRimColor,
+          reciterPortraitExposure: 1.0,
+          reciterPortraitContrast: 1.0,
+          reciterPortraitSaturation: 1.0,
+          titleLanguageMode:
+            preset.titleLanguageMode ??
+            (preset.layoutMode === 'reciter-focus' ? 'bengali' : 'calligraphy-english'),
+          showHookTitle:
+            preset.showHookTitle !== undefined
+              ? preset.showHookTitle
+              : preset.layoutMode !== 'reciter-focus',
           activeBadge: preset.activeBadge ?? 'none',
-          directionalShadowRamp: preset.directionalShadowRamp !== undefined ? preset.directionalShadowRamp : true,
-          directionalShadowOpacity: preset.directionalShadowOpacity ?? 0.90,
-          directionalShadowWidth: preset.directionalShadowWidth ?? 0.65,
-          showReciterPortrait: preset.layoutMode === 'reciter-focus' ? true : state.thumbnailConfig.showReciterPortrait,
-          showAyahRangeBadge: preset.layoutMode === 'reciter-focus' ? false : state.thumbnailConfig.showAyahRangeBadge,
-          showTranslationBadge: preset.layoutMode === 'reciter-focus' ? false : state.thumbnailConfig.showTranslationBadge,
+          directionalShadowRamp:
+            preset.directionalShadowRamp !== undefined ? preset.directionalShadowRamp : true,
+          directionalShadowOpacity: preset.directionalShadowOpacity ?? 0.88,
+          directionalShadowWidth: preset.directionalShadowWidth ?? 0.62,
+          showReciterPortrait:
+            preset.showReciterPortrait ?? (preset.layoutMode === 'reciter-focus'),
+          showAyahQuote: preset.showAyahQuote ?? false,
+          ayahQuoteStyle: preset.ayahQuoteStyle ?? 'glass-plaque',
+          ayahQuoteShowTranslation: preset.ayahQuoteShowTranslation ?? true,
+          showChannelLogo: preset.showChannelLogo ?? false,
+          channelLogoPosition: preset.channelLogoPosition ?? 'top-left',
+          showAyahRangeBadge:
+            preset.layoutMode === 'reciter-focus' ? false : state.thumbnailConfig.showAyahRangeBadge,
+          showTranslationBadge:
+            preset.layoutMode === 'reciter-focus' ? false : state.thumbnailConfig.showTranslationBadge,
         },
       };
     });
@@ -1127,6 +1202,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       ...DEFAULT_TEMPLATE_CONFIG,
       ...opened.data.config,
     };
+    if (
+      !opened.data.config.recitationSourceMode &&
+      (opened.data.config.customAudioPath || opened.data.customTimestamp)
+    ) {
+      mergedConfig.recitationSourceMode = 'custom-file';
+    }
     const mergedThumb = opened.data.thumbnailConfig
       ? { ...DEFAULT_THUMBNAIL_CONFIG, ...opened.data.thumbnailConfig }
       : get().thumbnailConfig;
@@ -1874,6 +1955,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     if (!api?.selectRecitationLibraryDir) return;
     const status = await api.selectRecitationLibraryDir();
     if (!status) return;
+    if (!status.rootPath) {
+      set({
+        statusMessage: 'Selected folder does not contain recitation timestamps/audio',
+      });
+      return;
+    }
 
     const updatedReciters = api.getReciters
       ? await api.getReciters(status.rootPath)
@@ -1908,7 +1995,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const api = window.electronAPI;
     if (!api) return;
     if (api.saveSettings) {
-      await api.saveSettings({ localLibraryRoot: undefined });
+      await api.saveSettings({ localLibraryRoot: null as any });
     }
     const [status, updatedReciters] = await Promise.all([
       api.getLocalLibraryStatus ? api.getLocalLibraryStatus(null) : Promise.resolve(null),
@@ -2830,7 +2917,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           if (wantsEmbeddedBasmala && hasEmbeddedBasmala && singleManifest?.preamble?.basmala) {
             const basmala = singleManifest.preamble.basmala;
             const firstAyahTiming = singleManifest.ayahs.find((item) => item.ayah_number === config.fromAyah);
-            const baseOffsetMs = hasEmbeddedIstiadhaPreceding ? basmala.start_ms : 0;
+            const startBismillahAtPreambleMs = hasEmbeddedIstiadhaPreceding || hasEmbeddedIstiadha;
+            const baseOffsetMs = startBismillahAtPreambleMs ? basmala.start_ms : 0;
             const endAnchorMs =
               firstAyahTiming && firstAyahTiming.start_ms > baseOffsetMs
                 ? firstAyahTiming.start_ms
@@ -2851,7 +2939,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             scaledBismillahSegments = convertPreambleToRelativeSegments(
               basmala,
               speed,
-              hasEmbeddedIstiadhaPreceding ? allocB.frameAlignedStartMs : 0,
+              startBismillahAtPreambleMs ? allocB.frameAlignedStartMs : 0,
               'bismillah'
             );
             bStartMs = baseOffsetMs;

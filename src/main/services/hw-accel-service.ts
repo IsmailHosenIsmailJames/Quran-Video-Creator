@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { execFile } from 'child_process';
-import { HardwareEncoderInfo, ExportQualityPreset } from '../../shared/types';
+import { HardwareEncoderInfo, ExportQualityPreset, ExportPerformanceMode } from '../../shared/types';
 
 export interface VideoEncodeArgsOptions {
   resolution: '720p' | '1080p' | '4k';
@@ -23,7 +23,34 @@ export interface VideoEncodeArgsResult {
 interface DetectedGpuHardware {
   vendor: HardwareEncoderInfo['vendor'];
   vramMB: number | null;
+  gttMB: number | null;
   vaapiDevice?: string;
+}
+
+export function resolveWorkerConcurrency(
+  hwInfo: Pick<
+    HardwareEncoderInfo,
+    | 'recommendedConcurrency'
+    | 'recommended4kConcurrency'
+    | 'recommendedHighConcurrency'
+    | 'recommendedTurboConcurrency'
+    | 'recommendedHigh4kConcurrency'
+    | 'recommendedTurbo4kConcurrency'
+  >,
+  is4K: boolean,
+  mode: ExportPerformanceMode = 'high'
+): number {
+  if (mode === 'balanced') {
+    return is4K ? hwInfo.recommended4kConcurrency : hwInfo.recommendedConcurrency;
+  }
+  if (mode === 'turbo') {
+    return is4K
+      ? hwInfo.recommendedTurbo4kConcurrency ?? hwInfo.recommended4kConcurrency
+      : hwInfo.recommendedTurboConcurrency ?? hwInfo.recommendedConcurrency;
+  }
+  return is4K
+    ? hwInfo.recommendedHigh4kConcurrency ?? hwInfo.recommended4kConcurrency
+    : hwInfo.recommendedHighConcurrency ?? hwInfo.recommendedConcurrency;
 }
 
 function execFileAsync(
@@ -77,7 +104,9 @@ class HardwareAccelService {
       candidates.push(
         '/usr/bin/ffmpeg',
         '/usr/local/bin/ffmpeg',
-        '/opt/homebrew/bin/ffmpeg'
+        '/opt/homebrew/bin/ffmpeg',
+        '/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg',
+        '/opt/local/bin/ffmpeg'
       );
     }
 
@@ -97,15 +126,16 @@ class HardwareAccelService {
 
   private detectGpuHardware(): DetectedGpuHardware {
     if (process.platform === 'darwin') {
-      return { vendor: 'apple', vramMB: null };
+      return { vendor: 'apple', vramMB: null, gttMB: null };
     }
 
     if (process.platform !== 'linux') {
-      return { vendor: 'cpu', vramMB: null };
+      return { vendor: 'cpu', vramMB: null, gttMB: null };
     }
 
     let vendor: HardwareEncoderInfo['vendor'] = 'cpu';
     let vramMB: number | null = null;
+    let gttMB: number | null = null;
     let vaapiDevice: string | undefined;
 
     try {
@@ -161,6 +191,13 @@ class HardwareAccelService {
                 vramMB = Math.round(bytes / (1024 * 1024));
               }
             }
+            const gttPath = path.join(deviceDir, 'mem_info_gtt_total');
+            if (fs.existsSync(gttPath)) {
+              const gttBytes = Number(fs.readFileSync(gttPath, 'utf8').trim());
+              if (Number.isFinite(gttBytes) && gttBytes > 0) {
+                gttMB = Math.round(gttBytes / (1024 * 1024));
+              }
+            }
           }
         }
       }
@@ -168,7 +205,7 @@ class HardwareAccelService {
       // Ignore sysfs errors
     }
 
-    return { vendor, vramMB, vaapiDevice };
+    return { vendor, vramMB, gttMB, vaapiDevice };
   }
 
   private async smokeTestEncoder(
@@ -329,35 +366,88 @@ class HardwareAccelService {
 
   private computeConcurrencyTuning(
     vendor: HardwareEncoderInfo['vendor'],
-    vramMB: number | null
+    vramMB: number | null,
+    gttMB: number | null
   ): {
+    systemRamMB: number;
     recommendedConcurrency: number;
     recommended4kConcurrency: number;
+    recommendedHighConcurrency: number;
+    recommendedTurboConcurrency: number;
+    recommendedHigh4kConcurrency: number;
+    recommendedTurbo4kConcurrency: number;
     chromiumGl: 'angle' | null;
   } {
     const cpuCount = os.cpus().length || 4;
-    const physicalCores = Math.max(2, Math.floor(cpuCount / 2));
+    // Apple Silicon (M1-M4) cores have no SMT/Hyper-Threading, so every logical CPU is a physical core
+    const isAppleSilicon = process.platform === 'darwin' && process.arch === 'arm64';
+    const physicalCores = isAppleSilicon
+      ? cpuCount
+      : Math.max(2, Math.floor(cpuCount / 2));
+    const systemRamMB = Math.round(os.totalmem() / (1024 * 1024));
+    const effectiveMemMB = Math.max(vramMB || 0, gttMB || 0);
+
+    // Balanced baseline respects dedicated carved VRAM so 512MB systems can stay cool & light
+    let balancedConcurrency: number;
+    let balanced4kConcurrency: number;
+    let chromiumGl: 'angle' | null = process.platform === 'darwin' ? 'angle' : null;
 
     if (vramMB !== null && vramMB <= 1024) {
-      return {
-        recommendedConcurrency: Math.min(4, Math.max(2, physicalCores - 1)),
-        recommended4kConcurrency: 2,
-        chromiumGl: null,
-      };
+      balancedConcurrency = Math.min(4, Math.max(2, physicalCores - 1));
+      balanced4kConcurrency = 2;
+      chromiumGl = null;
+    } else if (vendor === 'nvidia' || (vramMB !== null && vramMB >= 4096)) {
+      balancedConcurrency = Math.min(8, Math.max(3, cpuCount - 2));
+      balanced4kConcurrency = Math.min(4, Math.max(2, physicalCores));
+    } else if (isAppleSilicon) {
+      balancedConcurrency = Math.min(6, Math.max(2, Math.round(physicalCores * 0.5)));
+      balanced4kConcurrency = Math.min(3, Math.max(2, Math.floor(physicalCores / 4)));
+    } else {
+      balancedConcurrency = Math.min(6, Math.max(2, physicalCores));
+      balanced4kConcurrency = Math.min(3, Math.max(2, Math.floor(physicalCores / 2)));
     }
 
-    if (vendor === 'nvidia' || (vramMB !== null && vramMB >= 4096)) {
-      return {
-        recommendedConcurrency: Math.min(8, Math.max(3, cpuCount - 2)),
-        recommended4kConcurrency: Math.min(4, Math.max(2, physicalCores)),
-        chromiumGl: process.platform === 'darwin' ? 'angle' : null,
-      };
-    }
+    // APU shared GTT memory (e.g. 11.4 GB on Ryzen) & Apple Unified Memory scale concurrency with RAM
+    const ramSafe1080Cap = Math.max(2, Math.floor(systemRamMB / 1800));
+    const ramSafe4kCap = Math.max(2, Math.floor(systemRamMB / 3600));
+    const canScaleBeyondVram = effectiveMemMB >= 4096 || systemRamMB >= 12288;
+
+    const highCap = isAppleSilicon && systemRamMB >= 24576 ? 10 : 8;
+    const highRatio = isAppleSilicon ? 0.7 : 0.6;
+    const recommendedHighConcurrency = canScaleBeyondVram
+      ? Math.min(highCap, ramSafe1080Cap, Math.max(balancedConcurrency, Math.floor(cpuCount * highRatio)))
+      : balancedConcurrency;
+
+    const turboCap =
+      isAppleSilicon && systemRamMB >= 24576 ? 12 : systemRamMB >= 16384 ? 10 : 8;
+    const recommendedTurboConcurrency = canScaleBeyondVram
+      ? Math.min(turboCap, ramSafe1080Cap, Math.max(recommendedHighConcurrency + 1, cpuCount - 2))
+      : Math.min(balancedConcurrency + 1, Math.max(2, cpuCount - 2));
+
+    const targetHigh4k = isAppleSilicon
+      ? Math.floor(physicalCores * 0.35)
+      : Math.floor(physicalCores * 0.6);
+    const recommendedHigh4kConcurrency = canScaleBeyondVram
+      ? Math.min(4, ramSafe4kCap, Math.max(balanced4kConcurrency, targetHigh4k))
+      : balanced4kConcurrency;
+
+    const targetTurbo4k = isAppleSilicon
+      ? Math.floor(physicalCores * 0.45)
+      : physicalCores;
+    const maxTurbo4kCap = isAppleSilicon && systemRamMB >= 24576 ? 6 : 5;
+    const recommendedTurbo4kConcurrency = canScaleBeyondVram
+      ? Math.min(maxTurbo4kCap, ramSafe4kCap, Math.max(recommendedHigh4kConcurrency + 1, targetTurbo4k))
+      : balanced4kConcurrency;
 
     return {
-      recommendedConcurrency: Math.min(6, Math.max(2, physicalCores)),
-      recommended4kConcurrency: Math.min(3, Math.max(2, Math.floor(physicalCores / 2))),
-      chromiumGl: process.platform === 'darwin' ? 'angle' : null,
+      systemRamMB,
+      recommendedConcurrency: balancedConcurrency,
+      recommended4kConcurrency: balanced4kConcurrency,
+      recommendedHighConcurrency,
+      recommendedTurboConcurrency,
+      recommendedHigh4kConcurrency,
+      recommendedTurbo4kConcurrency,
+      chromiumGl,
     };
   }
 
@@ -374,7 +464,7 @@ class HardwareAccelService {
       const hw = this.detectGpuHardware();
 
       if (!systemFfmpeg) {
-        const tuning = this.computeConcurrencyTuning(hw.vendor, hw.vramMB);
+        const tuning = this.computeConcurrencyTuning(hw.vendor, hw.vramMB, hw.gttMB);
         const fallbackInfo: HardwareEncoderInfo = {
           ffmpegPath: 'ffmpeg',
           isSystemFfmpeg: false,
@@ -385,8 +475,14 @@ class HardwareAccelService {
           vaapiDevice: hw.vaapiDevice,
           hwDecodeAccel: process.platform === 'darwin' ? 'videotoolbox' : null,
           vramMB: hw.vramMB,
+          gttMB: hw.gttMB,
+          systemRamMB: tuning.systemRamMB,
           recommendedConcurrency: tuning.recommendedConcurrency,
           recommended4kConcurrency: tuning.recommended4kConcurrency,
+          recommendedHighConcurrency: tuning.recommendedHighConcurrency,
+          recommendedTurboConcurrency: tuning.recommendedTurboConcurrency,
+          recommendedHigh4kConcurrency: tuning.recommendedHigh4kConcurrency,
+          recommendedTurbo4kConcurrency: tuning.recommendedTurbo4kConcurrency,
           chromiumGl: tuning.chromiumGl,
           supportsHybridCompositor: false,
         };
@@ -435,7 +531,7 @@ class HardwareAccelService {
           ? 'videotoolbox'
           : null;
 
-      const tuning = this.computeConcurrencyTuning(effectiveVendor, hw.vramMB);
+      const tuning = this.computeConcurrencyTuning(effectiveVendor, hw.vramMB, hw.gttMB);
 
       let displayName = this.getDisplayName(selectedEncoder);
       if (selectedEncoder === 'h264_vaapi' && effectiveVendor === 'intel') {
@@ -452,8 +548,14 @@ class HardwareAccelService {
         vaapiDevice: selectedEncoder === 'h264_vaapi' ? hw.vaapiDevice : undefined,
         hwDecodeAccel,
         vramMB: hw.vramMB,
+        gttMB: hw.gttMB,
+        systemRamMB: tuning.systemRamMB,
         recommendedConcurrency: tuning.recommendedConcurrency,
         recommended4kConcurrency: tuning.recommended4kConcurrency,
+        recommendedHighConcurrency: tuning.recommendedHighConcurrency,
+        recommendedTurboConcurrency: tuning.recommendedTurboConcurrency,
+        recommendedHigh4kConcurrency: tuning.recommendedHigh4kConcurrency,
+        recommendedTurbo4kConcurrency: tuning.recommendedTurbo4kConcurrency,
         chromiumGl: tuning.chromiumGl,
         supportsHybridCompositor: true,
       };

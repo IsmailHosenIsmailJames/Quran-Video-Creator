@@ -18,11 +18,12 @@ import {
   QuranVideoCompositionProps,
   HardwareEncoderInfo,
   BackgroundClip,
+  ExportPerformanceMode,
 } from '../../shared/types';
 import { localMediaServer } from './local-media-server';
 import { recitationService } from './recitation-service';
 import { renderSessionManager } from './render-session-manager';
-import { hwAccelService } from './hw-accel-service';
+import { hwAccelService, resolveWorkerConcurrency } from './hw-accel-service';
 import {
   backgroundMediaOptimizer,
   BackgroundProxyEntry,
@@ -650,7 +651,7 @@ class RemotionRunnerService {
     chromiumOptions: {
       enableMultiProcessOnLinux: boolean;
       disableWebSecurity: boolean;
-      gl: 'angle' | null;
+      gl: 'angle' | 'angle-egl' | null;
     };
     binariesDirectory?: string;
     cancelSignal: any;
@@ -706,6 +707,7 @@ class RemotionRunnerService {
         colorGrade: config.backgroundColorGrade || 'natural',
         backgroundBlur: config.backgroundBlur ?? 0,
         backgroundFilmGrain: config.backgroundFilmGrain ?? 0,
+        hwDecodeAccel: forceSoftware ? null : hwInfo.hwDecodeAccel,
       });
 
       ffmpegArgs.push(
@@ -865,7 +867,12 @@ class RemotionRunnerService {
 
     const triggerFlush = (): Promise<void> => {
       if (flushActive) return flushActive;
-      flushActive = (async () => {
+      if (!hasMoreToFlush() || ffmpegClosed || pipeError || isCancelled()) {
+        return Promise.resolve();
+      }
+
+      let finishedSync = false;
+      const promise = (async () => {
         try {
           if (dedupPlan && refCounts) {
             let flushedAny = false;
@@ -907,14 +914,25 @@ class RemotionRunnerService {
               await writeBuffer(buf);
             }
           }
+        } catch (err) {
+          if (!pipeError) {
+            pipeError = err instanceof Error ? err : new Error(String(err));
+          }
+          ffmpegClosed = true;
+          notifyWaiters();
         } finally {
+          finishedSync = true;
           flushActive = null;
           if (hasMoreToFlush() && !ffmpegClosed && !pipeError && !isCancelled()) {
             void triggerFlush();
           }
         }
       })();
-      return flushActive;
+
+      if (!finishedSync) {
+        flushActive = promise;
+      }
+      return promise;
     };
 
     const effectiveInputProps: QuranVideoCompositionProps = hybridContext
@@ -952,7 +970,7 @@ class RemotionRunnerService {
           if (isCancelled() || ffmpegClosed || pipeError) return;
           pendingFrames.set(frame, buffer);
           const fl = triggerFlush();
-          if (pendingFrames.size >= Math.max(4, concurrency * 2) && !ffmpegClosed && !pipeError) {
+          if (pendingFrames.size >= Math.max(8, concurrency * 3) && !ffmpegClosed && !pipeError) {
             await Promise.race([
               fl,
               new Promise<void>((resolve) => {
@@ -965,6 +983,9 @@ class RemotionRunnerService {
 
       while (hasMoreToFlush() && !ffmpegClosed && !pipeError && !isCancelled()) {
         await triggerFlush();
+      }
+      if (pipeError && !isCancelled()) {
+        throw pipeError;
       }
     } catch (renderErr) {
       ffmpegClosed = true;
@@ -1388,15 +1409,25 @@ class RemotionRunnerService {
       const is4K = config.resolution === '4k';
       const is720p = config.resolution === '720p';
       const exportQuality = config.exportQuality || 'balanced';
+      const perfMode: ExportPerformanceMode = config.exportPerformanceMode || 'high';
       const preferHwEncoder =
         config.useHardwareEncoder !== false && exportQuality !== 'master';
 
-      const concurrency = is4K ? hwInfo.recommended4kConcurrency : hwInfo.recommendedConcurrency;
-      const offthreadVideoThreads = Math.max(2, Math.min(6, Math.floor(cpuCount * 0.5)));
+      const concurrency = resolveWorkerConcurrency(hwInfo, is4K, perfMode);
+      const offthreadVideoThreads =
+        perfMode === 'turbo'
+          ? Math.min(cpuCount, Math.max(4, Math.floor(cpuCount * 0.75)))
+          : perfMode === 'balanced'
+          ? Math.max(2, Math.min(6, Math.floor(cpuCount * 0.5)))
+          : Math.min(8, Math.max(3, Math.floor(cpuCount * 0.6)));
+      const resolvedGl: 'angle' | 'angle-egl' | null =
+        process.platform === 'linux' && config.useGpuRasterization === true
+          ? 'angle-egl'
+          : hwInfo.chromiumGl;
       const chromiumOptions = {
         enableMultiProcessOnLinux: true,
         disableWebSecurity: true,
-        gl: hwInfo.chromiumGl,
+        gl: resolvedGl,
       };
 
       const x264Preset =
@@ -1440,7 +1471,7 @@ class RemotionRunnerService {
         jobId,
         progress: 0.1,
         status: 'rendering',
-        message: `Starting ${hwInfo.displayName} render engine (${concurrency} workers)...`,
+        message: `Starting ${hwInfo.displayName} render engine (${concurrency} workers • ${perfMode})...`,
       });
 
       // Open ONE persistent browser instance shared across selectComposition and all chunks
@@ -1459,7 +1490,7 @@ class RemotionRunnerService {
       });
 
       console.log(
-        `[RemotionRunner] Configured render performance: cpuCount=${cpuCount}, concurrency=${concurrency}, offthreadVideoThreads=${offthreadVideoThreads}, quality=${exportQuality}, hw=${preferHwEncoder}, encoder=${hwInfo.encoder}, systemFfmpeg=${hwInfo.isSystemFfmpeg}, vramMB=${hwInfo.vramMB}, gl=${hwInfo.chromiumGl ?? 'default'}`
+        `[RemotionRunner] Configured render performance: cpuCount=${cpuCount}, mode=${perfMode}, concurrency=${concurrency}, offthreadVideoThreads=${offthreadVideoThreads}, quality=${exportQuality}, hw=${preferHwEncoder}, encoder=${hwInfo.encoder}, systemFfmpeg=${hwInfo.isSystemFfmpeg}, vramMB=${hwInfo.vramMB}, gttMB=${hwInfo.gttMB ?? 'n/a'}, ramMB=${hwInfo.systemRamMB ?? 'n/a'}, gl=${resolvedGl ?? 'default'}`
       );
 
       // 2b. Prepare Hybrid Background Compositor & Deduplicated Proxy Cache if eligible

@@ -54,7 +54,13 @@ function stableStringify(value: unknown): string {
   }
   const obj = value as Record<string, unknown>;
   const keys = Object.keys(obj)
-    .filter((k) => obj[k] !== undefined && k !== 'customExportFileName')
+    .filter(
+      (k) =>
+        obj[k] !== undefined &&
+        k !== 'customExportFileName' &&
+        k !== 'exportPerformanceMode' &&
+        k !== 'useGpuRasterization'
+    )
     .sort();
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`;
 }

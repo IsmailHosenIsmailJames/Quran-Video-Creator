@@ -88,7 +88,7 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
     { stdio: 'inherit' }
   );
 
-  const { hwAccelService } = require(path.join(transpiledDir, 'main', 'services', 'hw-accel-service.js'));
+  const { hwAccelService, resolveWorkerConcurrency } = require(path.join(transpiledDir, 'main', 'services', 'hw-accel-service.js'));
   const { backgroundMediaOptimizer } = require(path.join(
     transpiledDir,
     'main',
@@ -117,8 +117,14 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
   assert(hwInfo.vaapiDevice === '/dev/dri/renderD128', `Detected VAAPI render node /dev/dri/renderD128 (got ${hwInfo.vaapiDevice})`);
   assert(hwInfo.vendor === 'amd', `Detected AMD vendor (got ${hwInfo.vendor})`);
   assert(hwInfo.vramMB === 512, `Detected 512 MB dedicated VRAM (got ${hwInfo.vramMB})`);
-  assert(hwInfo.recommendedConcurrency <= 4, `VRAM-aware concurrency capped <= 4 (got ${hwInfo.recommendedConcurrency})`);
-  assert(hwInfo.chromiumGl === null, 'Chromium GL kept null to protect 512MB VRAM');
+  assert(hwInfo.gttMB !== null && hwInfo.gttMB > 4096, `Detected APU shared GTT memory > 4 GB (got ${hwInfo.gttMB} MB)`);
+  assert(hwInfo.recommendedConcurrency <= 4, `VRAM-aware balanced concurrency capped <= 4 (got ${hwInfo.recommendedConcurrency})`);
+  assert(hwInfo.recommendedHighConcurrency > hwInfo.recommendedConcurrency, `High pressure concurrency scales past balanced (got ${hwInfo.recommendedHighConcurrency} vs ${hwInfo.recommendedConcurrency})`);
+  assert(hwInfo.recommendedTurboConcurrency >= hwInfo.recommendedHighConcurrency, `Turbo concurrency >= high concurrency (got ${hwInfo.recommendedTurboConcurrency})`);
+  assert(resolveWorkerConcurrency(hwInfo, false, 'balanced') === hwInfo.recommendedConcurrency, 'resolveWorkerConcurrency(balanced) matches baseline');
+  assert(resolveWorkerConcurrency(hwInfo, false, 'high') === hwInfo.recommendedHighConcurrency, 'resolveWorkerConcurrency(high) matches high tier');
+  assert(resolveWorkerConcurrency(hwInfo, false, 'turbo') === hwInfo.recommendedTurboConcurrency, 'resolveWorkerConcurrency(turbo) matches turbo tier');
+  assert(hwInfo.chromiumGl === null, 'Chromium GL kept null by default to protect 512MB VRAM');
   assert(hwInfo.supportsHybridCompositor === true, 'Hybrid GPU compositor supported');
 
   // ==========================================
