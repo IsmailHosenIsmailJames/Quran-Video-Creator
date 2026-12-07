@@ -1,9 +1,18 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { useStudioStore } from '../../store/studio-store';
-import { RenderProgressPayload, RenderSessionCheckResult, ExportQualityPreset, VideoTemplateConfig, AyahSequenceData } from '../../../shared/types';
+import { useShallow } from 'zustand/react/shallow';
+import { useStudioStore, computeTotalCompositionFrames } from '../../store/studio-store';
+import {
+  RenderProgressPayload,
+  RenderSessionCheckResult,
+  ExportQualityPreset,
+  VideoTemplateConfig,
+  AyahSequenceData,
+  HardwareEncoderInfo,
+} from '../../../shared/types';
 import { getSurahByNumber } from '../../../shared/surahs';
 import { getTranslationBookName } from '../../../shared/surah-localization';
 import { generateYouTubeDescription } from '../../../shared/youtube-seo-generator';
+import { estimateTimelineDedupSummary } from '../../../shared/foreground-frame-planner';
 import {
   X,
   Film,
@@ -20,29 +29,6 @@ import {
   Cpu,
   Smartphone,
 } from 'lucide-react';
-
-function calcDurationFramesForConfig(cfg: VideoTemplateConfig, items: AyahSequenceData[]): number {
-  const fps = cfg.fps || 30;
-  const introFrames =
-    cfg.enableIntroVideo &&
-    (cfg.introMode === 'custom-video' ? cfg.introVideoPath : true) &&
-    !(Boolean(cfg.skipIntroForShorts) && cfg.aspectRatio === '9:16')
-      ? Math.max(1, Math.round((cfg.introVideoDurationSeconds || 4) * fps))
-      : 0;
-  const titleFrames =
-    cfg.enableSurahTitleCard &&
-    !(Boolean(cfg.skipTitleCardForShorts) && cfg.aspectRatio === '9:16')
-      ? Math.max(1, Math.round((cfg.titleCardDurationSeconds || 3.5) * fps))
-      : 0;
-  const outroFrames =
-    cfg.enableOutroVideo &&
-    (cfg.outroMode === 'custom-video' ? cfg.outroVideoPath : true) &&
-    !(Boolean(cfg.skipOutroForShorts) && cfg.aspectRatio === '9:16')
-      ? Math.max(1, Math.round((cfg.outroVideoDurationSeconds || 4.5) * fps))
-      : 0;
-  const bodyFrames = items.reduce((s, a) => s + Math.max(1, a.durationInFrames || 0), 0);
-  return Math.max(30, introFrames + titleFrames + bodyFrames + outroFrames);
-}
 
 const formatDuration = (ms: number): string => {
   if (ms <= 0) return '0s';
@@ -69,7 +55,19 @@ export const ExportDialog: React.FC = () => {
     reciters,
     setActiveTab,
     customTimestamp,
-  } = useStudioStore();
+  } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      updateConfig: s.updateConfig,
+      ayahs: s.ayahs,
+      totalDurationInFrames: s.totalDurationInFrames,
+      isExportModalOpen: s.isExportModalOpen,
+      setExportModalOpen: s.setExportModalOpen,
+      reciters: s.reciters,
+      setActiveTab: s.setActiveTab,
+      customTimestamp: s.customTimestamp,
+    }))
+  );
 
   const [outputPath, setOutputPath] = useState<string>('');
   const [exportedFilePath, setExportedFilePath] = useState<string>('');
@@ -80,6 +78,27 @@ export const ExportDialog: React.FC = () => {
   const [elapsedRenderTime, setElapsedRenderTime] = useState<number | null>(null);
   const [hasCopiedDesc, setHasCopiedDesc] = useState<boolean>(false);
   const [alsoExportShorts, setAlsoExportShorts] = useState<boolean>(false);
+  const [hwInfo, setHwInfo] = useState<HardwareEncoderInfo | null>(null);
+
+  const dedupSummary = useMemo(() => {
+    if (!isExportModalOpen || !hwInfo) return null;
+    const bgClips = config.backgroundClips || [];
+    const videoClips = bgClips.filter(
+      (c) => c.type === 'video' || /\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i.test(c.source)
+    );
+    const hasRemoteBg = bgClips.some((c) => /^(https?|data|blob):/i.test(c.source));
+    const isHybridVideoBg = Boolean(
+      hwInfo.supportsHybridCompositor &&
+        ((config.useRecitationVideoAsBackground && Boolean(config.recitationVideoPath)) ||
+          (videoClips.length > 0 && !hasRemoteBg))
+    );
+    return estimateTimelineDedupSummary({
+      config,
+      ayahs,
+      totalDurationInFrames,
+      isHybridVideoBackground: isHybridVideoBg,
+    });
+  }, [isExportModalOpen, hwInfo, config, ayahs, totalDurationInFrames]);
   const renderStartTimeRef = useRef<number | null>(null);
   const batchQueueRef = useRef<{
     config: VideoTemplateConfig;
@@ -234,6 +253,25 @@ export const ExportDialog: React.FC = () => {
     };
   }, [outputPath, isExportModalOpen, config, totalDurationInFrames]);
 
+  // Detect real GPU / FFmpeg hardware acceleration capabilities when dialog opens
+  useEffect(() => {
+    if (!isExportModalOpen) return;
+    const api = window.electronAPI;
+    if (!api?.getHardwareEncoderInfo) return;
+
+    let isMounted = true;
+    api
+      .getHardwareEncoderInfo()
+      .then((info: HardwareEncoderInfo) => {
+        if (isMounted) setHwInfo(info);
+      })
+      .catch(() => {});
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isExportModalOpen]);
+
   if (!isExportModalOpen) return null;
 
   const handleSelectSaveLocation = async () => {
@@ -276,7 +314,7 @@ export const ExportDialog: React.FC = () => {
       };
       batchQueueRef.current = {
         config: shortsConfig,
-        totalFrames: calcDurationFramesForConfig(shortsConfig, ayahs),
+        totalFrames: computeTotalCompositionFrames(ayahs, shortsConfig),
         outputPath: shortsPath,
         forceFresh,
       };
@@ -445,31 +483,113 @@ export const ExportDialog: React.FC = () => {
                 }
                 className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-medium transition disabled:opacity-50 ${
                   config.useHardwareEncoder !== false &&
-                  (config.exportQuality || 'balanced') !== 'master'
+                  (config.exportQuality || 'balanced') !== 'master' &&
+                  (hwInfo ? hwInfo.isHardware : true)
                     ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                     : 'bg-gray-950 border-gray-800 text-gray-400'
                 }`}
-                title="Uses VideoToolbox / GPU encoder when supported (Master Archival uses software CRF)"
+                title={
+                  hwInfo
+                    ? `Detected: ${hwInfo.displayName}${hwInfo.vramMB ? ` (${hwInfo.vramMB} MB VRAM)` : ''}`
+                    : 'Uses detected GPU encoder when supported (Master Archival uses software CRF)'
+                }
               >
                 <span className="flex items-center gap-1.5 truncate">
                   <Cpu className="w-3.5 h-3.5 shrink-0" />
-                  <span>
+                  <span className="truncate">
                     {(config.exportQuality || 'balanced') === 'master'
-                      ? 'Software CRF'
-                      : config.useHardwareEncoder !== false
-                      ? 'GPU Auto (VideoToolbox)'
-                      : 'Software x264'}
+                      ? 'Software CRF (x264)'
+                      : config.useHardwareEncoder === false
+                      ? 'Software x264'
+                      : hwInfo
+                      ? hwInfo.displayName
+                      : 'GPU Auto'}
                   </span>
                 </span>
-                <span className="text-[10px] font-mono uppercase">
+                <span className="text-[10px] font-mono uppercase shrink-0 ml-1">
                   {config.useHardwareEncoder !== false &&
-                  (config.exportQuality || 'balanced') !== 'master'
+                  (config.exportQuality || 'balanced') !== 'master' &&
+                  (hwInfo ? hwInfo.isHardware : true)
                     ? 'ON'
                     : 'OFF'}
                 </span>
               </button>
             </div>
           </div>
+
+          {/* Hardware Acceleration & Background Optimization Status Pill */}
+          {hwInfo && (() => {
+            const bgClips = config.backgroundClips || [];
+            const videoClips = bgClips.filter(
+              (c) => c.type === 'video' || /\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i.test(c.source)
+            );
+            const uniqueVideoSources = new Set(videoClips.map((c) => c.source)).size;
+            const duplicateClips = Math.max(0, videoClips.length - uniqueVideoSources);
+            const isSingleLoopFastPath =
+              videoClips.length === 1 && bgClips.length === 1 && Boolean(videoClips[0].loopVideo);
+            const hasVideoBg =
+              (config.useRecitationVideoAsBackground && Boolean(config.recitationVideoPath)) ||
+              videoClips.length > 0;
+            const activeWorkers =
+              config.resolution === '4k'
+                ? hwInfo.recommended4kConcurrency
+                : hwInfo.recommendedConcurrency;
+
+            return (
+              <div className="px-3 py-2 rounded-xl bg-gray-950/90 border border-gray-800/90 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-2 text-gray-300 min-w-0">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      hwInfo.isHardware ? 'bg-emerald-400' : 'bg-amber-400'
+                    }`}
+                  />
+                  <span className="font-medium truncate">{hwInfo.displayName}</span>
+                  {hwInfo.vramMB !== null && (
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gray-900 text-gray-400 border border-gray-800 shrink-0">
+                      {hwInfo.vramMB} MB VRAM
+                    </span>
+                  )}
+                  <span className="text-[10px] font-mono text-gray-400 shrink-0">
+                    • {activeWorkers} workers
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {hwInfo.supportsHybridCompositor && hasVideoBg && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">
+                      Hybrid GPU Pipeline
+                    </span>
+                  )}
+                  {isSingleLoopFastPath && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">
+                      Single Loop GPU Fast-Path
+                    </span>
+                  )}
+                  {duplicateClips > 0 && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-medium">
+                      Deduplicating {duplicateClips} repeated clip{duplicateClips > 1 ? 's' : ''} (cached once)
+                    </span>
+                  )}
+                  {hwInfo.isSystemFfmpeg && dedupSummary && dedupSummary.eligible && dedupSummary.skippedFrames > 0 && (
+                    <span
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold"
+                      title={`Rendering ${dedupSummary.renderedFrames} of ${dedupSummary.totalFrames} frames in Chromium (${dedupSummary.skippedFrames} identical frames reused losslessly)`}
+                    >
+                      Foreground Dedup: -{dedupSummary.savingsPercent}% browser frames
+                    </span>
+                  )}
+                  {hwInfo.isSystemFfmpeg && config.showWaveform && (
+                    <span
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-gray-900 text-gray-400 border border-gray-800 font-medium"
+                      title="Turning off Waveform unlocks lossless foreground frame deduplication (~65–85% fewer Chromium renders)"
+                    >
+                      Waveform ON (turn off for ~75% frame skip)
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {config.aspectRatio !== '9:16' && (
             <label className="flex items-center justify-between p-3 rounded-xl bg-gray-950/90 border border-gray-800 cursor-pointer hover:border-amber-500/40 transition">

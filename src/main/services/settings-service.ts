@@ -3,7 +3,8 @@ import path from 'path';
 import fs from 'fs';
 import { app } from 'electron';
 import { VideoTemplateConfig } from '../../shared/types';
-import { ThumbnailConfig } from '../../shared/thumbnail-types';
+import { ThumbnailConfig, SavedThumbnailTemplate } from '../../shared/thumbnail-types';
+import { ChannelSeoProfile, YouTubeDescriptionOptions } from '../../shared/youtube-seo-generator';
 
 export const PERSISTABLE_CONFIG_KEYS: Array<keyof VideoTemplateConfig> = [
   // Scripture Selection & Preferences
@@ -46,6 +47,8 @@ export const PERSISTABLE_CONFIG_KEYS: Array<keyof VideoTemplateConfig> = [
   'arabicShadowStrength',
   'arabicTextScrim',
   'ayahEndMarkerStyle',
+  'enableRecitedWordTrail',
+  'mushafFrameStyle',
   'ayahFontOverrides',
   'autoAdjustFontSizeByLength',
   'textScaleMultiplier',
@@ -93,6 +96,12 @@ export const PERSISTABLE_CONFIG_KEYS: Array<keyof VideoTemplateConfig> = [
   'overlayOpacity',
   'vignetteIntensity',
   'kenBurnsEffect',
+  'backgroundColorGrade',
+  'backgroundBlur',
+  'backgroundFilmGrain',
+  'backgroundGradientScrim',
+  'enableLetterbox',
+  'geometricWatermarkOpacity',
   'recitationVideoPath',
   'useRecitationVideoAsBackground',
   'useRecitationVideoAudio',
@@ -103,6 +112,10 @@ export const PERSISTABLE_CONFIG_KEYS: Array<keyof VideoTemplateConfig> = [
   'reciterIndex',
   'recitationSpeed',
   'recitationAudioMode',
+  'audioLoudnessNorm',
+  'audioVoiceWarmth',
+  'audioReverbPreset',
+  'audioFadeOutSeconds',
   'customAudioPath',
   'customAudioDurationSeconds',
   'customAudioFileName',
@@ -287,7 +300,7 @@ export class SettingsService {
       const db = this.getDb();
       const placeholders = PERSISTABLE_CONFIG_KEYS.map(() => '?').join(',');
       db.prepare(`DELETE FROM settings WHERE key IN (${placeholders})`).run(...PERSISTABLE_CONFIG_KEYS);
-      db.prepare(`DELETE FROM settings WHERE key IN ('__active_custom_timestamp_content', '__thumbnail_config')`).run();
+      db.prepare(`DELETE FROM settings WHERE key IN ('__active_custom_timestamp_content', '__thumbnail_config', '__seo_options')`).run();
     } catch (err) {
       console.error('Failed to reset settings in database:', err);
     }
@@ -347,6 +360,88 @@ export class SettingsService {
       `).run(JSON.stringify(settings), now);
     } catch (err) {
       console.error('Failed to save thumbnail settings:', err);
+    }
+  }
+
+  public loadChannelSeoProfile(): Partial<ChannelSeoProfile> {
+    try {
+      const db = this.getDb();
+      const row = db.prepare("SELECT value FROM settings WHERE key = '__channel_seo_profile'").get() as
+        | { value: string }
+        | undefined;
+      return row ? JSON.parse(row.value) : {};
+    } catch (err) {
+      console.warn('Failed to load channel SEO profile:', err);
+      return {};
+    }
+  }
+
+  public saveChannelSeoProfile(profile: Partial<ChannelSeoProfile>): void {
+    if (!profile || typeof profile !== 'object') return;
+    try {
+      const db = this.getDb();
+      const now = Date.now();
+      db.prepare(`
+        INSERT OR REPLACE INTO settings (key, value, updated_at)
+        VALUES ('__channel_seo_profile', ?, ?)
+      `).run(JSON.stringify(profile), now);
+    } catch (err) {
+      console.error('Failed to save channel SEO profile:', err);
+    }
+  }
+
+  public loadSeoOptions(): Partial<YouTubeDescriptionOptions> {
+    try {
+      const db = this.getDb();
+      const row = db.prepare("SELECT value FROM settings WHERE key = '__seo_options'").get() as
+        | { value: string }
+        | undefined;
+      return row ? JSON.parse(row.value) : {};
+    } catch (err) {
+      console.warn('Failed to load SEO options:', err);
+      return {};
+    }
+  }
+
+  public saveSeoOptions(options: Partial<YouTubeDescriptionOptions>): void {
+    if (!options || typeof options !== 'object') return;
+    try {
+      const db = this.getDb();
+      const now = Date.now();
+      db.prepare(`
+        INSERT OR REPLACE INTO settings (key, value, updated_at)
+        VALUES ('__seo_options', ?, ?)
+      `).run(JSON.stringify(options), now);
+    } catch (err) {
+      console.error('Failed to save SEO options:', err);
+    }
+  }
+
+  public loadSavedThumbnailTemplates(): SavedThumbnailTemplate[] {
+    try {
+      const db = this.getDb();
+      const row = db.prepare("SELECT value FROM settings WHERE key = '__saved_thumbnail_templates'").get() as
+        | { value: string }
+        | undefined;
+      const parsed = row ? JSON.parse(row.value) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (err) {
+      console.warn('Failed to load saved thumbnail templates:', err);
+      return [];
+    }
+  }
+
+  public saveSavedThumbnailTemplates(templates: SavedThumbnailTemplate[]): void {
+    if (!Array.isArray(templates)) return;
+    try {
+      const db = this.getDb();
+      const now = Date.now();
+      db.prepare(`
+        INSERT OR REPLACE INTO settings (key, value, updated_at)
+        VALUES ('__saved_thumbnail_templates', ?, ?)
+      `).run(JSON.stringify(templates), now);
+    } catch (err) {
+      console.error('Failed to save thumbnail templates:', err);
     }
   }
 

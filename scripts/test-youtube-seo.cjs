@@ -11,19 +11,36 @@ if (!fs.existsSync(tempOutDir)) {
 
 // Transpile typescript modules for Node
 execSync(
-  `npx tsc src/shared/youtube-seo-generator.ts src/shared/surahs.ts src/shared/surah-localization.ts --outDir "${tempOutDir}" --module commonjs --target es2020 --skipLibCheck --moduleResolution node --resolveJsonModule --esModuleInterop`,
+  `npx tsc src/shared/youtube-seo-generator.ts src/shared/surahs.ts src/shared/surah-localization.ts src/shared/quran-seo-knowledge.ts src/shared/subtitle-exporter.ts --outDir "${tempOutDir}" --module commonjs --target es2020 --skipLibCheck --moduleResolution node --resolveJsonModule --esModuleInterop`,
   { stdio: 'inherit' }
 );
 
 const {
   calculateYouTubeTimestamps,
   formatTimestampsForYouTube,
+  validateYouTubeChapters,
   generateYouTubeTitles,
   generateYouTubeDescription,
   generateYouTubeTags,
+  generateYouTubeHashtags,
+  evaluateYouTubeSeoHealth,
+  generatePinnedComment,
+  generateLocalizedSeoPack,
+  renderCustomDescriptionTemplate,
   formatFullYouTubeKitText,
   DEFAULT_DESCRIPTION_OPTIONS,
 } = require(path.join(tempOutDir, 'youtube-seo-generator.js'));
+const {
+  detectFamousPassage,
+  SURAH_THEMES_114,
+  AUTHENTIC_SURAH_VIRTUES,
+  getPhoneticSearchVariants,
+} = require(path.join(tempOutDir, 'quran-seo-knowledge.js'));
+const {
+  generateSubtitlesFromTimeline,
+  formatSrtTimestamp,
+  formatVttTimestamp,
+} = require(path.join(tempOutDir, 'subtitle-exporter.js'));
 
 // Mock data representing Surah Al-Mulk (67: 1-5)
 const mockConfig = {
@@ -329,6 +346,167 @@ const salatTagsValid =
   salatTags.join(', ').length <= 485;
 console.log('  - Salat Tags Under 485 chars: ' + (salatTagsValid ? '✅ PASS' : '❌ FAIL') + ` (${salatTags.join(', ').length} chars)`);
 if (!salatTagsValid) allPassed = false;
+
+// 8. Test Arabic (ar) Native Titles, Descriptions, Chapters, Tags & Arabic-Indic Digits
+console.log('\nTesting 8: Native Arabic (ar) Mode & Arabic-Indic Digits...');
+const titlesAr = generateYouTubeTitles(mockConfig, mockReciter, { language: 'ar', digitFormat: 'arabic' });
+const descAr = generateYouTubeDescription(mockConfig, mockAyahs, mockReciter, {
+  ...DEFAULT_DESCRIPTION_OPTIONS,
+  language: 'ar',
+  digitFormat: 'arabic',
+  mode: 'detailed',
+  includeVirtues: true,
+});
+const tagsAr = generateYouTubeTags(mockConfig, mockReciter, { language: 'ar' });
+const arValid =
+  titlesAr.length >= 4 &&
+  titlesAr.some((t) => t.text.includes('سورة الملك') && t.text.includes('مشاري راشد العفاسي')) &&
+  descAr.includes('سورة الملك') &&
+  descAr.includes('جامع الترمذي') &&
+  descAr.includes('الآية ١') &&
+  tagsAr.includes('سورة الملك') &&
+  tagsAr.join(', ').length <= 485;
+console.log('  - Arabic Title Sample: ' + titlesAr[0].text);
+console.log('  - Arabic Titles, Description, Digits & Tags Valid: ' + (arValid ? '✅ PASS' : '❌ FAIL'));
+if (!arValid) allPassed = false;
+
+// 9. Test Famous Passage Detection, 114-Surah Themes & Zero English Leakage in Bengali Virtues
+console.log('\nTesting 9: Passage Detection, 114 Surah Themes & Bengali Virtues...');
+const kursy = detectFamousPassage(2, 255, 255);
+const baqarahLast2 = detectFamousPassage(2, 285, 286);
+const hashrLast3 = detectFamousPassage(59, 22, 24);
+const kursyConfig = { ...mockConfig, surahNumber: 2, fromAyah: 255, toAyah: 255 };
+const kursyTitlesBn = generateYouTubeTitles(kursyConfig, mockReciter, { language: 'bn', digitFormat: 'bengali' });
+const all114ThemesValid = Array.from({ length: 114 }, (_, i) => i + 1).every((num) => {
+  const entry = SURAH_THEMES_114[num];
+  return entry && entry.theme.bn.length > 5 && entry.theme.en.length > 5 && entry.theme.ar.length > 5;
+});
+const mulkDescBnDetailed = generateYouTubeDescription(mockConfig, mockAyahs, mockReciter, {
+  ...DEFAULT_DESCRIPTION_OPTIONS,
+  language: 'bn',
+  mode: 'detailed',
+  includeVirtues: true,
+});
+const noEnglishLeakInBnVirtue =
+  mulkDescBnDetailed.includes('জামে তিরমিযী ২৮৯১') && !mulkDescBnDetailed.includes('There is a Surah of thirty verses');
+
+const passageValid =
+  kursy?.id === 'ayat-al-kursi' &&
+  baqarahLast2?.id === 'baqarah-last-two' &&
+  hashrLast3?.id === 'hashr-last-three' &&
+  kursyTitlesBn[0].text.includes('আয়াতুল কুরসি') &&
+  all114ThemesValid &&
+  noEnglishLeakInBnVirtue;
+console.log('  - 2:255 Detected: ' + (kursy?.name.en || 'none'));
+console.log('  - All 114 Surah Themes Present (BN/EN/AR): ' + (all114ThemesValid ? '✅ PASS' : '❌ FAIL'));
+console.log('  - Bengali Virtue Zero English Leakage: ' + (noEnglishLeakInBnVirtue ? '✅ PASS' : '❌ FAIL'));
+if (!passageValid) allPassed = false;
+
+// 10. Test Chapter < 10s Validator & Auto-Safe Grouping Fix
+console.log('\nTesting 10: Chapter <10s Validator & Auto-Safe Grouping...');
+const shortAyahs = Array.from({ length: 6 }, (_, i) => ({
+  surah: 1,
+  ayah: i + 1,
+  durationInFrames: 120, // 4 seconds each (breaks YouTube 10s rule per-Ayah!)
+  words: [{ id: 1, text: 'الْحَمْدُ' }],
+  primaryTranslation: 'Praise be to Allah',
+}));
+const perAyahShort = calculateYouTubeTimestamps(mockConfig, shortAyahs, {
+  language: 'en',
+  chapterGroupingMode: 'every-ayah',
+});
+const perAyahCheck = validateYouTubeChapters(perAyahShort, 35.5);
+const autoSafeChapters = calculateYouTubeTimestamps(mockConfig, shortAyahs, {
+  language: 'en',
+  chapterGroupingMode: 'auto-safe',
+});
+const autoSafeCheck = validateYouTubeChapters(autoSafeChapters, 35.5);
+const groupingValid =
+  !perAyahCheck.isCompliant &&
+  perAyahCheck.shortChapters.length > 0 &&
+  autoSafeChapters[0].timeFormatted === '00:00' &&
+  autoSafeCheck.shortChapters.length === 0;
+console.log('  - Per-Ayah Detected Short Violations: ' + perAyahCheck.shortChapters.length);
+console.log('  - Auto-Safe Short Violations Remaining: ' + autoSafeCheck.shortChapters.length);
+console.log('  - Auto-Safe Chapter Grouping Valid: ' + (groupingValid ? '✅ PASS' : '❌ FAIL'));
+if (!groupingValid) allPassed = false;
+
+// 11. Test Shorts (9:16) Mode Auto-Detection
+console.log('\nTesting 11: YouTube Shorts (9:16) Auto-Detection...');
+const shortsConfig = { ...mockConfig, aspectRatio: '9:16', skipIntroForShorts: true, skipTitleCardForShorts: true };
+const shortsTitles = generateYouTubeTitles(shortsConfig, mockReciter, { language: 'en', videoFormatMode: 'auto' });
+const shortsHashtags = generateYouTubeHashtags(shortsConfig, mockReciter, { language: 'en', videoFormatMode: 'auto' });
+const shortsDesc = generateYouTubeDescription(shortsConfig, mockAyahs, mockReciter, {
+  ...DEFAULT_DESCRIPTION_OPTIONS,
+  language: 'en',
+  videoFormatMode: 'auto',
+});
+const shortsValid =
+  shortsTitles[0].text.includes('#Shorts') &&
+  shortsHashtags[0] === '#Shorts' &&
+  !shortsDesc.includes('00:00 -');
+console.log('  - Shorts Title: ' + shortsTitles[0].text);
+console.log('  - Shorts Auto-Detection Valid: ' + (shortsValid ? '✅ PASS' : '❌ FAIL'));
+if (!shortsValid) allPassed = false;
+
+// 12. Test .SRT & .VTT Closed Captions Exporter
+console.log('\nTesting 12: .SRT & .VTT Closed Captions Generator...');
+const srtBilingual = generateSubtitlesFromTimeline(mockConfig, mockAyahs, {
+  format: 'srt',
+  track: 'bilingual-arabic-primary',
+  includeAyahNumber: true,
+});
+const vttPrimary = generateSubtitlesFromTimeline(mockConfig, mockAyahs, {
+  format: 'vtt',
+  track: 'primary',
+  includeAyahNumber: false,
+});
+const captionsValid =
+  srtBilingual.cueCount === 5 &&
+  srtBilingual.cues[0].startMs === 7500 &&
+  srtBilingual.content.includes(formatSrtTimestamp(7500) + ' --> ') &&
+  srtBilingual.content.includes('(67:1)') &&
+  vttPrimary.content.startsWith('WEBVTT') &&
+  vttPrimary.content.includes(formatVttTimestamp(7500) + ' --> ') &&
+  srtBilingual.cues.every((c, i, arr) => i === 0 || c.startMs >= arr[i - 1].endMs);
+console.log('  - SRT Cues: ' + srtBilingual.cueCount + ', Start Offset: ' + srtBilingual.cues[0].startMs + 'ms');
+console.log('  - SRT & VTT Monotonic Captions Valid: ' + (captionsValid ? '✅ PASS' : '❌ FAIL'));
+if (!captionsValid) allPassed = false;
+
+// 13. Test Health Evaluator, Phonetic Variants, Template Renderer, Pinned Comment & Trilingual Pack
+console.log('\nTesting 13: Health Score, Phonetic Variants, Template, Pinned Comment & Pack...');
+const health = evaluateYouTubeSeoHealth({
+  title: titlesBn[0].text,
+  description: mulkDescBnDetailed,
+  timestamps: calculateYouTubeTimestamps(mockConfig, mockAyahs, { language: 'bn', chapterGroupingMode: 'auto-safe' }),
+  tags: tagsBn,
+  hashtags: generateYouTubeHashtags(mockConfig, mockReciter, { language: 'bn' }),
+  formatMode: 'long-form',
+  language: 'bn',
+  surahNumber: 67,
+  reciterName: mockReciter.name,
+  passageMeta: null,
+  totalDurationSeconds: 72,
+});
+const phoneticMulk = getPhoneticSearchVariants(67, mockReciter.name, 'en');
+const customRendered = renderCustomDescriptionTemplate('Title: {{surah_en}} | {{reciter}} | {{channel_handle}}', {
+  surah_en: 'Surah Al-Mulk',
+  reciter: 'Mishari Alafasy',
+  channel_handle: '@QuranStudio',
+});
+const pinnedBn = generatePinnedComment(mockConfig, mockAyahs, mockReciter, { language: 'bn', digitFormat: 'bengali' });
+const trilingualPack = generateLocalizedSeoPack(mockConfig, mockAyahs, mockReciter, { mode: 'clean' });
+const extrasValid =
+  health.score >= 80 &&
+  phoneticMulk.includes('Surah Mulk') &&
+  customRendered === 'Title: Surah Al-Mulk | Mishari Alafasy | @QuranStudio' &&
+  pinnedBn.includes('تَبَارَكَ') &&
+  trilingualPack.bn.title.includes('সূরা আল-মুলক') &&
+  trilingualPack.en.title.includes('Surah Al-Mulk') &&
+  trilingualPack.ar.title.includes('سورة الملك');
+console.log('  - Health Score: ' + health.score + '/100 (' + health.grade + ')');
+console.log('  - Extras & Trilingual Pack Valid: ' + (extrasValid ? '✅ PASS' : '❌ FAIL'));
+if (!extrasValid) allPassed = false;
 
 console.log('\n==================================================');
 if (allPassed) {

@@ -1,4 +1,84 @@
-import { VideoTemplateConfig, ReciterInfo } from './types';
+import { ColorGradePresetId } from './types';
+
+export type TextMaterialFinish =
+  | 'liquid-gold'
+  | 'champagne-ivory'
+  | 'pearl-platinum'
+  | 'emerald-jade'
+  | 'pure-white'
+  | 'custom';
+
+export type MushafThumbnailBorder = 'none' | 'hairline-gold' | 'double-mushaf';
+
+export type CalligraphySvgId =
+  | 'bismillah-thuluth'
+  | 'bismillah-diwani'
+  | 'bismillah-kashida'
+  | 'bismillah-medallion'
+  | 'bismillah-tughra'
+  | 'taawwudh-thuluth';
+
+export interface ThumbnailLayerTransform {
+  offsetX: number;
+  offsetY: number;
+  scale: number;
+  locked?: boolean;
+  hidden?: boolean;
+}
+
+export interface ThumbnailCustomLayer {
+  id: string;
+  name: string;
+  kind: 'text' | 'calligraphy-svg' | 'image';
+  visible: boolean;
+  locked?: boolean;
+  x: number; // Normalized 0..1 relative to canvas width
+  y: number; // Normalized 0..1 relative to canvas height
+  scale: number;
+  opacity: number;
+  // Text properties
+  text?: string;
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: number;
+  color?: string;
+  materialFinish?: TextMaterialFinish;
+  align?: 'left' | 'center' | 'right';
+  bgPill?: boolean;
+  bgColor?: string;
+  stroke?: boolean;
+  isRtl?: boolean;
+  // Calligraphy SVG properties
+  svgAssetId?: CalligraphySvgId;
+  tintColor?: string;
+  glow?: boolean;
+  // Image properties
+  imageUrl?: string;
+  borderRadius?: number;
+  shadow?: boolean;
+}
+
+export interface CanvasLayerBounds {
+  id: string;
+  label: string;
+  kind: 'builtin' | 'custom';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  locked?: boolean;
+}
+
+export type ThumbnailExportResolution = '720p' | '1080p' | '4k';
+
+export type ThumbnailVariantSlot = 'A' | 'B' | 'C';
+
+export interface SavedThumbnailTemplate {
+  id: string;
+  name: string;
+  createdAt: string;
+  config: Partial<ThumbnailConfig>;
+}
 
 export type ThumbnailLayoutMode =
   | 'reciter-focus'       // Dedicated YouTube Creator format with prominent reciter portrait + high-impact typography
@@ -77,7 +157,7 @@ export interface ThumbnailPresetOption {
   reciterPortraitPosition?: 'left' | 'right';
   reciterPortraitFrameStyle?: 'feathered-bleed' | 'islamic-arch' | 'circular-medallion' | 'card-glow';
   reciterPortraitFeatherWidth?: number;
-  titleLanguageMode?: 'bengali' | 'english' | 'calligraphy-english' | 'bilingual';
+  titleLanguageMode?: 'bengali' | 'english' | 'arabic' | 'calligraphy-english' | 'bilingual';
   showHookTitle?: boolean;
   activeBadge?: ThumbnailBadgeId;
   directionalShadowRamp?: boolean;
@@ -169,13 +249,57 @@ export interface ThumbnailConfig {
   directionalShadowWidth: number; // 0.3 to 0.9 (default 0.6)
 
   // Language & Title Typography Settings
-  titleLanguageMode: 'bengali' | 'english' | 'calligraphy-english' | 'bilingual';
+  titleLanguageMode: 'bengali' | 'english' | 'arabic' | 'calligraphy-english' | 'bilingual';
   bengaliSurahPrefix: string; // e.g. "সূরা: "
   bengaliSurahTitleText?: string; // e.g. "আল-আন'আম"
   bengaliReciterNameText?: string; // e.g. "আহমদ আল নুফাইস"
-  showMicIcon: boolean; // e.g. 🎤 icon next to reciter
+  arabicCustomTitleText?: string;
+  arabicReciterNameText?: string;
+  showMicIcon: boolean; // e.g. mic badge next to reciter
   titleMetallicGold: boolean; // Luxury liquid gold/amber 3D gradient
   titleFontSizeMultiplier: number; // 0.8 to 1.5
+  titleMaterialFinish?: TextMaterialFinish;
+  titleFontFamily?: string;
+  arabicFontFamily?: string;
+  titleLetterSpacing?: number;
+
+  // Direct Manipulation & Custom Overlay Layers
+  layerTransforms?: Record<string, ThumbnailLayerTransform>;
+  customLayers?: ThumbnailCustomLayer[];
+
+  // Featured Sacred Ayah Quote Layer
+  showAyahQuote?: boolean;
+  ayahQuoteIndex?: number;
+  ayahQuoteArabicText?: string;
+  ayahQuoteTranslationText?: string;
+  ayahQuoteShowTranslation?: boolean;
+  ayahQuoteFontFamily?: string;
+  ayahQuoteFontSize?: number;
+  ayahQuoteStyle?: 'clean-divider' | 'glass-plaque' | 'mushaf-ribbon';
+
+  // Channel Logo Watermark Layer
+  showChannelLogo?: boolean;
+  channelLogoPosition?: 'top-left' | 'top-right' | 'bottom-left';
+  channelLogoSize?: number;
+  channelLogoOpacity?: number;
+  channelLogoGoldRing?: boolean;
+  channelLogoShowHandle?: boolean;
+
+  // Background Color Grading & Atmosphere
+  bgColorGrade?: ColorGradePresetId;
+  bgExposure?: number;
+  bgContrast?: number;
+  bgSaturation?: number;
+  bgFilmGrain?: number;
+  geometricLatticeOpacity?: number;
+  mushafBorderStyle?: MushafThumbnailBorder;
+
+  // Portrait Lighting Harmony
+  reciterPortraitExposure?: number;
+  reciterPortraitContrast?: number;
+  reciterPortraitSaturation?: number;
+  reciterPortraitWarmth?: number;
+  reciterPortraitRimColor?: string;
 
   // Clickable Eye-Catching Badges / Ribbons
   activeBadge: ThumbnailBadgeId;
@@ -203,12 +327,12 @@ export const THUMBNAIL_PRESET_OPTIONS: ThumbnailPresetOption[] = [
   {
     id: 'nufais-gold',
     name: 'Ahmad Al-Nufais Gold (Ref 1)',
-    subtitle: 'Viral Bengali YouTube Format',
+    subtitle: 'Bengali Reciter Focus Format',
     description: 'Prominent reciter on the right seamlessly feathered, deep moody shadow ramp on the left, 3D metallic liquid gold Bengali Surah title, and mic-badged reciter subtitle.',
     layoutMode: 'reciter-focus',
     accentColor: '#F59E0B',
     secondaryColor: '#FDE68A',
-    badgeText: '● VIRAL YOUTUBE • 4K UHD',
+    badgeText: '● FULL SURAH • 4K UHD',
     badgeDotColor: '#F59E0B',
     hookTitle: 'হৃদয় জুড়ানো তিলাওয়াত',
     hookSubtitle: 'Listen With Presence of Heart',
@@ -494,16 +618,16 @@ export const THUMBNAIL_PRESET_OPTIONS: ThumbnailPresetOption[] = [
   },
   {
     id: 'high-ctr-viral',
-    name: 'Mobile High-CTR Power',
-    subtitle: 'Engineered For YouTube Clicks',
-    description: 'Optimized specifically for mobile feed CTR with giant stacked bold typography, vibrant emerald-amber accents, and high-impact framing.',
+    name: 'High-Contrast Editorial Focus',
+    subtitle: 'Engineered For Mobile Clarity',
+    description: 'Optimized for small mobile feeds with crisp stacked typography, balanced emerald-amber contrast, and serene framing.',
     layoutMode: 'split-screen',
     accentColor: '#F59E0B',
     secondaryColor: '#FBBF24',
-    badgeText: '🔥 BEFORE SLEEPING',
-    badgeDotColor: '#EF4444',
-    hookTitle: 'PROTECTION FROM GRAVE',
-    hookSubtitle: 'Recite Tonight Before Sleep',
+    badgeText: '🌙 NIGHT RECITATION',
+    badgeDotColor: '#F59E0B',
+    hookTitle: 'PEACE & DIVINE PROTECTION',
+    hookSubtitle: 'Recite & Reflect Every Night',
     bgPresetUrl: 'https://images.unsplash.com/photo-1518837695005-2083093ee35b?q=80&w=1920&auto=format&fit=crop',
     bgOverlayOpacity: 0.65,
     bgOverlayColor: '#000000',
@@ -674,16 +798,16 @@ export const THUMBNAIL_PRESET_OPTIONS: ThumbnailPresetOption[] = [
   },
   {
     id: 'minimal-focus',
-    name: 'Modern High CTR Focus',
-    subtitle: 'Viral Contrast',
-    description: 'Split layout optimized for maximum mobile click-through rate.',
+    name: 'Modern Editorial Focus',
+    subtitle: 'High Contrast Calm',
+    description: 'Split layout optimized for mobile clarity and dignified visual hierarchy.',
     layoutMode: 'split-screen',
     accentColor: '#F59E0B',
     secondaryColor: '#FBBF24',
-    badgeText: '🔥 HIGH CTR VIRAL',
-    badgeDotColor: '#EF4444',
-    hookTitle: 'SURAH YOU MUST KNOW',
-    hookSubtitle: 'Powerful Virtues & Meanings',
+    badgeText: '● TADABBUR & REFLECTION',
+    badgeDotColor: '#F59E0B',
+    hookTitle: 'REFLECT UPON THE VERSES',
+    hookSubtitle: 'Virtues, Meanings & Tranquility',
     bgPresetUrl: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?q=80&w=1920&auto=format&fit=crop',
     bgOverlayOpacity: 0.65,
     bgOverlayColor: '#000000',
@@ -769,13 +893,56 @@ export const THUMBNAIL_BADGE_PRESETS: { id: ThumbnailBadgeId; label: string; dot
   { id: 'imam-recitation', label: '🎙️ ইমামতি তিলাওয়াত • IMAM RECITATION', dot: '#F59E0B' },
   { id: '4k-uhd', label: '● FULL SURAH • 4K UHD', dot: '#F59E0B' },
   { id: 'heart-soothing', label: '● HEART SOOTHING', dot: '#10B981' },
-  { id: 'peaceful-sleep', label: '● PEACEFUL SLEEP', dot: '#38BDF8' },
-  { id: 'must-listen', label: '● MUST LISTEN', dot: '#EF4444' },
+  { id: 'peaceful-sleep', label: '🌙 NIGHT RECITATION', dot: '#38BDF8' },
+  { id: 'must-listen', label: '● TADABBUR & REFLECTION', dot: '#F59E0B' },
   { id: 'full-surah', label: '● NOBLE QURAN', dot: '#A855F7' },
   { id: 'protection', label: '● DIVINE PROTECTION', dot: '#10B981' },
-  { id: 'use-headphones', label: '● 3D IMMERSIVE AUDIO', dot: '#6366F1' },
-  { id: 'emotional', label: '● EMOTIONAL TEARFUL', dot: '#EC4899' },
-  { id: 'surah-virtue', label: '● GREAT VIRTUES', dot: '#F59E0B' },
+  { id: 'use-headphones', label: '● IMMERSIVE AUDIO', dot: '#6366F1' },
+  { id: 'emotional', label: '● TRANQUIL & MOVING', dot: '#EC4899' },
+  { id: 'surah-virtue', label: '● REFLECTIVE VERSES', dot: '#F59E0B' },
+];
+
+export const CALLIGRAPHY_SVG_ASSETS: Array<{
+  id: CalligraphySvgId;
+  label: string;
+  path: string;
+}> = [
+  { id: 'bismillah-thuluth', label: 'Bismillah (Thuluth)', path: './calligraphy/bismillah-thuluth.svg' },
+  { id: 'bismillah-diwani', label: 'Bismillah (Diwani)', path: './calligraphy/bismillah-diwani.svg' },
+  { id: 'bismillah-kashida', label: 'Bismillah (Kashida)', path: './calligraphy/bismillah-kashida.svg' },
+  { id: 'bismillah-medallion', label: 'Bismillah (Medallion)', path: './calligraphy/bismillah-medallion.svg' },
+  { id: 'bismillah-tughra', label: 'Bismillah (Tughra)', path: './calligraphy/bismillah-tughra.svg' },
+  { id: 'taawwudh-thuluth', label: "Ta'awwudh (Thuluth)", path: './calligraphy/taawwudh-thuluth.svg' },
+];
+
+export const THUMBNAIL_FONT_OPTIONS: Array<{
+  id: string;
+  label: string;
+  category: 'bengali' | 'english' | 'arabic';
+}> = [
+  { id: 'Hind Siliguri', label: 'Hind Siliguri (Modern Bangla)', category: 'bengali' },
+  { id: 'Tiro Bangla', label: 'Tiro Bangla (Classic Editorial)', category: 'bengali' },
+  { id: 'Noto Sans Bengali', label: 'Noto Sans Bengali', category: 'bengali' },
+  { id: 'Cinzel', label: 'Cinzel (Monumental Serif)', category: 'english' },
+  { id: 'Inter', label: 'Inter (Clean Sans)', category: 'english' },
+  { id: 'Amiri', label: 'Amiri (Classical Naskh)', category: 'arabic' },
+  { id: 'Lateef', label: 'Lateef (Graceful Naskh)', category: 'arabic' },
+  { id: 'KFGQPC Uthmanic Script HAFS', label: 'Uthmanic Hafs (Madani Mushaf)', category: 'arabic' },
+  { id: 'Al Qalam Quran Majeed Web', label: 'Al Qalam Quran Majeed', category: 'arabic' },
+  { id: 'AlQuran IndoPak by QuranWBW', label: 'IndoPak Nastaleeq', category: 'arabic' },
+];
+
+export const TEXT_MATERIAL_FINISH_OPTIONS: Array<{
+  id: TextMaterialFinish;
+  label: string;
+  swatch: string;
+}> = [
+  { id: 'liquid-gold', label: '24K Liquid Gold', swatch: '#F59E0B' },
+  { id: 'champagne-ivory', label: 'Champagne Ivory', swatch: '#FEF3C7' },
+  { id: 'pearl-platinum', label: 'Pearl Platinum', swatch: '#E2E8F0' },
+  { id: 'emerald-jade', label: 'Emerald Jade', swatch: '#34D399' },
+  { id: 'pure-white', label: 'Pure White', swatch: '#FFFFFF' },
+  { id: 'custom', label: 'Custom Color', swatch: '#A855F7' },
 ];
 
 export const DEFAULT_THUMBNAIL_CONFIG: ThumbnailConfig = {
@@ -866,9 +1033,53 @@ export const DEFAULT_THUMBNAIL_CONFIG: ThumbnailConfig = {
   bengaliSurahPrefix: 'সূরা: ',
   bengaliSurahTitleText: undefined,
   bengaliReciterNameText: undefined,
+  arabicCustomTitleText: undefined,
+  arabicReciterNameText: undefined,
   showMicIcon: true,
   titleMetallicGold: true,
   titleFontSizeMultiplier: 1.0,
+  titleMaterialFinish: 'liquid-gold',
+  titleFontFamily: 'Hind Siliguri',
+  arabicFontFamily: 'Amiri',
+  titleLetterSpacing: 0,
+
+  // Direct Manipulation & Custom Overlay Layers
+  layerTransforms: {},
+  customLayers: [],
+
+  // Featured Sacred Ayah Quote Layer
+  showAyahQuote: false,
+  ayahQuoteIndex: 0,
+  ayahQuoteArabicText: undefined,
+  ayahQuoteTranslationText: undefined,
+  ayahQuoteShowTranslation: true,
+  ayahQuoteFontFamily: 'Amiri',
+  ayahQuoteFontSize: 28,
+  ayahQuoteStyle: 'glass-plaque',
+
+  // Channel Logo Watermark Layer
+  showChannelLogo: false,
+  channelLogoPosition: 'top-left',
+  channelLogoSize: 54,
+  channelLogoOpacity: 0.92,
+  channelLogoGoldRing: true,
+  channelLogoShowHandle: true,
+
+  // Background Color Grading & Atmosphere
+  bgColorGrade: 'natural',
+  bgExposure: 1.0,
+  bgContrast: 1.0,
+  bgSaturation: 1.0,
+  bgFilmGrain: 0,
+  geometricLatticeOpacity: 0,
+  mushafBorderStyle: 'none',
+
+  // Portrait Lighting Harmony
+  reciterPortraitExposure: 1.0,
+  reciterPortraitContrast: 1.0,
+  reciterPortraitSaturation: 1.0,
+  reciterPortraitWarmth: 0,
+  reciterPortraitRimColor: undefined,
 
   // Clickable Eye-Catching Badges / Ribbons
   activeBadge: 'none',
@@ -886,3 +1097,37 @@ export const DEFAULT_THUMBNAIL_CONFIG: ThumbnailConfig = {
   showYouTubeSafeZone: false,
   showRuleOfThirds: false,
 };
+
+/**
+ * Extracts a reusable channel thumbnail styling template by stripping project/Surah-specific
+ * text overrides and captured frame data URLs while keeping visual style, fonts, grading, and overlays.
+ */
+export function extractReusableTemplateConfig(config: ThumbnailConfig): Partial<ThumbnailConfig> {
+  const {
+    bengaliSurahTitleText: _bnTitle,
+    englishSurahNameText: _enTitle,
+    englishMeaningText: _enMeaning,
+    arabicCustomTitleText: _arTitle,
+    ayahRangeBadgeText: _ayahRange,
+    bgCapturedDataUrl: _capturedBg,
+    ayahQuoteArabicText: _quoteAr,
+    ayahQuoteTranslationText: _quoteTr,
+    ayahQuoteIndex: _quoteIdx,
+    ...rest
+  } = config;
+
+  const cloned: Partial<ThumbnailConfig> = {
+    ...rest,
+    bgType: config.bgType === 'captured-frame' ? 'preset' : config.bgType,
+    customLayers: Array.isArray(config.customLayers)
+      ? config.customLayers.map((l) => ({ ...l }))
+      : [],
+    layerTransforms: config.layerTransforms
+      ? Object.fromEntries(
+          Object.entries(config.layerTransforms).map(([k, v]) => [k, { ...v }])
+        )
+      : {},
+  };
+
+  return cloned;
+}

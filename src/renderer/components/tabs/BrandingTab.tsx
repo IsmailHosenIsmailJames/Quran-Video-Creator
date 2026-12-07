@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Check,
   Clock,
@@ -49,7 +50,14 @@ const HeaderSwitch: React.FC<HeaderSwitchProps> = ({
 };
 
 export const BrandingTab: React.FC = () => {
-  const { config, updateConfig, searchFilterQuery, isProMode } = useStudioStore();
+  const { config, updateConfig, searchFilterQuery, isProMode } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      updateConfig: s.updateConfig,
+      searchFilterQuery: s.searchFilterQuery,
+      isProMode: s.isProMode,
+    }))
+  );
   const [imageError, setImageError] = useState(false);
 
   const [openSections, setOpenSections] = useState<Record<BrandingSectionKey, boolean>>({

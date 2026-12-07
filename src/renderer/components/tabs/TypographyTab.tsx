@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useStudioStore } from '../../store/studio-store';
 import { AccordionSection } from '../common/AccordionSection';
 import { ProFeatureNotice } from '../common/ProFeatureNotice';
@@ -15,6 +16,7 @@ import {
   ArabicHighlightStyle,
   AyahEndMarkerStyle,
   ArabicShadowStrength,
+  MushafFrameStyle,
 } from '../../../shared/types';
 import { computeAdaptiveFontSizes } from '../../../shared/typography-utils';
 import {
@@ -61,7 +63,24 @@ export const TypographyTab: React.FC = () => {
     setProMode,
     typographySubView,
     setTypographySubView,
-  } = useStudioStore();
+  } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      updateConfig: s.updateConfig,
+      availableLanguages: s.availableLanguages,
+      translatorsPrimary: s.translatorsPrimary,
+      translatorsSecondary: s.translatorsSecondary,
+      refreshAyahSequence: s.refreshAyahSequence,
+      ayahs: s.ayahs,
+      updateAyahFontOverride: s.updateAyahFontOverride,
+      resetAyahFontOverride: s.resetAyahFontOverride,
+      searchFilterQuery: s.searchFilterQuery,
+      isProMode: s.isProMode,
+      setProMode: s.setProMode,
+      typographySubView: s.typographySubView,
+      setTypographySubView: s.setTypographySubView,
+    }))
+  );
 
   const [showAyahList, setShowAyahList] = useState(true);
   const [ayahSearchQuery, setAyahSearchQuery] = useState('');
@@ -420,13 +439,14 @@ export const TypographyTab: React.FC = () => {
               {/* Word Highlight Mode */}
               <div className="space-y-1.5">
                 <label className="text-xs text-gray-400 block">Word Highlight Style</label>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
                   {(
                     [
                       { id: 'glow', label: 'Glow' },
                       { id: 'tint', label: 'Soft Tint' },
                       { id: 'focus-dim', label: 'Focus Dim' },
                       { id: 'underline', label: 'Underline' },
+                      { id: 'gold-leaf', label: 'Gold Leaf' },
                     ] as Array<{ id: ArabicHighlightStyle; label: string }>
                   ).map((item) => {
                     const currentStyle =
@@ -444,6 +464,54 @@ export const TypographyTab: React.FC = () => {
                           })
                         }
                         className={`py-1.5 px-1.5 rounded-xl border text-[11px] font-semibold transition ${
+                          isSelected
+                            ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                            : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3-State Recited Word Flow & Mushaf Framing */}
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-gray-950/80 border border-gray-800/80 cursor-pointer">
+                <div>
+                  <span className="text-xs text-gray-200 font-medium block">
+                    3-State Word Flow (Upcoming → Active → Recited)
+                  </span>
+                  <span className="text-[10px] text-gray-500">
+                    Gently dims upcoming words while settling already-recited text
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.enableRecitedWordTrail)}
+                  onChange={(e) => updateConfig({ enableRecitedWordTrail: e.target.checked })}
+                  className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                />
+              </label>
+
+              <div className="space-y-1.5">
+                <label className="text-xs text-gray-400 block">Mushaf Framing & Divider</label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'none', label: 'Clean (None)' },
+                      { id: 'hairline-divider', label: 'Gold Divider' },
+                      { id: 'corner-arabesque', label: 'Corner Arabesque' },
+                      { id: 'illuminated-arch', label: 'Sacred Arch Border' },
+                    ] as Array<{ id: MushafFrameStyle; label: string }>
+                  ).map((item) => {
+                    const isSelected = (config.mushafFrameStyle || 'none') === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => updateConfig({ mushafFrameStyle: item.id })}
+                        className={`py-1.5 px-2 rounded-xl border text-[11px] font-semibold transition ${
                           isSelected
                             ? 'bg-amber-500/20 border-amber-500 text-amber-300'
                             : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'

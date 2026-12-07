@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useStudioStore } from '../../store/studio-store';
 import { AccordionSection } from '../common/AccordionSection';
 import { ProFeatureNotice } from '../common/ProFeatureNotice';
@@ -7,7 +8,6 @@ import {
   Upload,
   Activity,
   Sparkles,
-  Sliders,
   Palette,
   Layers,
   CircleDot,
@@ -27,7 +27,7 @@ import {
   EyeOff,
   Gauge,
 } from 'lucide-react';
-import { WaveformType, isSalatJammatManifest } from '../../../shared/types';
+import { AudioReverbPreset, WaveformType, isSalatJammatManifest } from '../../../shared/types';
 import { formatDurationMs } from '../../../shared/custom-timestamp-utils';
 import { getMediaUrl } from '../../../shared/media-url';
 import { PreambleOpeningSection } from '../PreambleOpeningSection';
@@ -146,7 +146,25 @@ export const AudioTab: React.FC = () => {
     toggleRecitationVideoAudio,
     searchFilterQuery,
     isProMode,
-  } = useStudioStore();
+  } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      updateConfig: s.updateConfig,
+      reciters: s.reciters,
+      changeReciter: s.changeReciter,
+      setRecitationSpeed: s.setRecitationSpeed,
+      customTimestamp: s.customTimestamp,
+      customTimestampPath: s.customTimestampPath,
+      customTimestampError: s.customTimestampError,
+      loadCustomTimestamp: s.loadCustomTimestamp,
+      clearCustomTimestamp: s.clearCustomTimestamp,
+      selectFullRecitationAudio: s.selectFullRecitationAudio,
+      clearFullRecitationAudio: s.clearFullRecitationAudio,
+      toggleRecitationVideoAudio: s.toggleRecitationVideoAudio,
+      searchFilterQuery: s.searchFilterQuery,
+      isProMode: s.isProMode,
+    }))
+  );
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioFileInputRef = useRef<HTMLInputElement>(null);
@@ -1285,6 +1303,123 @@ export const AudioTab: React.FC = () => {
             )}
           </div>
         )}
+      </AccordionSection>
+
+      {/* 5. Studio Recitation Audio Mastering (Pure Voice, Applied at Export) */}
+      <AccordionSection
+        id="audio-mastering"
+        title="Studio Recitation Mastering"
+        subtitle="Loudness normalization (-14 LUFS), voice warmth EQ, gentle reverb & fade-out"
+        keywords="mastering loudness lufs normalize voice eq warmth reverb masjid studio fade out audio"
+        icon={Volume2}
+        searchQuery={searchFilterQuery}
+        defaultOpen={false}
+        badge={
+          config.audioLoudnessNorm ||
+          config.audioVoiceWarmth ||
+          (config.audioReverbPreset && config.audioReverbPreset !== 'none') ||
+          (config.audioFadeOutSeconds || 0) > 0 ? (
+            <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+              Active
+            </span>
+          ) : (
+            <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-gray-800 text-gray-400 border border-gray-700">
+              Clean Voice
+            </span>
+          )
+        }
+      >
+        <div className="space-y-3">
+          <div className="px-3 py-2 rounded-lg bg-emerald-950/20 border border-emerald-500/25 text-[11px] text-emerald-300/90">
+            Applied cleanly during export — pure recitation voice mastering, zero music.
+          </div>
+
+          <label className="flex items-center justify-between p-2.5 rounded-xl bg-gray-950/80 border border-gray-800 cursor-pointer">
+            <div>
+              <span className="text-xs text-gray-200 font-medium block">
+                YouTube Loudness Normalization (-14 LUFS)
+              </span>
+              <span className="text-[10px] text-gray-500">
+                Balances recitation volume so quiet recordings sound rich without clipping
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={Boolean(config.audioLoudnessNorm)}
+              onChange={(e) => updateConfig({ audioLoudnessNorm: e.target.checked })}
+              className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+            />
+          </label>
+
+          <label className="flex items-center justify-between p-2.5 rounded-xl bg-gray-950/80 border border-gray-800 cursor-pointer">
+            <div>
+              <span className="text-xs text-gray-200 font-medium block">
+                Warm Studio Voice EQ
+              </span>
+              <span className="text-[10px] text-gray-500">
+                Removes low rumble (75 Hz), adds natural vocal warmth & clarity with soft limiter
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={Boolean(config.audioVoiceWarmth)}
+              onChange={(e) => updateConfig({ audioVoiceWarmth: e.target.checked })}
+              className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+            />
+          </label>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-gray-300 block">
+              Acoustic Space Reverb
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'none', label: 'Dry (Off)', desc: 'Original' },
+                  { id: 'studio-soft', label: 'Soft Studio', desc: 'Intimate' },
+                  { id: 'masjid-gentle', label: 'Gentle Masjid', desc: 'Spacious' },
+                ] as Array<{ id: AudioReverbPreset; label: string; desc: string }>
+              ).map((item) => {
+                const active = (config.audioReverbPreset || 'none') === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => updateConfig({ audioReverbPreset: item.id })}
+                    className={`p-2 rounded-xl border text-left transition ${
+                      active
+                        ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                        : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold">{item.label}</div>
+                    <div className="text-[10px] text-gray-500">{item.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex justify-between text-xs text-gray-400">
+              <span>Graceful End Fade-Out</span>
+              <span className="text-amber-400 font-mono">
+                {(config.audioFadeOutSeconds ?? 0) <= 0.1
+                  ? 'Off'
+                  : `${(config.audioFadeOutSeconds ?? 0).toFixed(1)}s`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={4}
+              step={0.5}
+              value={config.audioFadeOutSeconds ?? 0}
+              onChange={(e) => updateConfig({ audioFadeOutSeconds: Number(e.target.value) })}
+              className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-800 rounded-lg"
+            />
+          </div>
+        </div>
       </AccordionSection>
     </div>
   );

@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Sparkles,
   FileAudio,
@@ -47,7 +48,20 @@ export const PreambleOpeningSection: React.FC<PreambleOpeningSectionProps> = ({
     selectTaawwudhAudio,
     clearTaawwudhAudio,
     navigateToTabSection,
-  } = useStudioStore();
+  } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      ayahs: s.ayahs,
+      reciters: s.reciters,
+      customTimestamp: s.customTimestamp,
+      updateConfig: s.updateConfig,
+      selectBismillahAudio: s.selectBismillahAudio,
+      clearBismillahAudio: s.clearBismillahAudio,
+      selectTaawwudhAudio: s.selectTaawwudhAudio,
+      clearTaawwudhAudio: s.clearTaawwudhAudio,
+      navigateToTabSection: s.navigateToTabSection,
+    }))
+  );
 
   const bismillahInputRef = useRef<HTMLInputElement>(null);
   const taawwudhInputRef = useRef<HTMLInputElement>(null);

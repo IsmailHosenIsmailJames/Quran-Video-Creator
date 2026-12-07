@@ -2,7 +2,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { app } from 'electron';
-import { VideoTemplateConfig, AyahSequenceData } from '../../shared/types';
+import { VideoTemplateConfig } from '../../shared/types';
 
 export interface RenderChunkMeta {
   index: number;

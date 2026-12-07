@@ -1,4 +1,5 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Sliders, Sparkles } from 'lucide-react';
 import { useStudioStore } from '../../store/studio-store';
 
@@ -9,7 +10,9 @@ interface ProFeatureNoticeProps {
 export const ProFeatureNotice: React.FC<ProFeatureNoticeProps> = ({
   label = 'Advanced Pro controls are hidden in Simple Mode',
 }) => {
-  const { isProMode, setProMode } = useStudioStore();
+  const { isProMode, setProMode } = useStudioStore(
+    useShallow((s) => ({ isProMode: s.isProMode, setProMode: s.setProMode }))
+  );
   if (isProMode) return null;
 
   return (

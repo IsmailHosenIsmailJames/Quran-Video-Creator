@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Check,
   Clock,
@@ -100,7 +101,13 @@ const SUBTITLE_SUGGESTIONS = {
  * Simple vs. Pro progressive disclosure.
  */
 export const BumperConfigSection: React.FC<BumperConfigSectionProps> = ({ variant }) => {
-  const { config, updateConfig, isProMode } = useStudioStore();
+  const { config, updateConfig, isProMode } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      updateConfig: s.updateConfig,
+      isProMode: s.isProMode,
+    }))
+  );
   const [logoError, setLogoError] = useState(false);
 
   const isIntro = variant === 'intro';

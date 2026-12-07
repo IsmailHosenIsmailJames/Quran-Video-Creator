@@ -1,4 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { PlayerRef } from '@remotion/player';
 import { useStudioStore } from '../../store/studio-store';
 import {
@@ -13,15 +14,12 @@ import {
   TEXT_ANIMATION_IN_OPTIONS,
   TEXT_ANIMATION_OUT_OPTIONS,
 } from '../../../shared/constants';
-import { getMediaUrl } from '../../../shared/media-url';
 import { computeAdaptiveFontSizes } from '../../../shared/typography-utils';
 import {
   Play,
   Pause,
-  Plus,
   Trash2,
   Clock,
-  Sliders,
   Scissors,
   Film,
   Image as ImageIcon,
@@ -32,8 +30,6 @@ import {
   ChevronUp,
   Gauge,
   X,
-  Percent,
-  Check,
   RefreshCw,
   Type,
   RotateCcw,
@@ -114,7 +110,6 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
     updateConfig,
     updateAyahFontOverride,
     resetAyahFontOverride,
-    addBackgroundClip,
     addBackgroundClips,
     removeBackgroundClip,
     updateBackgroundClip,
@@ -126,7 +121,30 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
     navigateToTabSection,
     isTimelineCollapsed,
     toggleTimelineCollapsed,
-  } = useStudioStore();
+  } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      ayahs: s.ayahs,
+      currentFrame: s.currentFrame,
+      setCurrentFrame: s.setCurrentFrame,
+      isPlaying: s.isPlaying,
+      setIsPlaying: s.setIsPlaying,
+      updateConfig: s.updateConfig,
+      updateAyahFontOverride: s.updateAyahFontOverride,
+      resetAyahFontOverride: s.resetAyahFontOverride,
+      addBackgroundClips: s.addBackgroundClips,
+      removeBackgroundClip: s.removeBackgroundClip,
+      updateBackgroundClip: s.updateBackgroundClip,
+      updateClipPercentage: s.updateClipPercentage,
+      reorderBackgroundClips: s.reorderBackgroundClips,
+      setRecitationSpeed: s.setRecitationSpeed,
+      resetBackgroundClips: s.resetBackgroundClips,
+      restoreBackgroundClips: s.restoreBackgroundClips,
+      navigateToTabSection: s.navigateToTabSection,
+      isTimelineCollapsed: s.isTimelineCollapsed,
+      toggleTimelineCollapsed: s.toggleTimelineCollapsed,
+    }))
+  );
 
   const currentFrame = storeCurrentFrame ?? propCurrentFrame ?? 0;
 
@@ -293,10 +311,11 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
 
       // Calculate effective speed for display
       const isVideo = clip.type === 'video' || /\.(mp4|webm|mov|mkv)(\?.*)?$/i.test(clip.source);
-      let displaySpeed = `${clip.speed || 1.0}×`;
+      const isLooping = Boolean(isVideo && clip.loopVideo);
+      let displaySpeed = isLooping ? `Loop ${clip.speed || 1.0}×` : `${clip.speed || 1.0}×`;
       let isAutoSlowed = false;
 
-      if (isVideo && clip.autoFitSpeed !== false) {
+      if (isVideo && !isLooping && clip.autoFitSpeed !== false) {
         const slotSec = Math.max(0.1, durationSec);
         const trimStart = clip.trimStartSeconds || 0;
         let available = clip.sourceDurationSeconds ? clip.sourceDurationSeconds - trimStart : undefined;
@@ -337,6 +356,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
         durationSec,
         displaySpeed,
         isAutoSlowed,
+        isLooping,
         isVideo,
         ayahRangeLabel,
         overlappingAyahs: overlapping,
@@ -1397,7 +1417,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                 </div>
               )}
               {clipLayouts.map(
-                ({ clip, percent, durationSec, displaySpeed, isAutoSlowed, isVideo, ayahRangeLabel }, index) => {
+                ({ clip, percent, durationSec, displaySpeed, isAutoSlowed, isLooping, isVideo, ayahRangeLabel }, index) => {
                   const isSelected = clip.id === selectedClipId;
                   const nextLayout = clipLayouts[index + 1];
                   const displayWidthPercent =
@@ -1452,11 +1472,19 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                         {isVideo && (
                           <span
                             className={`font-mono text-[9px] px-1 py-0.5 rounded border ${
-                              isAutoSlowed
+                              isLooping
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                                : isAutoSlowed
                                 ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
                                 : 'bg-gray-800 text-gray-400 border-gray-700'
                             }`}
-                            title={isAutoSlowed ? 'Auto-slowed to fit slot without repeating' : 'Manual speed'}
+                            title={
+                              isLooping
+                                ? 'Seamless loop enabled (GPU fast-path)'
+                                : isAutoSlowed
+                                ? 'Auto-slowed to fit slot without repeating'
+                                : 'Manual speed'
+                            }
                           >
                             {displaySpeed}
                           </span>
@@ -1703,26 +1731,64 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
               </span>
             </div>
 
-            {/* Video Auto Slow-Down (Fill Slot, No Repeating) Toggle */}
+            {/* Video Playback Mode: Loop (Repeat), Auto Slow-Down, or Manual Speed */}
             {selectedLayout.isVideo && (
               <div className="flex items-center gap-2 bg-gray-950 px-2.5 py-1.5 rounded-lg border border-gray-800">
-                <label className="flex items-center gap-1.5 cursor-pointer text-[11px]">
-                  <input
-                    type="checkbox"
-                    checked={selectedClip.autoFitSpeed !== false}
-                    onChange={(e) =>
+                <div className="flex items-center rounded-md bg-gray-900 p-0.5 border border-gray-800 text-[10px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() =>
                       updateBackgroundClip(selectedClip.id, {
-                        autoFitSpeed: e.target.checked,
+                        loopVideo: true,
+                        autoFitSpeed: false,
                       })
                     }
-                    className="accent-amber-500 rounded cursor-pointer"
-                  />
-                  <span className={selectedClip.autoFitSpeed !== false ? 'text-amber-400 font-semibold' : 'text-gray-400'}>
-                    Auto Slow-Down (No Repeat)
-                  </span>
-                </label>
+                    className={`px-2 py-0.5 rounded transition ${
+                      selectedClip.loopVideo
+                        ? 'bg-emerald-500 text-black font-bold'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                    title="Repeat seamlessly across the entire slot (GPU fast-path)"
+                  >
+                    Loop (Repeat)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateBackgroundClip(selectedClip.id, {
+                        loopVideo: false,
+                        autoFitSpeed: true,
+                      })
+                    }
+                    className={`px-2 py-0.5 rounded transition ${
+                      !selectedClip.loopVideo && selectedClip.autoFitSpeed !== false
+                        ? 'bg-amber-500 text-black font-bold'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                    title="Slow down video to stretch from start to end without repeating"
+                  >
+                    Auto Slow-Down
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateBackgroundClip(selectedClip.id, {
+                        loopVideo: false,
+                        autoFitSpeed: false,
+                      })
+                    }
+                    className={`px-2 py-0.5 rounded transition ${
+                      !selectedClip.loopVideo && selectedClip.autoFitSpeed === false
+                        ? 'bg-sky-500 text-black font-bold'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                    title="Play at fixed manual speed"
+                  >
+                    Manual Speed
+                  </button>
+                </div>
 
-                {selectedClip.autoFitSpeed !== false ? (
+                {!selectedClip.loopVideo && selectedClip.autoFitSpeed !== false ? (
                   <span
                     className="text-[10px] text-gray-400 font-mono bg-gray-900 px-1.5 py-0.5 rounded border border-gray-800"
                     title={
@@ -1740,15 +1806,17 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                     {[0.5, 0.75, 1.0, 1.5, 2.0].map((spd) => (
                       <button
                         key={spd}
+                        type="button"
                         onClick={() =>
                           updateBackgroundClip(selectedClip.id, {
                             speed: spd,
-                            autoFitSpeed: false,
                           })
                         }
                         className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition ${
                           (selectedClip.speed || 1.0) === spd
-                            ? 'bg-amber-500 text-black font-bold'
+                            ? selectedClip.loopVideo
+                              ? 'bg-emerald-500 text-black font-bold'
+                              : 'bg-amber-500 text-black font-bold'
                             : 'text-gray-400 hover:text-white bg-gray-900'
                         }`}
                       >

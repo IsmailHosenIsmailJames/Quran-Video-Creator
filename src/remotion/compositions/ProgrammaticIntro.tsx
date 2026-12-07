@@ -15,7 +15,7 @@ export const ProgrammaticIntro: React.FC<ProgrammaticIntroProps> = ({
   transition,
 }) => {
   const frame = useCurrentFrame();
-  const { fps, width, height } = useVideoConfig();
+  const { fps, width } = useVideoConfig();
 
   const preset = config.introPreset || 'golden-elegance';
   const themeColor = config.introThemeColor || '#F59E0B';

@@ -1,10 +1,18 @@
 import React, { useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useStudioStore } from '../../store/studio-store';
 import { AccordionSection } from '../common/AccordionSection';
 import { ProFeatureNotice } from '../common/ProFeatureNotice';
 import { BACKGROUND_PRESETS } from '../../../shared/constants';
 import { getMediaUrl } from '../../../shared/media-url';
-import { TransitionType, BackgroundClip, isSalatJammatManifest } from '../../../shared/types';
+import { COLOR_GRADE_PRESETS } from '../../../shared/visual-effects-utils';
+import {
+  TransitionType,
+  BackgroundClip,
+  BackgroundGradientScrim,
+  ColorGradePresetId,
+  isSalatJammatManifest,
+} from '../../../shared/types';
 import { formatDurationMs } from '../../../shared/custom-timestamp-utils';
 import {
   Image,
@@ -23,6 +31,7 @@ import {
   Volume2,
   Layers,
   RotateCcw,
+  Repeat,
 } from 'lucide-react';
 
 const TRANSITION_CYCLE: TransitionType[] = [
@@ -40,6 +49,7 @@ export const VisualsTab: React.FC = () => {
     addBackgroundClip,
     addBackgroundClips,
     removeBackgroundClip,
+    updateBackgroundClip,
     resetBackgroundClips,
     setActiveTab,
     customTimestamp,
@@ -49,7 +59,25 @@ export const VisualsTab: React.FC = () => {
     toggleRecitationVideoAudio,
     searchFilterQuery,
     isProMode,
-  } = useStudioStore();
+  } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      updateConfig: s.updateConfig,
+      addBackgroundClip: s.addBackgroundClip,
+      addBackgroundClips: s.addBackgroundClips,
+      removeBackgroundClip: s.removeBackgroundClip,
+      updateBackgroundClip: s.updateBackgroundClip,
+      resetBackgroundClips: s.resetBackgroundClips,
+      setActiveTab: s.setActiveTab,
+      customTimestamp: s.customTimestamp,
+      selectRecitationVideo: s.selectRecitationVideo,
+      clearRecitationVideo: s.clearRecitationVideo,
+      toggleRecitationVideoBackground: s.toggleRecitationVideoBackground,
+      toggleRecitationVideoAudio: s.toggleRecitationVideoAudio,
+      searchFilterQuery: s.searchFilterQuery,
+      isProMode: s.isProMode,
+    }))
+  );
 
   const recitationFileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDraggingVideo, setIsDraggingVideo] = useState(false);
@@ -331,28 +359,75 @@ export const VisualsTab: React.FC = () => {
           </div>
 
           {/* Active Clips Quick List */}
-          {config.backgroundClips && config.backgroundClips.length > 0 && (
+          {config.backgroundClips && config.backgroundClips.length > 0 && (() => {
+            const sourceCounts = new Map<string, number>();
+            for (const c of config.backgroundClips) {
+              if (c.type === 'video' || /\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i.test(c.source)) {
+                sourceCounts.set(c.source, (sourceCounts.get(c.source) || 0) + 1);
+              }
+            }
+            return (
             <div className="space-y-1.5 pt-2 border-t border-gray-800/60">
               <div className="flex items-center justify-between text-[11px] text-gray-400">
                 <span>Active Timeline Clips ({config.backgroundClips.length})</span>
                 <span className="text-[10px] text-gray-500">Resize in bottom Timeline</span>
               </div>
-              <div className="space-y-1 max-h-36 overflow-y-auto pr-1 scrollbar-thin">
-                {config.backgroundClips.map((clip, idx) => (
+              <div className="space-y-1 max-h-40 overflow-y-auto pr-1 scrollbar-thin">
+                {config.backgroundClips.map((clip, idx) => {
+                  const isVideoClip =
+                    clip.type === 'video' || /\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i.test(clip.source);
+                  const reuseCount = sourceCounts.get(clip.source) || 1;
+                  const isLoop = Boolean(isVideoClip && clip.loopVideo);
+
+                  return (
                   <div
                     key={clip.id}
                     className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-gray-950/80 border border-gray-800/80 text-[11px]"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <span className="text-[10px] font-mono text-gray-500">#{idx + 1}</span>
-                      {clip.type === 'video' ? (
+                      {isVideoClip ? (
                         <Video className="w-3 h-3 text-amber-400 shrink-0" />
                       ) : (
                         <Image className="w-3 h-3 text-emerald-400 shrink-0" />
                       )}
                       <span className="text-gray-200 truncate">{clip.name}</span>
+                      {isLoop && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium shrink-0">
+                          Loop • Fast GPU
+                        </span>
+                      )}
+                      {isVideoClip && reuseCount > 1 && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-medium shrink-0">
+                          Reused ×{reuseCount} • Cached once
+                        </span>
+                      )}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isVideoClip && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateBackgroundClip(clip.id, {
+                              loopVideo: !clip.loopVideo,
+                              autoFitSpeed: clip.loopVideo ? true : false,
+                            })
+                          }
+                          className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border transition ${
+                            isLoop
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                              : 'bg-gray-900 text-gray-400 border-gray-800 hover:text-white hover:border-gray-700'
+                          }`}
+                          title={
+                            isLoop
+                              ? 'Looping enabled (repeats seamlessly using GPU fast-path)'
+                              : 'Enable seamless looping for this video clip'
+                          }
+                        >
+                          <Repeat className="w-2.5 h-2.5" />
+                          <span>Loop</span>
+                        </button>
+                      )}
                       <span className="font-mono text-[10px] text-amber-300">
                         {Math.round(clip.percentage ?? 100 / config.backgroundClips.length)}%
                       </span>
@@ -368,10 +443,12 @@ export const VisualsTab: React.FC = () => {
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {config.backgroundPath && !BACKGROUND_PRESETS.some((p) => p.url === config.backgroundPath) && (
             <div className="flex items-center justify-between p-2.5 rounded-xl bg-gray-950 border border-gray-800 text-xs">
@@ -585,8 +662,8 @@ export const VisualsTab: React.FC = () => {
       <AccordionSection
         id="visuals-transitions"
         title="Transitions & Cinematic Grading"
-        subtitle="Clip transition styles, dark backdrop overlay, vignette & motion"
-        keywords="transition zoom crossfade blur dip black slide cut dark overlay vignette ken burns grading"
+        subtitle="Color mood LUTs, depth blur, film grain, letterbox & clip transitions"
+        keywords="transition zoom crossfade blur dip black slide cut dark overlay vignette ken burns grading color mood tahajjud madinah fajr parchment noir depth grain film letterbox scrim geometric lattice"
         icon={Sliders}
         searchQuery={searchFilterQuery}
         defaultOpen={true}
@@ -684,6 +761,148 @@ export const VisualsTab: React.FC = () => {
               onChange={(e) => updateConfig({ kenBurnsEffect: e.target.checked })}
               className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
             />
+          </div>
+
+          {/* Cinematic Color Grade Mood Presets */}
+          <div className="space-y-2 pt-2 border-t border-gray-800/60">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-gray-300">
+                Atmosphere Color Grade
+              </label>
+              <span className="text-[10px] text-amber-400 font-mono">
+                {COLOR_GRADE_PRESETS.find((p) => p.id === (config.backgroundColorGrade || 'natural'))?.name || 'Natural'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {COLOR_GRADE_PRESETS.map((preset) => {
+                const isSelected = (config.backgroundColorGrade || 'natural') === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => updateConfig({ backgroundColorGrade: preset.id as ColorGradePresetId })}
+                    title={preset.description}
+                    className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left transition ${
+                      isSelected
+                        ? 'bg-amber-500/15 border-amber-500/70 text-amber-200'
+                        : 'bg-gray-950 border-gray-800 text-gray-300 hover:border-gray-700 hover:text-white'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/25"
+                      style={{ backgroundColor: preset.swatch }}
+                    />
+                    <span className="text-[11px] font-medium truncate">{preset.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Depth-of-Field Blur & Subtle Film Grain */}
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <div className="flex justify-between text-xs text-gray-400">
+                <span>Depth-of-Field Blur</span>
+                <span className="text-amber-400 font-mono">
+                  {config.backgroundBlur ?? 0}px
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={14}
+                step={1}
+                value={config.backgroundBlur ?? 0}
+                onChange={(e) => updateConfig({ backgroundBlur: Number(e.target.value) })}
+                className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-800 rounded-lg"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex justify-between text-xs text-gray-400">
+                <span>Subtle Film Grain</span>
+                <span className="text-amber-400 font-mono">
+                  {config.backgroundFilmGrain ?? 0}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={10}
+                step={1}
+                value={config.backgroundFilmGrain ?? 0}
+                onChange={(e) => updateConfig({ backgroundFilmGrain: Number(e.target.value) })}
+                className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-800 rounded-lg"
+              />
+            </div>
+          </div>
+
+          {/* Directional Gradient Scrim */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-gray-300 block">
+              Gradient Readability Scrim
+            </label>
+            <div className="grid grid-cols-4 gap-1.5">
+              {(
+                [
+                  { id: 'none', label: 'None' },
+                  { id: 'center-band', label: 'Center Fog' },
+                  { id: 'bottom-fade', label: 'Bottom Fade' },
+                  { id: 'top-bottom', label: 'Top & Bottom' },
+                ] as Array<{ id: BackgroundGradientScrim; label: string }>
+              ).map((item) => {
+                const active = (config.backgroundGradientScrim || 'none') === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => updateConfig({ backgroundGradientScrim: item.id })}
+                    className={`py-1.5 px-1.5 rounded-xl border text-[10px] font-semibold transition ${
+                      active
+                        ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                        : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Cinematic Letterbox & Sacred Geometric Lattice */}
+          <div className="space-y-2.5">
+            <label className="flex items-center justify-between p-2.5 rounded-xl bg-gray-950/80 border border-gray-800/80 cursor-pointer">
+              <div>
+                <span className="text-xs text-gray-200 font-medium block">Cinematic Letterbox Bars</span>
+                <span className="text-[10px] text-gray-500">Matte black cinema bars with subtle antique gold edge</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(config.enableLetterbox)}
+                onChange={(e) => updateConfig({ enableLetterbox: e.target.checked })}
+                className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+              />
+            </label>
+
+            <div className="space-y-1">
+              <div className="flex justify-between text-xs text-gray-400">
+                <span>Sacred Geometric Lattice</span>
+                <span className="text-amber-400 font-mono">
+                  {Math.round((config.geometricWatermarkOpacity ?? 0) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={0.15}
+                step={0.01}
+                value={config.geometricWatermarkOpacity ?? 0}
+                onChange={(e) => updateConfig({ geometricWatermarkOpacity: Number(e.target.value) })}
+                className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-800 rounded-lg"
+              />
+            </div>
           </div>
         </div>
 

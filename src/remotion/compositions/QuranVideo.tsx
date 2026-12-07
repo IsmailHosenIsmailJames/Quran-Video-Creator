@@ -13,6 +13,7 @@ import {
 } from 'remotion';
 import { QuranVideoCompositionProps, AyahSequenceData, TransitionType } from '../../shared/types';
 import { BackgroundLayer } from './BackgroundLayer';
+import { SacredFrameLayer } from './SacredFrameLayer';
 import { WaveformLayer } from './WaveformLayer';
 import { TypographyLayer } from './TypographyLayer';
 import { PreambleAnimationLayer } from './PreambleAnimationLayer';
@@ -115,6 +116,7 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
   reciterInfo,
   mediaServerPort,
   fullAudioWaveformEnvelope,
+  renderBackground = true,
 }) => {
   if (typeof window !== 'undefined' && mediaServerPort) {
     (window as any).__MEDIA_SERVER_PORT__ = mediaServerPort;
@@ -206,7 +208,7 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
   return (
     <AbsoluteFill
       style={{
-        backgroundColor: '#000000',
+        backgroundColor: renderBackground ? '#000000' : 'transparent',
         userSelect: 'none',
         overflow: 'hidden',
         width: '100%',
@@ -309,20 +311,22 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
           durationInFrames={introDurationInFrames}
           name="Channel Intro Video"
         >
-          {config.introMode === 'custom-video' && config.introVideoPath ? (
-            <IntroSequence
-              videoPath={config.introVideoPath}
-              durationInFrames={introDurationInFrames}
-              muted={config.introMuted === true}
-              transition={config.introTransition || 'dip-black'}
-            />
-          ) : (
-            <ProgrammaticIntro
-              config={config}
-              durationInFrames={introDurationInFrames}
-              transition={config.introTransition || 'dip-black'}
-            />
-          )}
+          <AbsoluteFill style={{ backgroundColor: '#000000' }}>
+            {config.introMode === 'custom-video' && config.introVideoPath ? (
+              <IntroSequence
+                videoPath={config.introVideoPath}
+                durationInFrames={introDurationInFrames}
+                muted={config.introMuted === true}
+                transition={config.introTransition || 'dip-black'}
+              />
+            ) : (
+              <ProgrammaticIntro
+                config={config}
+                durationInFrames={introDurationInFrames}
+                transition={config.introTransition || 'dip-black'}
+              />
+            )}
+          </AbsoluteFill>
         </Sequence>
       )}
 
@@ -333,12 +337,14 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
           durationInFrames={titleCardDurationInFrames}
           name="Surah Title Card"
         >
-          <SurahTitleCard
-            config={config}
-            reciterInfo={reciterInfo}
-            durationInFrames={titleCardDurationInFrames}
-            transition={config.titleCardTransition || 'dip-black'}
-          />
+          <AbsoluteFill style={{ backgroundColor: '#000000' }}>
+            <SurahTitleCard
+              config={config}
+              reciterInfo={reciterInfo}
+              durationInFrames={titleCardDurationInFrames}
+              transition={config.titleCardTransition || 'dip-black'}
+            />
+          </AbsoluteFill>
         </Sequence>
       )}
 
@@ -357,22 +363,30 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
           }
         >
           {/* Layer 1: Ambient Background (Spans Scripture Content) */}
-          <BackgroundLayer
-            type={config.backgroundType}
-            source={config.backgroundPath}
-            clips={config.backgroundClips}
-            overlayOpacity={config.overlayOpacity}
-            vignetteIntensity={config.vignetteIntensity}
-            kenBurnsEffect={config.kenBurnsEffect}
-            totalDurationInFrames={scriptureDurationInFrames}
-            fps={config.fps}
-            recitationVideoPath={
-              config.useRecitationVideoAsBackground && config.recitationVideoPath
-                ? config.recitationVideoPath
-                : undefined
-            }
-            recitationVideoStartFromFrame={fullAudioStartFromFrame}
-          />
+          {renderBackground !== false && (
+            <BackgroundLayer
+              type={config.backgroundType}
+              source={config.backgroundPath}
+              clips={config.backgroundClips}
+              overlayOpacity={config.overlayOpacity}
+              vignetteIntensity={config.vignetteIntensity}
+              kenBurnsEffect={config.kenBurnsEffect}
+              totalDurationInFrames={scriptureDurationInFrames}
+              fps={config.fps}
+              recitationVideoPath={
+                config.useRecitationVideoAsBackground && config.recitationVideoPath
+                  ? config.recitationVideoPath
+                  : undefined
+              }
+              recitationVideoStartFromFrame={fullAudioStartFromFrame}
+              colorGrade={config.backgroundColorGrade}
+              backgroundBlur={config.backgroundBlur}
+              backgroundFilmGrain={config.backgroundFilmGrain}
+            />
+          )}
+
+          {/* Layer 1b: Static Dignified Scrim, Geometric Watermark, Letterbox & Mushaf Border */}
+          <SacredFrameLayer config={config} />
 
           {/* Continuous Recitation Audio Track across main scripture timeline (delayed past any separate Ta'awwudh/Bismillah) */}
           {isFullAudioMode && effectiveAudioPath && (
@@ -509,20 +523,22 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
           durationInFrames={outroDurationInFrames}
           name="Channel Outro Video"
         >
-          {config.outroMode === 'custom-video' && config.outroVideoPath ? (
-            <IntroSequence
-              videoPath={config.outroVideoPath}
-              durationInFrames={outroDurationInFrames}
-              muted={config.outroMuted === true}
-              transition={config.outroTransition || 'dip-black'}
-            />
-          ) : (
-            <ProgrammaticOutro
-              config={config}
-              durationInFrames={outroDurationInFrames}
-              transition={config.outroTransition || 'dip-black'}
-            />
-          )}
+          <AbsoluteFill style={{ backgroundColor: '#000000' }}>
+            {config.outroMode === 'custom-video' && config.outroVideoPath ? (
+              <IntroSequence
+                videoPath={config.outroVideoPath}
+                durationInFrames={outroDurationInFrames}
+                muted={config.outroMuted === true}
+                transition={config.outroTransition || 'dip-black'}
+              />
+            ) : (
+              <ProgrammaticOutro
+                config={config}
+                durationInFrames={outroDurationInFrames}
+                transition={config.outroTransition || 'dip-black'}
+              />
+            )}
+          </AbsoluteFill>
         </Sequence>
       )}
     </AbsoluteFill>

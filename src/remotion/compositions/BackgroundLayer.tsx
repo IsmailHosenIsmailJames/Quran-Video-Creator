@@ -1,7 +1,8 @@
 import React from 'react';
-import { AbsoluteFill, interpolate, useCurrentFrame, OffthreadVideo, Img, Sequence } from 'remotion';
-import { BackgroundClip, TransitionType } from '../../shared/types';
+import { AbsoluteFill, interpolate, useCurrentFrame, OffthreadVideo, Img, Sequence, Loop } from 'remotion';
+import { BackgroundClip, ColorGradePresetId, TransitionType } from '../../shared/types';
 import { getMediaUrl } from '../../shared/media-url';
+import { getColorGradePreset } from '../../shared/visual-effects-utils';
 
 interface BackgroundLayerProps {
   type: 'video' | 'image' | 'preset';
@@ -14,6 +15,9 @@ interface BackgroundLayerProps {
   fps?: number;
   recitationVideoPath?: string;
   recitationVideoStartFromFrame?: number;
+  colorGrade?: ColorGradePresetId;
+  backgroundBlur?: number;
+  backgroundFilmGrain?: number;
 }
 
 interface ClipItemProps {
@@ -22,6 +26,8 @@ interface ClipItemProps {
   isFirst: boolean;
   fps: number;
   globalKenBurns: boolean;
+  baseCssFilter: string;
+  blurPx: number;
 }
 
 const ClipItem: React.FC<ClipItemProps> = ({
@@ -30,6 +36,8 @@ const ClipItem: React.FC<ClipItemProps> = ({
   isFirst,
   fps,
   globalKenBurns,
+  baseCssFilter,
+  blurPx,
 }) => {
   const frame = useCurrentFrame();
   const mediaSrc = getMediaUrl(clip.source);
@@ -57,15 +65,17 @@ const ClipItem: React.FC<ClipItemProps> = ({
   // Calculate transition styling
   let opacity = 1;
   let transform = '';
-  let filter = 'brightness(0.9) contrast(1.05) saturate(0.92)';
+  const clampedBlur = Math.max(0, Math.min(14, blurPx || 0));
+  const blurEdgeScale = clampedBlur > 0.2 ? 1 + clampedBlur * 0.008 : 1.0;
+  let filter = baseCssFilter + (clampedBlur > 0.2 ? ` blur(${clampedBlur.toFixed(1)}px)` : '');
 
   // Ken Burns subtle zoom for images
   const shouldKenBurns = clip.kenBurns !== undefined ? clip.kenBurns : globalKenBurns;
   const kbScale = (!isVideo && shouldKenBurns)
     ? interpolate(frame, [0, Math.max(1, durationInFrames)], [1.0, 1.08], {
         extrapolateRight: 'clamp',
-      })
-    : 1.0;
+      }) * blurEdgeScale
+    : blurEdgeScale;
 
   switch (transition) {
     case 'zoom-fade': {
@@ -110,11 +120,14 @@ const ClipItem: React.FC<ClipItemProps> = ({
 
   // Deterministic playback rate calculated purely from clip props
   const naturalDuration = clip.sourceDurationSeconds;
+  const isLoop = Boolean(isVideo && clip.loopVideo);
 
   // Calculate playback rate:
-  // If autoFitSpeed is enabled (default true) and slotDurationSeconds > available source duration,
+  // If loopVideo is enabled, play at `speed` and loop seamlessly across the slot.
+  // Otherwise, if autoFitSpeed is enabled (default true) and slotDurationSeconds > available source duration,
   // slow down the video so it stretches across the entire slot without repeating.
   let effectivePlaybackRate = clip.speed && clip.speed > 0 ? clip.speed : 1.0;
+  let loopFrames: number | undefined = undefined;
 
   if (isVideo) {
     const trimStart = clip.trimStartSeconds || 0;
@@ -128,15 +141,40 @@ const ClipItem: React.FC<ClipItemProps> = ({
       availableSource = Math.max(0.1, availableSource);
     }
 
-    const shouldAutoFit = clip.autoFitSpeed !== false;
+    if (isLoop) {
+      effectivePlaybackRate = clip.speed && clip.speed > 0 ? clip.speed : 1.0;
+      if (availableSource !== undefined) {
+        loopFrames = Math.max(1, Math.round((availableSource / effectivePlaybackRate) * fps));
+      }
+    } else {
+      const shouldAutoFit = clip.autoFitSpeed !== false;
 
-    if (shouldAutoFit && availableSource !== undefined && slotDurationSeconds > availableSource) {
-      // Calculate slow down rate: source duration / slot duration
-      effectivePlaybackRate = Math.max(0.05, Math.min(1.0, availableSource / slotDurationSeconds));
-    } else if (clip.speed && clip.speed > 0) {
-      effectivePlaybackRate = clip.speed;
+      if (shouldAutoFit && availableSource !== undefined && slotDurationSeconds > availableSource) {
+        // Calculate slow down rate: source duration / slot duration
+        effectivePlaybackRate = Math.max(0.05, Math.min(1.0, availableSource / slotDurationSeconds));
+      } else if (clip.speed && clip.speed > 0) {
+        effectivePlaybackRate = clip.speed;
+      }
     }
   }
+
+  const videoElement = (
+    <OffthreadVideo
+      src={mediaSrc}
+      startFrom={startFromFrame}
+      playbackRate={effectivePlaybackRate}
+      pauseWhenBuffering
+      muted
+      toneMapped={false}
+      transparent={false}
+      style={{
+        width: '100%',
+        height: '100%',
+        objectFit: 'cover',
+        objectPosition: 'center center',
+      }}
+    />
+  );
 
   return (
     <div
@@ -154,21 +192,11 @@ const ClipItem: React.FC<ClipItemProps> = ({
     >
       {mediaSrc ? (
         isVideo ? (
-          <OffthreadVideo
-            src={mediaSrc}
-            startFrom={startFromFrame}
-            playbackRate={effectivePlaybackRate}
-            pauseWhenBuffering
-            muted
-            toneMapped={false}
-            transparent={false}
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-              objectPosition: 'center center',
-            }}
-          />
+          isLoop && loopFrames && loopFrames < durationInFrames ? (
+            <Loop durationInFrames={loopFrames}>{videoElement}</Loop>
+          ) : (
+            videoElement
+          )
         ) : (
           <Img
             src={mediaSrc}
@@ -203,7 +231,16 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
   fps = 30,
   recitationVideoPath,
   recitationVideoStartFromFrame = 0,
+  colorGrade = 'natural',
+  backgroundBlur = 0,
+  backgroundFilmGrain = 0,
 }) => {
+  const gradePreset = getColorGradePreset(colorGrade);
+  const clampedBlur = Math.max(0, Math.min(14, backgroundBlur || 0));
+  const clampedGrain = Math.max(0, Math.min(10, backgroundFilmGrain || 0));
+  const recitationCssFilter =
+    gradePreset.cssFilter + (clampedBlur > 0.2 ? ` blur(${clampedBlur.toFixed(1)}px)` : '');
+  const recitationBlurScale = clampedBlur > 0.2 ? 1 + clampedBlur * 0.008 : 1.0;
   const activeClips = clips && clips.length > 0 ? clips : null;
 
   // Calculate mathematically robust proportional frame distribution for multi-media clips
@@ -288,6 +325,8 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
               height: '100%',
               objectFit: 'cover',
               objectPosition: 'center center',
+              filter: recitationCssFilter,
+              transform: recitationBlurScale > 1.0 ? `scale(${recitationBlurScale})` : undefined,
             }}
           />
         ) : clipSequences.length > 0 ? (
@@ -303,6 +342,8 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
                 isFirst={index === 0}
                 fps={fps}
                 globalKenBurns={kenBurnsEffect}
+                baseCssFilter={gradePreset.cssFilter}
+                blurPx={clampedBlur}
               />
             </Sequence>
           ))
@@ -327,9 +368,35 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
             isFirst={true}
             fps={fps}
             globalKenBurns={kenBurnsEffect}
+            baseCssFilter={gradePreset.cssFilter}
+            blurPx={clampedBlur}
           />
         )}
       </div>
+
+      {/* Color Grade Mood Tint */}
+      {gradePreset.cssTintRgba && (
+        <AbsoluteFill
+          style={{
+            backgroundColor: gradePreset.cssTintRgba,
+            width: '100%',
+            height: '100%',
+          }}
+        />
+      )}
+
+      {/* Subtle Cinema Film Grain */}
+      {clampedGrain > 0.2 && (
+        <AbsoluteFill
+          style={{
+            opacity: Math.min(0.18, clampedGrain * 0.015),
+            mixBlendMode: 'overlay',
+            backgroundImage:
+              "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E\")",
+            backgroundRepeat: 'repeat',
+          }}
+        />
+      )}
 
       {/* Dark Dimming Overlay */}
       <AbsoluteFill

@@ -253,6 +253,7 @@ export interface BackgroundClip {
   durationRatio: number; // Proportional ratio (kept in sync with percentage)
   speed: number;
   autoFitSpeed?: boolean; // When true (default: true for video), slows down video to reach from start to end without repeating
+  loopVideo?: boolean; // When true, video repeats seamlessly at `speed` across its slot instead of slowing down; overrides autoFitSpeed
   sourceDurationSeconds?: number; // Probed natural duration of source video file (in seconds)
   trimStartSeconds: number;
   trimEndSeconds?: number;
@@ -265,8 +266,22 @@ export type ScriptBlockType = 'arabic' | 'primary' | 'secondary';
 
 export type VerticalAlignmentType = 'middle' | 'top' | 'bottom' | 'split';
 
-export type TextAnimationIn = 'float-up' | 'fade' | 'blur-fade' | 'scale-up' | 'none';
+export type TextAnimationIn = 'float-up' | 'fade' | 'blur-fade' | 'scale-up' | 'rtl-ink-reveal' | 'none';
 export type TextAnimationOut = 'fade' | 'float-up' | 'float-down' | 'blur-fade' | 'scale-down' | 'none';
+
+export type ColorGradePresetId =
+  | 'natural'
+  | 'midnight-tahajjud'
+  | 'madinah-gold'
+  | 'fajr-mist'
+  | 'desert-parchment'
+  | 'sacred-noir';
+
+export type BackgroundGradientScrim = 'none' | 'center-band' | 'bottom-fade' | 'top-bottom';
+
+export type MushafFrameStyle = 'none' | 'hairline-divider' | 'corner-arabesque' | 'illuminated-arch';
+
+export type AudioReverbPreset = 'none' | 'studio-soft' | 'masjid-gentle';
 
 export interface AyahFontOverride {
   arabicFontSize?: number;
@@ -325,7 +340,7 @@ export type WaveformType =
   | 'minimal-line-pulse';
 
 export type AyahEndMarkerStyle = 'ornate' | 'plain' | 'hidden';
-export type ArabicHighlightStyle = 'glow' | 'tint' | 'focus-dim' | 'underline';
+export type ArabicHighlightStyle = 'glow' | 'tint' | 'focus-dim' | 'underline' | 'gold-leaf';
 export type ArabicShadowStrength = 'soft' | 'crisp' | 'deep';
 export type ExportQualityPreset = 'fast' | 'balanced' | 'master';
 
@@ -376,6 +391,8 @@ export interface VideoTemplateConfig {
   arabicShadowStrength?: ArabicShadowStrength;
   arabicTextScrim?: number;               // 0.0 to 0.6 localized contrast scrim
   ayahEndMarkerStyle?: AyahEndMarkerStyle;
+  enableRecitedWordTrail?: boolean;       // 3-state flow: Upcoming (70%) -> Active (100%) -> Recited (94%)
+  mushafFrameStyle?: MushafFrameStyle;    // Dignified Mushaf framing / ornamental divider
 
   // Per-Ayah Custom Font Size Overrides (Key: `${surah}:${ayah}`)
   ayahFontOverrides?: Record<string, AyahFontOverride>;
@@ -426,6 +443,12 @@ export interface VideoTemplateConfig {
   overlayOpacity: number;       // 0.2 to 0.85
   vignetteIntensity: number;    // 0.0 to 1.0
   kenBurnsEffect: boolean;
+  backgroundColorGrade?: ColorGradePresetId;
+  backgroundBlur?: number;                // 0 to 14px depth-of-field background blur
+  backgroundFilmGrain?: number;           // 0 to 10 subtle cinema grain
+  backgroundGradientScrim?: BackgroundGradientScrim;
+  enableLetterbox?: boolean;
+  geometricWatermarkOpacity?: number;     // 0.0 to 0.15 subtle static Islamic geometric pattern
   recitationVideoPath?: string;
   useRecitationVideoAsBackground?: boolean;
   useRecitationVideoAudio?: boolean;
@@ -436,6 +459,10 @@ export interface VideoTemplateConfig {
   reciterIndex: number;
   recitationSpeed: number;      // 0.75x to 1.25x (default 1.0)
   recitationAudioMode?: 'cdn-per-ayah' | 'full-surah-file';
+  audioLoudnessNorm?: boolean;            // -14 LUFS broadcast loudness normalization
+  audioVoiceWarmth?: boolean;             // Gentle high-pass + studio voice warmth EQ
+  audioReverbPreset?: AudioReverbPreset;
+  audioFadeOutSeconds?: number;           // 0 to 4s graceful end fade-out
   customAudioPath?: string;
   customAudioDurationSeconds?: number;
   customAudioFileName?: string;
@@ -514,6 +541,22 @@ export interface VideoTemplateConfig {
   customExportFileName?: string;
 }
 
+export interface HardwareEncoderInfo {
+  ffmpegPath: string;
+  isSystemFfmpeg: boolean;
+  encoder: 'h264_nvenc' | 'h264_vaapi' | 'h264_amf' | 'h264_qsv' | 'h264_videotoolbox' | 'libx264';
+  displayName: string;
+  vendor: 'amd' | 'nvidia' | 'intel' | 'apple' | 'cpu';
+  isHardware: boolean;
+  vaapiDevice?: string;
+  hwDecodeAccel?: 'vaapi' | 'cuda' | 'd3d11va' | 'qsv' | 'videotoolbox' | null;
+  vramMB: number | null;
+  recommendedConcurrency: number;
+  recommended4kConcurrency: number;
+  chromiumGl: 'angle' | null;
+  supportsHybridCompositor: boolean;
+}
+
 export type QuranVideoCompositionProps = {
   config: VideoTemplateConfig;
   ayahs: AyahSequenceData[];
@@ -521,6 +564,7 @@ export type QuranVideoCompositionProps = {
   reciterInfo?: ReciterInfo;
   mediaServerPort?: number;
   fullAudioWaveformEnvelope?: AudioWaveformEnvelope;
+  renderBackground?: boolean;
   [key: string]: unknown;
 };
 

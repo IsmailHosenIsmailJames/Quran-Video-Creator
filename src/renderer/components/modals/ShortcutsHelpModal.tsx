@@ -1,9 +1,15 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useStudioStore } from '../../store/studio-store';
-import { X, Keyboard, Sparkles, Command } from 'lucide-react';
+import { X, Keyboard } from 'lucide-react';
 
 export const ShortcutsHelpModal: React.FC = () => {
-  const { isHelpModalOpen, setHelpModalOpen } = useStudioStore();
+  const { isHelpModalOpen, setHelpModalOpen } = useStudioStore(
+    useShallow((s) => ({
+      isHelpModalOpen: s.isHelpModalOpen,
+      setHelpModalOpen: s.setHelpModalOpen,
+    }))
+  );
 
   if (!isHelpModalOpen) return null;
 

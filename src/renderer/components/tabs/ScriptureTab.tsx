@@ -1,4 +1,5 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useStudioStore } from '../../store/studio-store';
 import { VerseSelector } from '../VerseSelector';
 import { AccordionSection } from '../common/AccordionSection';
@@ -22,7 +23,16 @@ export const ScriptureTab: React.FC = () => {
     customTimestampPath,
     searchFilterQuery,
     setActiveTab,
-  } = useStudioStore();
+  } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      reciters: s.reciters,
+      customTimestamp: s.customTimestamp,
+      customTimestampPath: s.customTimestampPath,
+      searchFilterQuery: s.searchFilterQuery,
+      setActiveTab: s.setActiveTab,
+    }))
+  );
 
   const currentReciter = reciters[config.reciterIndex];
   const isSalat = isSalatJammatManifest(customTimestamp);

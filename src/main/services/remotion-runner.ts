@@ -1,12 +1,39 @@
 import path from 'path';
 import fs from 'fs';
+import { spawn } from 'child_process';
 import { bundle } from '@remotion/bundler';
-import { renderMedia, selectComposition, ensureBrowser, RenderInternals } from '@remotion/renderer';
+import {
+  renderMedia,
+  renderFrames,
+  openBrowser,
+  selectComposition,
+  ensureBrowser,
+  makeCancelSignal,
+  RenderInternals,
+} from '@remotion/renderer';
 import { BrowserWindow, app } from 'electron';
-import { VideoTemplateConfig, AyahSequenceData, QuranVideoCompositionProps } from '../../shared/types';
+import {
+  VideoTemplateConfig,
+  AyahSequenceData,
+  QuranVideoCompositionProps,
+  HardwareEncoderInfo,
+  BackgroundClip,
+} from '../../shared/types';
 import { localMediaServer } from './local-media-server';
 import { recitationService } from './recitation-service';
 import { renderSessionManager } from './render-session-manager';
+import { hwAccelService } from './hw-accel-service';
+import {
+  backgroundMediaOptimizer,
+  BackgroundProxyEntry,
+  ComputedClipSequence,
+} from './background-media-optimizer';
+import {
+  checkForegroundDedupEligibility,
+  planChunkForegroundFrames,
+  ChunkFrameDedupPlan,
+} from '../../shared/foreground-frame-planner';
+import { buildAudioMasteringFilters } from '../../shared/visual-effects-utils';
 
 class RemotionRunnerService {
   private activeJobs = new Map<string, { cancel: () => void }>();
@@ -266,6 +293,9 @@ class RemotionRunnerService {
     binariesDirectory,
     cleanMediaFilePath,
     cancelSignal,
+    systemFfmpegPath,
+    isSystemFfmpeg,
+    isCancelled,
   }: {
     config: VideoTemplateConfig;
     ayahs: AyahSequenceData[];
@@ -274,6 +304,9 @@ class RemotionRunnerService {
     binariesDirectory?: string | null;
     cleanMediaFilePath: (p?: string | null) => string;
     cancelSignal?: any;
+    systemFfmpegPath?: string | null;
+    isSystemFfmpeg?: boolean;
+    isCancelled?: () => boolean;
   }): Promise<boolean> {
     const fps = config.fps || 30;
     const isIntroActive = Boolean(
@@ -466,6 +499,15 @@ class RemotionRunnerService {
     if (timedClips.length === 0) return false;
 
     const ffmpegArgs: string[] = ['-hide_banner', '-y'];
+    const masteringFilters = buildAudioMasteringFilters(
+      config,
+      totalDurationSeconds,
+      Boolean(isSystemFfmpeg)
+    );
+    const masteringSuffix =
+      masteringFilters.length > 0
+        ? `,atrim=0:${totalDurationSeconds.toFixed(4)},asetpts=PTS-STARTPTS,${masteringFilters.join(',')}`
+        : '';
 
     if (timedClips.length === 1 && !timedClips[0].durationSec) {
       const clip = timedClips[0];
@@ -478,6 +520,9 @@ class RemotionRunnerService {
       filters.push(...buildAtempoChain(clip.playbackRate));
       if (clip.delayMs > 0) filters.push(`adelay=${clip.delayMs}:all=1`);
       filters.push('apad');
+      if (masteringFilters.length > 0) {
+        filters.push(`atrim=0:${totalDurationSeconds.toFixed(4)}`, 'asetpts=PTS-STARTPTS', ...masteringFilters);
+      }
       ffmpegArgs.push('-af', filters.join(','));
     } else {
       const filterChains: string[] = [];
@@ -505,8 +550,8 @@ class RemotionRunnerService {
 
       const combineOp =
         mixLabels.length === 1
-          ? `${mixLabels[0]}apad[outa]`
-          : `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=0:normalize=0,apad[outa]`;
+          ? `${mixLabels[0]}apad${masteringSuffix}[outa]`
+          : `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=0:normalize=0,apad${masteringSuffix}[outa]`;
       filterChains.push(combineOp);
       ffmpegArgs.push('-filter_complex', filterChains.join(';'), '-map', '[outa]');
     }
@@ -529,17 +574,40 @@ class RemotionRunnerService {
     );
 
     console.log(
-      `[RemotionRunner] Executing native FFmpeg master audio fast-path: clips=${timedClips.length}, mode=${isFullAudioMode ? 'full' : 'cdn'}, speed=${speed}, totalDuration=${totalDurationSeconds}s`
+      `[RemotionRunner] Executing native FFmpeg master audio fast-path: clips=${timedClips.length}, mode=${isFullAudioMode ? 'full' : 'cdn'}, speed=${speed}, totalDuration=${totalDurationSeconds}s, mastering=${masteringFilters.length}`
     );
 
-    await RenderInternals.callFf({
-      args: ffmpegArgs,
-      bin: 'ffmpeg',
-      indent: false,
-      logLevel: 'info',
-      binariesDirectory: binariesDirectory ?? null,
-      cancelSignal,
-    });
+    if (systemFfmpegPath) {
+      await new Promise<void>((resolve, reject) => {
+        const audioProc = spawn(systemFfmpegPath, ffmpegArgs, {
+          stdio: ['ignore', 'ignore', 'pipe'],
+          windowsHide: true,
+        });
+        let errText = '';
+        audioProc.stderr?.on('data', (d) => {
+          if (errText.length < 8192) errText += d.toString();
+        });
+        cancelSignal?.(() => {
+          try {
+            audioProc.kill('SIGKILL');
+          } catch {}
+        });
+        audioProc.on('error', reject);
+        audioProc.on('close', (code) => {
+          if (isCancelled?.() || code === 0) resolve();
+          else reject(new Error(`Master audio FFmpeg failed (code ${code}): ${errText.trim()}`));
+        });
+      });
+    } else {
+      await RenderInternals.callFf({
+        args: ffmpegArgs,
+        bin: 'ffmpeg',
+        indent: false,
+        logLevel: 'info',
+        binariesDirectory: binariesDirectory ?? null,
+        cancelSignal,
+      });
+    }
 
     if (fs.existsSync(audioOutputPath) && fs.statSync(audioOutputPath).size > 512) {
       console.log(`[RemotionRunner] Master audio fast-path completed successfully: ${audioOutputPath}`);
@@ -547,6 +615,373 @@ class RemotionRunnerService {
     }
 
     return false;
+  }
+
+  private async renderChunkWithSystemFfmpeg({
+    hwInfo,
+    config,
+    ayahs,
+    totalDurationInFrames,
+    composition,
+    bundleLocation,
+    sharedBrowser,
+    inputProps,
+    chunk,
+    concurrency,
+    offthreadVideoThreads,
+    chromiumOptions,
+    binariesDirectory,
+    cancelSignal,
+    isCancelled,
+    forceSoftware,
+    hybridContext,
+    chunkVideoPath,
+    onFrameProgress,
+  }: {
+    hwInfo: HardwareEncoderInfo;
+    config: VideoTemplateConfig;
+    ayahs: AyahSequenceData[];
+    totalDurationInFrames: number;
+    composition: any;
+    bundleLocation: string;
+    sharedBrowser: any;
+    inputProps: QuranVideoCompositionProps;
+    chunk: { startFrame: number; endFrame: number; durationInFrames: number };
+    concurrency: number;
+    offthreadVideoThreads: number;
+    chromiumOptions: {
+      enableMultiProcessOnLinux: boolean;
+      disableWebSecurity: boolean;
+      gl: 'angle' | null;
+    };
+    binariesDirectory?: string;
+    cancelSignal: any;
+    isCancelled: () => boolean;
+    forceSoftware: boolean;
+    hybridContext: {
+      mode: 'recitation-video' | 'single-loop' | 'multi-clip';
+      scriptureStartFrame: number;
+      outroStartFrame: number;
+      hasPrecedingFadeIn: boolean;
+      width: number;
+      height: number;
+      recitationVideoPath?: string;
+      recitationStartFromFrame: number;
+      sequences: ComputedClipSequence[];
+      proxyMap: Map<string, BackgroundProxyEntry>;
+      clipToCacheKey: Map<number, string>;
+    } | null;
+    chunkVideoPath: string;
+    onFrameProgress: (renderedFrames: number, elapsedMs: number) => void;
+  }): Promise<{ encoderUsed: string; isHardware: boolean }> {
+    const fps = config.fps || 30;
+    const exportQuality = config.exportQuality || 'balanced';
+    const enc = hwAccelService.buildVideoEncodeArgs(hwInfo, {
+      resolution: config.resolution || '1080p',
+      exportQuality,
+      useHardwareEncoder: config.useHardwareEncoder !== false,
+      fps,
+      forceSoftware,
+    });
+
+    const chunkDurationFrames = Math.max(1, chunk.endFrame - chunk.startFrame + 1);
+    const ffmpegArgs: string[] = ['-hide_banner', '-loglevel', 'error', '-y', ...enc.preInputArgs];
+
+    if (hybridContext) {
+      const bgSpec = backgroundMediaOptimizer.buildChunkBackgroundSpec({
+        chunkStartFrame: chunk.startFrame,
+        chunkEndFrame: chunk.endFrame,
+        scriptureStartFrame: hybridContext.scriptureStartFrame,
+        outroStartFrame: hybridContext.outroStartFrame,
+        hasPrecedingFadeIn: hybridContext.hasPrecedingFadeIn,
+        width: hybridContext.width,
+        height: hybridContext.height,
+        fps,
+        mode: hybridContext.mode,
+        recitationVideoPath: hybridContext.recitationVideoPath,
+        recitationStartFromFrame: hybridContext.recitationStartFromFrame,
+        sequences: hybridContext.sequences,
+        proxyMap: hybridContext.proxyMap,
+        clipToCacheKey: hybridContext.clipToCacheKey,
+        overlayOpacity: config.overlayOpacity ?? 0.45,
+        vignetteIntensity: config.vignetteIntensity ?? 0.85,
+        colorGrade: config.backgroundColorGrade || 'natural',
+        backgroundBlur: config.backgroundBlur ?? 0,
+        backgroundFilmGrain: config.backgroundFilmGrain ?? 0,
+      });
+
+      ffmpegArgs.push(
+        ...bgSpec.inputArgs,
+        '-framerate',
+        String(fps),
+        '-f',
+        'image2pipe',
+        '-vcodec',
+        'png',
+        '-i',
+        'pipe:0',
+        '-filter_complex',
+        `${bgSpec.filterPrefix};[${bgSpec.bgOutputLabel}][${bgSpec.foregroundInputIndex}:v]overlay=0:0:shortest=1:format=auto,${enc.vfSuffix}[outv]`,
+        '-map',
+        '[outv]'
+      );
+    } else {
+      ffmpegArgs.push(
+        '-framerate',
+        String(fps),
+        '-f',
+        'image2pipe',
+        '-vcodec',
+        'mjpeg',
+        '-i',
+        'pipe:0',
+        '-vf',
+        enc.vfSuffix
+      );
+    }
+
+    ffmpegArgs.push(
+      '-an',
+      '-frames:v',
+      String(chunkDurationFrames),
+      ...enc.codecArgs,
+      chunkVideoPath
+    );
+
+    const ffProc = spawn(hwInfo.ffmpegPath, ffmpegArgs, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    let stderrBuf = '';
+    ffProc.stderr?.on('data', (d) => {
+      if (stderrBuf.length < 16384) {
+        stderrBuf += d.toString();
+      }
+    });
+
+    let ffmpegClosed = false;
+    let pipeError: Error | null = null;
+    const backpressureWaiters: Array<() => void> = [];
+    const notifyWaiters = () => {
+      while (backpressureWaiters.length > 0) {
+        const w = backpressureWaiters.shift();
+        w?.();
+      }
+    };
+
+    ffProc.stdin?.on('error', (err: any) => {
+      if (err?.code !== 'EPIPE') {
+        pipeError = err instanceof Error ? err : new Error(String(err));
+      }
+      ffmpegClosed = true;
+      notifyWaiters();
+    });
+
+    const ffExitPromise = new Promise<void>((resolve, reject) => {
+      ffProc.on('error', (err) => {
+        ffmpegClosed = true;
+        pipeError = err;
+        notifyWaiters();
+        reject(err);
+      });
+      ffProc.on('close', (code, signal) => {
+        ffmpegClosed = true;
+        notifyWaiters();
+        if (isCancelled()) {
+          resolve();
+        } else if (code === 0) {
+          resolve();
+        } else {
+          reject(
+            new Error(
+              `FFmpeg (${enc.encoderUsed}) exited with code ${code}${signal ? ` (${signal})` : ''}: ${stderrBuf.trim() || 'unknown error'}`
+            )
+          );
+        }
+      });
+    });
+
+    cancelSignal(() => {
+      ffmpegClosed = true;
+      try {
+        ffProc.kill('SIGKILL');
+      } catch {}
+      notifyWaiters();
+    });
+
+    const dedupEligibility = checkForegroundDedupEligibility(config, Boolean(hybridContext));
+    let dedupPlan: ChunkFrameDedupPlan | null = null;
+    if (dedupEligibility.eligible) {
+      const candidatePlan = planChunkForegroundFrames({
+        config,
+        ayahs,
+        totalDurationInFrames,
+        chunkStartFrame: chunk.startFrame,
+        chunkEndFrame: chunk.endFrame,
+        isHybridVideoBackground: Boolean(hybridContext),
+      });
+      if (candidatePlan.uniqueFrames.length < chunkDurationFrames) {
+        dedupPlan = candidatePlan;
+        console.log(
+          `[RemotionRunner] Foreground frame dedup: rendering ${dedupPlan.uniqueFrames.length}/${chunkDurationFrames} frames (${dedupPlan.savingsPercent}% skipped) for frames ${chunk.startFrame}–${chunk.endFrame}`
+        );
+      }
+    }
+
+    const useDedup = Boolean(dedupPlan);
+    const pendingFrames = new Map<number, Buffer>();
+    const refCounts = dedupPlan ? new Map<number, number>(dedupPlan.runLengths) : null;
+    let nextExpectedFrame = chunk.startFrame;
+    let flushActive: Promise<void> | null = null;
+
+    const writeBuffer = async (buf: Buffer): Promise<void> => {
+      if (ffmpegClosed || pipeError || !ffProc.stdin || ffProc.stdin.destroyed) {
+        throw pipeError || new Error('FFmpeg stdin closed unexpectedly');
+      }
+      const canContinue = ffProc.stdin.write(buf);
+      if (!canContinue) {
+        await new Promise<void>((resolve) => {
+          const onDone = () => {
+            ffProc.stdin?.removeListener('drain', onDone);
+            ffProc.stdin?.removeListener('close', onDone);
+            resolve();
+          };
+          ffProc.stdin?.once('drain', onDone);
+          ffProc.stdin?.once('close', onDone);
+          if (ffmpegClosed) onDone();
+        });
+      }
+    };
+
+    const hasMoreToFlush = (): boolean => {
+      if (nextExpectedFrame > chunk.endFrame) return false;
+      if (dedupPlan) {
+        const srcFrame = dedupPlan.frameToSource[nextExpectedFrame - chunk.startFrame];
+        return pendingFrames.has(srcFrame);
+      }
+      return pendingFrames.has(nextExpectedFrame);
+    };
+
+    const chunkStartTime = Date.now();
+
+    const triggerFlush = (): Promise<void> => {
+      if (flushActive) return flushActive;
+      flushActive = (async () => {
+        try {
+          if (dedupPlan && refCounts) {
+            let flushedAny = false;
+            while (
+              nextExpectedFrame <= chunk.endFrame &&
+              !ffmpegClosed &&
+              !pipeError &&
+              !isCancelled()
+            ) {
+              const srcFrame = dedupPlan.frameToSource[nextExpectedFrame - chunk.startFrame];
+              const buf = pendingFrames.get(srcFrame);
+              if (!buf) break;
+              const remaining = (refCounts.get(srcFrame) || 1) - 1;
+              if (remaining <= 0) {
+                pendingFrames.delete(srcFrame);
+                refCounts.delete(srcFrame);
+              } else {
+                refCounts.set(srcFrame, remaining);
+              }
+              nextExpectedFrame++;
+              flushedAny = true;
+              notifyWaiters();
+              await writeBuffer(buf);
+            }
+            if (flushedAny && !isCancelled()) {
+              onFrameProgress(nextExpectedFrame - chunk.startFrame, Date.now() - chunkStartTime);
+            }
+          } else {
+            while (
+              pendingFrames.has(nextExpectedFrame) &&
+              !ffmpegClosed &&
+              !pipeError &&
+              !isCancelled()
+            ) {
+              const buf = pendingFrames.get(nextExpectedFrame)!;
+              pendingFrames.delete(nextExpectedFrame);
+              nextExpectedFrame++;
+              notifyWaiters();
+              await writeBuffer(buf);
+            }
+          }
+        } finally {
+          flushActive = null;
+          if (hasMoreToFlush() && !ffmpegClosed && !pipeError && !isCancelled()) {
+            void triggerFlush();
+          }
+        }
+      })();
+      return flushActive;
+    };
+
+    const effectiveInputProps: QuranVideoCompositionProps = hybridContext
+      ? { ...inputProps, renderBackground: false }
+      : inputProps;
+
+    try {
+      await renderFrames({
+        composition,
+        serveUrl: bundleLocation,
+        outputDir: null,
+        ...(dedupPlan
+          ? { frames: dedupPlan.uniqueFrames }
+          : { frameRange: [chunk.startFrame, chunk.endFrame] as [number, number] }),
+        inputProps: effectiveInputProps as unknown as Record<string, unknown>,
+        ...(hybridContext
+          ? { imageFormat: 'png' as const }
+          : {
+              imageFormat: 'jpeg' as const,
+              jpegQuality: exportQuality === 'master' ? 98 : 92,
+            }),
+        concurrency,
+        offthreadVideoThreads,
+        puppeteerInstance: sharedBrowser,
+        chromiumOptions,
+        binariesDirectory,
+        cancelSignal,
+        muted: true,
+        onStart: () => {},
+        onFrameUpdate: (framesRendered) => {
+          if (isCancelled() || useDedup) return;
+          onFrameProgress(framesRendered, Date.now() - chunkStartTime);
+        },
+        onFrameBuffer: async (buffer, frame) => {
+          if (isCancelled() || ffmpegClosed || pipeError) return;
+          pendingFrames.set(frame, buffer);
+          const fl = triggerFlush();
+          if (pendingFrames.size >= Math.max(4, concurrency * 2) && !ffmpegClosed && !pipeError) {
+            await Promise.race([
+              fl,
+              new Promise<void>((resolve) => {
+                backpressureWaiters.push(resolve);
+              }),
+            ]);
+          }
+        },
+      });
+
+      while (hasMoreToFlush() && !ffmpegClosed && !pipeError && !isCancelled()) {
+        await triggerFlush();
+      }
+    } catch (renderErr) {
+      ffmpegClosed = true;
+      try {
+        ffProc.kill('SIGKILL');
+      } catch {}
+      throw renderErr;
+    }
+
+    try {
+      ffProc.stdin?.end();
+    } catch {}
+
+    await ffExitPromise;
+    return { encoderUsed: enc.encoderUsed, isHardware: enc.isHardware };
   }
 
   public async renderVideo(
@@ -565,7 +1000,7 @@ class RemotionRunnerService {
       message: 'Initializing render session and checkpoint engine...',
     });
 
-    const { cancelSignal, cancel } = require('@remotion/renderer').makeCancelSignal();
+    const { cancelSignal, cancel } = makeCancelSignal();
     let isCancelled = false;
 
     this.activeJobs.set(jobId, {
@@ -581,6 +1016,7 @@ class RemotionRunnerService {
 
     let currentSessionDir: string | null = null;
     let currentManifest: any = null;
+    let sharedBrowser: any = null;
 
     try {
       // 0. Initialize or restore session checkpoint
@@ -687,28 +1123,27 @@ class RemotionRunnerService {
       };
 
       // Guarantee every video clip has a deterministic pre-probed duration before rendering
-      const preparedClips = await Promise.all(
+      const rawClipsWithDuration: BackgroundClip[] = await Promise.all(
         (config.backgroundClips || []).map(async (clip) => {
           let duration = clip.sourceDurationSeconds;
-          const isVideo = clip.type === 'video' || /\.(mp4|webm|mov|mkv)(\?.*)?$/i.test(clip.source);
+          const isVideo = clip.type === 'video' || /\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i.test(clip.source);
           if (isVideo && (!duration || duration <= 0)) {
             duration = await probeDuration(clip.source);
           }
           return {
             ...clip,
             sourceDurationSeconds: duration,
-            source: localMediaServer.getMediaUrl(clip.source),
           };
         })
       );
 
-      if (preparedClips.length === 0 && config.backgroundPath) {
-        const isVideo = config.backgroundType === 'video' || /\.(mp4|webm|mov|mkv)(\?.*)?$/i.test(config.backgroundPath);
+      if (rawClipsWithDuration.length === 0 && config.backgroundPath) {
+        const isVideo = config.backgroundType === 'video' || /\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i.test(config.backgroundPath);
         const duration = isVideo ? await probeDuration(config.backgroundPath) : undefined;
-        preparedClips.push({
+        rawClipsWithDuration.push({
           id: 'single',
           type: config.backgroundType,
-          source: localMediaServer.getMediaUrl(config.backgroundPath),
+          source: config.backgroundPath,
           name: 'Single Background',
           percentage: 100,
           durationRatio: 1,
@@ -721,6 +1156,16 @@ class RemotionRunnerService {
           transitionDurationFrames: 0,
         });
       }
+
+      const preparedClips: BackgroundClip[] = rawClipsWithDuration.map((clip) => ({
+        ...clip,
+        source: localMediaServer.getMediaUrl(clip.source),
+      }));
+
+      const configWithProbedClips: VideoTemplateConfig = {
+        ...config,
+        backgroundClips: rawClipsWithDuration,
+      };
 
       // Sanitize logo path if present
       let sanitizedLogoPath: string | undefined = undefined;
@@ -925,9 +1370,10 @@ class RemotionRunnerService {
         fullAudioWaveformEnvelope: fullAudioWaveformEnvelope || undefined,
       };
 
-      // 1. Resolve browser and compositor binaries
+      // 1. Resolve browser, hardware encoder, and compositor binaries
       const browserExecutable = await this.resolveBrowserExecutable(jobId, mainWindow);
       const binariesDirectory = this.getBinariesDirectory();
+      const hwInfo = await hwAccelService.detectHardwareEncoder();
 
       if (isCancelled) {
         this.activeJobs.delete(jobId);
@@ -940,22 +1386,6 @@ class RemotionRunnerService {
         return;
       }
 
-      mainWindow.webContents.send('render:progress', {
-        jobId,
-        progress: 0.1,
-        status: 'rendering',
-        message: 'Preparing video composition...',
-      });
-
-      // 2. Select Composition
-      const composition = await selectComposition({
-        serveUrl: bundleLocation,
-        id: 'QuranVideo',
-        inputProps: inputProps as unknown as Record<string, unknown>,
-        browserExecutable,
-        binariesDirectory,
-      });
-
       const cpuCount = require('os').cpus().length || 4;
       const is4K = config.resolution === '4k';
       const is720p = config.resolution === '720p';
@@ -963,12 +1393,13 @@ class RemotionRunnerService {
       const preferHwEncoder =
         config.useHardwareEncoder !== false && exportQuality !== 'master';
 
-      // Maximize CPU utilization on multi-core processors
-      const concurrency = is4K
-        ? Math.max(2, Math.min(cpuCount, Math.max(2, cpuCount - 3)))
-        : Math.max(2, Math.min(cpuCount, Math.max(2, cpuCount - 2)));
-
-      const offthreadVideoThreads = Math.max(4, Math.min(8, Math.floor(cpuCount * 0.6)));
+      const concurrency = is4K ? hwInfo.recommended4kConcurrency : hwInfo.recommendedConcurrency;
+      const offthreadVideoThreads = Math.max(2, Math.min(6, Math.floor(cpuCount * 0.5)));
+      const chromiumOptions = {
+        enableMultiProcessOnLinux: true,
+        disableWebSecurity: true,
+        gl: hwInfo.chromiumGl,
+      };
 
       const x264Preset =
         exportQuality === 'fast'
@@ -1007,9 +1438,173 @@ class RemotionRunnerService {
         ? '8M'
         : '13M';
 
+      mainWindow.webContents.send('render:progress', {
+        jobId,
+        progress: 0.1,
+        status: 'rendering',
+        message: `Starting ${hwInfo.displayName} render engine (${concurrency} workers)...`,
+      });
+
+      // Open ONE persistent browser instance shared across selectComposition and all chunks
+      sharedBrowser = await openBrowser('chrome', {
+        browserExecutable,
+        chromiumOptions,
+      });
+
+      // 2. Select Composition
+      const composition = await selectComposition({
+        serveUrl: bundleLocation,
+        id: 'QuranVideo',
+        inputProps: inputProps as unknown as Record<string, unknown>,
+        puppeteerInstance: sharedBrowser,
+        binariesDirectory,
+      });
+
       console.log(
-        `[RemotionRunner] Configured render performance: cpuCount=${cpuCount}, concurrency=${concurrency}, offthreadVideoThreads=${offthreadVideoThreads}, quality=${exportQuality}, hw=${preferHwEncoder}, x264Preset=${x264Preset}, gl=${process.platform === 'darwin' ? 'angle' : 'default'}`
+        `[RemotionRunner] Configured render performance: cpuCount=${cpuCount}, concurrency=${concurrency}, offthreadVideoThreads=${offthreadVideoThreads}, quality=${exportQuality}, hw=${preferHwEncoder}, encoder=${hwInfo.encoder}, systemFfmpeg=${hwInfo.isSystemFfmpeg}, vramMB=${hwInfo.vramMB}, gl=${hwInfo.chromiumGl ?? 'default'}`
       );
+
+      // 2b. Prepare Hybrid Background Compositor & Deduplicated Proxy Cache if eligible
+      const hybridEligibility = backgroundMediaOptimizer.canUseHybridBackgroundCompositor(
+        configWithProbedClips,
+        cleanMediaFilePath,
+        hwInfo
+      );
+
+      let hybridContext: {
+        mode: 'recitation-video' | 'single-loop' | 'multi-clip';
+        scriptureStartFrame: number;
+        outroStartFrame: number;
+        hasPrecedingFadeIn: boolean;
+        width: number;
+        height: number;
+        recitationVideoPath?: string;
+        recitationStartFromFrame: number;
+        sequences: ComputedClipSequence[];
+        proxyMap: Map<string, BackgroundProxyEntry>;
+        clipToCacheKey: Map<number, string>;
+      } | null = null;
+
+      if (hybridEligibility.eligible && hybridEligibility.mode !== 'none') {
+        const fps = config.fps || 30;
+        const isIntroActive = Boolean(
+          config.enableIntroVideo &&
+            (config.introMode === 'custom-video' ? config.introVideoPath : true) &&
+            !(Boolean(config.skipIntroForShorts) && config.aspectRatio === '9:16')
+        );
+        const introDurationInFrames = isIntroActive
+          ? Math.max(1, Math.round((config.introVideoDurationSeconds || 4) * fps))
+          : 0;
+        const isTitleCardActive = Boolean(
+          config.enableSurahTitleCard &&
+            !(Boolean(config.skipTitleCardForShorts) && config.aspectRatio === '9:16')
+        );
+        const titleCardDurationInFrames = isTitleCardActive
+          ? Math.max(1, Math.round((config.titleCardDurationSeconds || 3.5) * fps))
+          : 0;
+        const isOutroActive = Boolean(
+          config.enableOutroVideo &&
+            (config.outroMode === 'custom-video' ? config.outroVideoPath : true) &&
+            !(Boolean(config.skipOutroForShorts) && config.aspectRatio === '9:16')
+        );
+        const outroDurationInFrames = isOutroActive
+          ? Math.max(1, Math.round((config.outroVideoDurationSeconds || 4.5) * fps))
+          : 0;
+
+        const scriptureStartFrame = introDurationInFrames + titleCardDurationInFrames;
+        const nonScriptureFrames = introDurationInFrames + titleCardDurationInFrames + outroDurationInFrames;
+        const scriptureDurationInFrames = Math.max(1, totalDurationInFrames - nonScriptureFrames);
+        const outroStartFrame = scriptureStartFrame + scriptureDurationInFrames;
+
+        const precedingTransition = isTitleCardActive
+          ? config.titleCardTransition || 'dip-black'
+          : config.introTransition || 'dip-black';
+        const hasPrecedingFadeIn =
+          (isIntroActive || isTitleCardActive) &&
+          (precedingTransition === 'dip-black' || precedingTransition === 'crossfade');
+
+        const { width, height } = backgroundMediaOptimizer.getTargetDimensions(config);
+
+        if (hybridEligibility.mode === 'recitation-video') {
+          let recitationStartFromFrame = 0;
+          if (ayahs && ayahs.length > 0) {
+            const firstMainAyah = ayahs.find((a) => !a.isSeparatePreambleAudio) || ayahs[0];
+            const offsetMs = firstMainAyah.audioStartMs || 0;
+            const isBeginning =
+              firstMainAyah.ayah === -1 || firstMainAyah.ayah === 0 || firstMainAyah.ayah === 1;
+            if (!(isBeginning && (config.fromAyah === 1 || !firstMainAyah.audioStartMs)) && offsetMs > 0) {
+              recitationStartFromFrame = Math.max(0, Math.round((offsetMs / 1000) * fps));
+            }
+          }
+
+          hybridContext = {
+            mode: 'recitation-video',
+            scriptureStartFrame,
+            outroStartFrame,
+            hasPrecedingFadeIn,
+            width,
+            height,
+            recitationVideoPath: cleanMediaFilePath(config.recitationVideoPath),
+            recitationStartFromFrame,
+            sequences: [],
+            proxyMap: new Map(),
+            clipToCacheKey: new Map(),
+          };
+          console.log(`[RemotionRunner] Hybrid GPU compositor active: mode=recitation-video (${hwInfo.displayName})`);
+        } else {
+          const sequences = backgroundMediaOptimizer.computeClipSequences(
+            rawClipsWithDuration,
+            scriptureDurationInFrames,
+            fps
+          );
+          const { proxyMap, clipToCacheKey, stats } =
+            await backgroundMediaOptimizer.prepareDeduplicatedProxies({
+              sequences,
+              config: configWithProbedClips,
+              hwInfo,
+              cleanMediaFilePath,
+              onProgress: (msg) => {
+                if (isCancelled) return;
+                mainWindow.webContents.send('render:progress', {
+                  jobId,
+                  progress: 0.105,
+                  status: 'rendering',
+                  message: msg,
+                });
+              },
+            });
+
+          hybridContext = {
+            mode: hybridEligibility.mode,
+            scriptureStartFrame,
+            outroStartFrame,
+            hasPrecedingFadeIn,
+            width,
+            height,
+            recitationStartFromFrame: 0,
+            sequences,
+            proxyMap,
+            clipToCacheKey,
+          };
+
+          const summaryMsg =
+            hybridEligibility.mode === 'single-loop'
+              ? `Single loop background proxy ready on ${hwInfo.displayName}`
+              : `Prepared ${stats.uniqueSources} unique background source(s) on ${hwInfo.displayName}` +
+                (stats.deduplicatedReuses > 0 ? ` (reused across ${stats.totalClips} timeline slots)` : '');
+          console.log(`[RemotionRunner] Hybrid GPU compositor active: mode=${hybridEligibility.mode}, ${summaryMsg}`);
+          mainWindow.webContents.send('render:progress', {
+            jobId,
+            progress: 0.11,
+            status: 'rendering',
+            message: summaryMsg,
+          });
+        }
+      } else {
+        console.log(
+          `[RemotionRunner] Using direct render pipe (${hwInfo.isSystemFfmpeg ? hwInfo.displayName : 'Remotion bundled FFmpeg'}): ${hybridEligibility.reason || 'non-video background'}`
+        );
+      }
 
       // 3. Audio Synchronization Track (Rendered once up front for continuous sync)
       const audioPath = path.join(sessionDir, manifest.audioFileName);
@@ -1034,6 +1629,9 @@ class RemotionRunnerService {
               binariesDirectory,
               cleanMediaFilePath,
               cancelSignal,
+              systemFfmpegPath: hwInfo.isSystemFfmpeg ? hwInfo.ffmpegPath : null,
+              isSystemFfmpeg: hwInfo.isSystemFfmpeg,
+              isCancelled: () => isCancelled,
             });
           } catch (fpErr: any) {
             console.warn('[RemotionRunner] Fast-path master audio attempt failed, will fall back:', fpErr?.message);
@@ -1052,7 +1650,7 @@ class RemotionRunnerService {
               codec: 'aac',
               outputLocation: audioPath,
               inputProps: inputProps as unknown as Record<string, unknown>,
-              browserExecutable,
+              puppeteerInstance: sharedBrowser,
               binariesDirectory,
               cancelSignal,
             });
@@ -1108,6 +1706,8 @@ class RemotionRunnerService {
         });
       }
 
+      let sessionForceSoftware = false;
+
       for (let i = 0; i < totalChunks; i++) {
         if (isCancelled) break;
         const chunk = manifest.chunks[i];
@@ -1135,62 +1735,120 @@ class RemotionRunnerService {
           message: `Rendering segment ${i + 1} of ${totalChunks} (frames ${chunk.startFrame}–${chunk.endFrame})...`,
         });
 
-        // Render video frames for this chunk.
-        // Muted is true because master_audio.aac holds the master continuous audio track.
-        await renderMedia({
-          composition,
-          serveUrl: bundleLocation,
-          codec: 'h264',
-          outputLocation: chunkVideoPath,
-          frameRange: [chunk.startFrame, chunk.endFrame],
-          inputProps: inputProps as unknown as Record<string, unknown>,
-          ...(preferHwEncoder
-            ? {
-                hardwareAcceleration: 'if-possible' as const,
-                videoBitrate: hwBitrate,
-              }
-            : {
-                hardwareAcceleration: 'disable' as const,
-                crf: crfValue,
-                x264Preset,
-              }),
-          concurrency,
-          offthreadVideoThreads,
-          cancelSignal,
-          browserExecutable,
-          binariesDirectory,
-          muted: true,
-          chromiumOptions: {
-            enableMultiProcessOnLinux: true,
-            disableWebSecurity: true,
-            gl: process.platform === 'darwin' ? 'angle' : null,
-          },
-          onProgress: ({ renderedFrames, renderEstimatedTime }) => {
-            if (isCancelled) return;
-            const globalRenderedFrames = priorCompletedFrames + renderedFrames;
-            const progress = 0.12 + (globalRenderedFrames / totalDurationInFrames) * 0.82;
+        const sendFrameProgress = (renderedFrames: number, elapsedMs: number, estimatedRemainingMs?: number) => {
+          if (isCancelled) return;
+          const globalRenderedFrames = priorCompletedFrames + renderedFrames;
+          const progress = 0.12 + (globalRenderedFrames / totalDurationInFrames) * 0.82;
 
-            let scaledRemainingTime = renderEstimatedTime;
-            if (renderEstimatedTime && renderEstimatedTime > 0 && chunk.durationInFrames > 0) {
-              const remainingTotalFrames = Math.max(0, totalDurationInFrames - globalRenderedFrames);
-              const msPerFrame = renderEstimatedTime / Math.max(1, chunk.durationInFrames - renderedFrames);
-              scaledRemainingTime = Math.round(msPerFrame * remainingTotalFrames);
-            }
+          let scaledRemainingTime = estimatedRemainingMs;
+          if (
+            (scaledRemainingTime === undefined || scaledRemainingTime <= 0) &&
+            renderedFrames > 0 &&
+            elapsedMs > 0
+          ) {
+            const remainingTotalFrames = Math.max(0, totalDurationInFrames - globalRenderedFrames);
+            const msPerFrame = elapsedMs / renderedFrames;
+            scaledRemainingTime = Math.round(msPerFrame * remainingTotalFrames);
+          } else if (
+            estimatedRemainingMs &&
+            estimatedRemainingMs > 0 &&
+            chunk.durationInFrames > 0
+          ) {
+            const remainingTotalFrames = Math.max(0, totalDurationInFrames - globalRenderedFrames);
+            const msPerFrame = estimatedRemainingMs / Math.max(1, chunk.durationInFrames - renderedFrames);
+            scaledRemainingTime = Math.round(msPerFrame * remainingTotalFrames);
+          }
 
-            mainWindow.webContents.send('render:progress', {
-              jobId,
-              progress: Math.min(0.95, progress),
-              currentFrame: globalRenderedFrames,
-              totalFrames: totalDurationInFrames,
-              currentChunk: i + 1,
-              totalChunks,
-              isResumed,
-              renderEstimatedTime: scaledRemainingTime,
-              status: 'rendering',
-              message: `Rendering segment ${i + 1} of ${totalChunks} (frame ${globalRenderedFrames} of ${totalDurationInFrames})`,
+          mainWindow.webContents.send('render:progress', {
+            jobId,
+            progress: Math.min(0.95, progress),
+            currentFrame: globalRenderedFrames,
+            totalFrames: totalDurationInFrames,
+            currentChunk: i + 1,
+            totalChunks,
+            isResumed,
+            renderEstimatedTime: scaledRemainingTime,
+            status: 'rendering',
+            message: `Rendering segment ${i + 1} of ${totalChunks} (frame ${globalRenderedFrames} of ${totalDurationInFrames})`,
+          });
+        };
+
+        if (hwInfo.isSystemFfmpeg) {
+          const runSystemFfmpegChunk = (forceSw: boolean) =>
+            this.renderChunkWithSystemFfmpeg({
+              hwInfo,
+              config,
+              ayahs: sanitizedAyahs,
+              totalDurationInFrames,
+              composition,
+              bundleLocation,
+              sharedBrowser,
+              inputProps,
+              chunk,
+              concurrency,
+              offthreadVideoThreads,
+              chromiumOptions,
+              binariesDirectory,
+              cancelSignal,
+              isCancelled: () => isCancelled,
+              forceSoftware: forceSw,
+              hybridContext,
+              chunkVideoPath,
+              onFrameProgress: (renderedFrames, elapsedMs) =>
+                sendFrameProgress(renderedFrames, elapsedMs),
             });
-          },
-        });
+
+          try {
+            await runSystemFfmpegChunk(sessionForceSoftware);
+          } catch (chunkErr: any) {
+            if (isCancelled) break;
+            if (!sessionForceSoftware && preferHwEncoder && hwInfo.isHardware && i === 0) {
+              console.warn(
+                `[RemotionRunner] Hardware encoder (${hwInfo.encoder}) failed on segment 1 (${chunkErr?.message}). Falling back to tuned CPU x264 (${x264Preset})...`
+              );
+              sessionForceSoftware = true;
+              try {
+                if (fs.existsSync(chunkVideoPath)) fs.unlinkSync(chunkVideoPath);
+              } catch {}
+              await runSystemFfmpegChunk(true);
+            } else {
+              throw chunkErr;
+            }
+          }
+        } else {
+          // Bundled FFmpeg fallback (only supports NVENC and VideoToolbox HW acceleration)
+          const bundledHwSupported =
+            preferHwEncoder &&
+            (hwInfo.encoder === 'h264_nvenc' || hwInfo.encoder === 'h264_videotoolbox');
+
+          await renderMedia({
+            composition,
+            serveUrl: bundleLocation,
+            codec: 'h264',
+            outputLocation: chunkVideoPath,
+            frameRange: [chunk.startFrame, chunk.endFrame],
+            inputProps: inputProps as unknown as Record<string, unknown>,
+            ...(bundledHwSupported
+              ? {
+                  hardwareAcceleration: 'if-possible' as const,
+                  videoBitrate: hwBitrate,
+                }
+              : {
+                  hardwareAcceleration: 'disable' as const,
+                  crf: crfValue,
+                  x264Preset,
+                }),
+            concurrency,
+            offthreadVideoThreads,
+            cancelSignal,
+            puppeteerInstance: sharedBrowser,
+            binariesDirectory,
+            muted: true,
+            onProgress: ({ renderedFrames, renderEstimatedTime }) => {
+              sendFrameProgress(renderedFrames, 0, renderEstimatedTime);
+            },
+          });
+        }
 
         if (isCancelled) break;
 
@@ -1263,14 +1921,37 @@ class RemotionRunnerService {
             outputPath,
           ];
 
-      await RenderInternals.callFf({
-        args: ffmpegArgs,
-        bin: 'ffmpeg',
-        indent: false,
-        logLevel: 'info',
-        binariesDirectory: binariesDirectory ?? null,
-        cancelSignal,
-      });
+      if (hwInfo.isSystemFfmpeg) {
+        await new Promise<void>((resolve, reject) => {
+          const concatProc = spawn(hwInfo.ffmpegPath, ffmpegArgs, {
+            stdio: ['ignore', 'ignore', 'pipe'],
+            windowsHide: true,
+          });
+          let errText = '';
+          concatProc.stderr?.on('data', (d) => {
+            if (errText.length < 8192) errText += d.toString();
+          });
+          cancelSignal(() => {
+            try {
+              concatProc.kill('SIGKILL');
+            } catch {}
+          });
+          concatProc.on('error', reject);
+          concatProc.on('close', (code) => {
+            if (isCancelled || code === 0) resolve();
+            else reject(new Error(`Final concat failed (code ${code}): ${errText.trim()}`));
+          });
+        });
+      } else {
+        await RenderInternals.callFf({
+          args: ffmpegArgs,
+          bin: 'ffmpeg',
+          indent: false,
+          logLevel: 'info',
+          binariesDirectory: binariesDirectory ?? null,
+          cancelSignal,
+        });
+      }
 
       if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size < 1024) {
         throw new Error('Final stitched video output file was not created or is empty.');
@@ -1308,6 +1989,12 @@ class RemotionRunnerService {
 
       if (!isUserCancel) {
         console.error('Render error:', err);
+      }
+    } finally {
+      if (sharedBrowser) {
+        try {
+          await sharedBrowser.close({ silent: true });
+        } catch {}
       }
     }
   }

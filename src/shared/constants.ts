@@ -117,6 +117,8 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   arabicShadowStrength: 'crisp',
   arabicTextScrim: 0,
   ayahEndMarkerStyle: 'ornate',
+  enableRecitedWordTrail: false,
+  mushafFrameStyle: 'none',
 
   // Per-Ayah Custom Font Size Overrides
   ayahFontOverrides: {},
@@ -182,6 +184,12 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   overlayOpacity: 0.45,
   vignetteIntensity: 0.85,
   kenBurnsEffect: true,
+  backgroundColorGrade: 'natural',
+  backgroundBlur: 0,
+  backgroundFilmGrain: 0,
+  backgroundGradientScrim: 'none',
+  enableLetterbox: false,
+  geometricWatermarkOpacity: 0,
   recitationVideoPath: undefined,
   useRecitationVideoAsBackground: false,
   useRecitationVideoAudio: false,
@@ -192,6 +200,10 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   reciterIndex: 0, // Mishary Rashid Alafasy
   recitationSpeed: 1.0,
   recitationAudioMode: 'cdn-per-ayah',
+  audioLoudnessNorm: false,
+  audioVoiceWarmth: false,
+  audioReverbPreset: 'none',
+  audioFadeOutSeconds: 0,
   customAudioPath: undefined,
   customAudioDurationSeconds: undefined,
   customAudioFileName: undefined,
@@ -346,6 +358,25 @@ export const TYPOGRAPHY_LOOK_PRESETS: TypographyLookPreset[] = [
       ayahEndMarkerStyle: 'ornate',
     },
   },
+  {
+    id: 'illuminated-gold-leaf',
+    name: 'Illuminated Gold Leaf',
+    description: 'Gilded Ottoman Mushaf gold-leaf highlight with 3-state word flow and hairline divider',
+    accentColor: '#FDE68A',
+    config: {
+      arabicTextColor: '#FFFFFF',
+      arabicActiveColor: '#FDE68A',
+      arabicActiveGlow: false,
+      arabicHighlightStyle: 'gold-leaf',
+      arabicActiveScale: 1.0,
+      arabicHighlightTransitionMs: 140,
+      arabicShadowStrength: 'deep',
+      arabicTextScrim: 0.12,
+      ayahEndMarkerStyle: 'ornate',
+      enableRecitedWordTrail: true,
+      mushafFrameStyle: 'hairline-divider',
+    },
+  },
 ];
 
 export const INTRO_PRESET_OPTIONS = [
@@ -467,6 +498,7 @@ export const TEXT_ANIMATION_IN_OPTIONS = [
   { id: 'fade' as const, name: 'Pure Fade', description: 'Peaceful zero-motion cross-dissolve' },
   { id: 'blur-fade' as const, name: 'Defocus Blur', description: 'Cinematic blur transition into focus' },
   { id: 'scale-up' as const, name: 'Subtle Zoom In', description: 'Gentle depth scale from 92% to 100%' },
+  { id: 'rtl-ink-reveal' as const, name: 'RTL Silk Ink Reveal', description: 'Gentle right-to-left brush reveal matching natural Arabic reading direction' },
   { id: 'none' as const, name: 'Instant Cut', description: 'Instant appearance with zero delay' },
 ];
 

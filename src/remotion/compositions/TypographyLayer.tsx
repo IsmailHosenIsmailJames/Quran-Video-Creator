@@ -397,7 +397,7 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
   // Entrance animation values
   const computeInValues = (startFrame: number, animType: TextAnimationIn) => {
     if (animType === 'none') {
-      return { opacity: 1, translateY: 0, scale: 1, blur: 0 };
+      return { opacity: 1, translateY: 0, scale: 1, blur: 0, rtlMaskP: 1 };
     }
     const endFrame = startFrame + inDuration;
     const p = interpolate(frame, [startFrame, endFrame], [0, 1], {
@@ -406,9 +406,11 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
       easing: Easing.out(Easing.cubic),
     });
 
+    let opacity = p;
     let translateY = 0;
     let scale = 1;
     let blur = 0;
+    let rtlMaskP = 1;
 
     if (animType === 'float-up') {
       translateY = (1 - p) * 24;
@@ -416,9 +418,12 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
       blur = (1 - p) * 10;
     } else if (animType === 'scale-up') {
       scale = 0.92 + p * 0.08;
+    } else if (animType === 'rtl-ink-reveal') {
+      opacity = Math.min(1, p * 2.2);
+      rtlMaskP = p;
     }
 
-    return { opacity: p, translateY, scale, blur };
+    return { opacity, translateY, scale, blur, rtlMaskP };
   };
 
   // Exit animation values
@@ -459,6 +464,15 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
   const arabicScale = arabicIn.scale * outValues.scale;
   const arabicBlur = arabicIn.blur + outValues.blur;
   const arabicFilter = arabicBlur > 0.1 ? `blur(${arabicBlur.toFixed(1)}px)` : undefined;
+
+  const buildRtlRevealMask = (maskP: number): string | undefined => {
+    if (maskP >= 0.999) return undefined;
+    const startEdge = Math.round(maskP * 118);
+    const featherStart = Math.max(0, startEdge - 18);
+    return `linear-gradient(to left, rgba(0,0,0,1) ${featherStart}%, rgba(0,0,0,0) ${startEdge}%)`;
+  };
+  const arabicRtlMask = buildRtlRevealMask(arabicIn.rtlMaskP);
+  const subRtlMask = buildRtlRevealMask(subIn.rtlMaskP);
 
   const subOpacity = Number((subIn.opacity * outValues.opacity).toFixed(4));
   const subTranslateY = subIn.translateY + outValues.translateY;
@@ -659,6 +673,8 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
         WebkitBackfaceVisibility: 'hidden',
         filter: arabicFilter,
         WebkitFilter: arabicFilter,
+        maskImage: activeChunk.chunkIndex === 0 ? arabicRtlMask : undefined,
+        WebkitMaskImage: activeChunk.chunkIndex === 0 ? arabicRtlMask : undefined,
       }}
     >
       <div
@@ -792,18 +808,36 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
               )
             : 0;
 
-          const wordColor = mixHexColors(baseArabicColor, activeArabicColor, strength);
+          const isGoldLeaf = highlightStyle === 'gold-leaf';
+          const targetWordColor = isGoldLeaf ? '#FDE68A' : activeArabicColor;
+          const wordColor = mixHexColors(baseArabicColor, targetWordColor, strength);
           const wordScale = 1 + (targetActiveScale - 1) * strength;
-          const wordOpacity =
-            highlightStyle === 'focus-dim' && hasWordAlignment
-              ? Number((0.62 + 0.38 * strength).toFixed(3))
-              : 1;
-          const wordShadow = getArabicShadowCss(
-            config.arabicShadowStrength,
-            activeArabicColor,
-            strength,
-            useGlowEffect
-          );
+
+          let wordOpacity = 1;
+          if (hasWordAlignment && activeWordIndex !== -1 && config.enableRecitedWordTrail) {
+            if (w.word < activeWordIndex) {
+              wordOpacity = Number((0.94 + 0.06 * strength).toFixed(3));
+            } else if (w.word === activeWordIndex) {
+              wordOpacity = 1;
+            } else {
+              wordOpacity = highlightStyle === 'focus-dim' ? 0.62 : 0.7;
+            }
+          } else if (highlightStyle === 'focus-dim' && hasWordAlignment) {
+            wordOpacity = Number((0.62 + 0.38 * strength).toFixed(3));
+          }
+
+          const wordShadow = isGoldLeaf
+            ? strength > 0.05
+              ? `0 1px 0 rgba(254, 243, 199, ${(0.55 * strength).toFixed(2)}), 0 0 ${Math.round(
+                  18 * strength
+                )}px rgba(245, 158, 11, ${(0.48 * strength).toFixed(2)}), ${baseShadowCss}`
+              : baseShadowCss
+            : getArabicShadowCss(
+                config.arabicShadowStrength,
+                activeArabicColor,
+                strength,
+                useGlowEffect
+              );
 
           return (
             <span
@@ -940,6 +974,8 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
         WebkitBackfaceVisibility: 'hidden',
         filter: subFilter,
         WebkitFilter: subFilter,
+        maskImage: activeChunk.chunkIndex === 0 ? subRtlMask : undefined,
+        WebkitMaskImage: activeChunk.chunkIndex === 0 ? subRtlMask : undefined,
       }}
     >
       {englishFirst ? (
@@ -987,6 +1023,39 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
     contentPaddingTop = config.showSurahHeader !== false ? '110px' : '44px';
     contentPaddingBottom = '44px';
   }
+
+  const mushafDivider =
+    hasTranslations &&
+    (config.mushafFrameStyle === 'hairline-divider' ||
+      config.mushafFrameStyle === 'illuminated-arch') ? (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: `${Math.min(540, Math.round(maxContentPx * 0.52))}px`,
+          gap: '10px',
+          opacity: Number((finalSubOpacity * 0.75).toFixed(4)),
+          margin: isSplit ? '4px 0' : '-10px 0',
+        }}
+      >
+        <div
+          style={{
+            flex: 1,
+            height: '1px',
+            background: 'linear-gradient(to right, rgba(245,196,100,0), rgba(245,196,100,0.65))',
+          }}
+        />
+        <span style={{ color: 'rgba(253, 230, 138, 0.85)', fontSize: '9px', lineHeight: 1 }}>◆</span>
+        <div
+          style={{
+            flex: 1,
+            height: '1px',
+            background: 'linear-gradient(to left, rgba(245,196,100,0), rgba(245,196,100,0.65))',
+          }}
+        />
+      </div>
+    ) : null;
 
   return (
     <AbsoluteFill
@@ -1090,11 +1159,13 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
         {arabicFirst ? (
           <>
             {arabicBlock}
+            {mushafDivider}
             {translationsBlock}
           </>
         ) : (
           <>
             {translationsBlock}
+            {mushafDivider}
             {arabicBlock}
           </>
         )}

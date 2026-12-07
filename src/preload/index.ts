@@ -9,8 +9,10 @@ import {
   RenderSessionCheckResult,
   ScriptType,
   AudioWaveformEnvelope,
+  HardwareEncoderInfo,
 } from '../shared/types';
-import { ThumbnailConfig } from '../shared/thumbnail-types';
+import { ThumbnailConfig, SavedThumbnailTemplate } from '../shared/thumbnail-types';
+import { ChannelSeoProfile, YouTubeDescriptionOptions } from '../shared/youtube-seo-generator';
 
 const api = {
   // Scripture
@@ -83,6 +85,17 @@ const api = {
     ipcRenderer.invoke('file:exists', filePath),
   readFileText: (filePath: string): Promise<string | null> =>
     ipcRenderer.invoke('file:read-text', filePath),
+  saveTextFile: (
+    content: string,
+    defaultFileName: string,
+    filters?: Array<{ name: string; extensions: string[] }>
+  ): Promise<string | null> =>
+    ipcRenderer.invoke('file:save-text', content, defaultFileName, filters),
+  exportSeoBundle: (
+    bundleFolderName: string,
+    files: Array<{ fileName: string; content: string; encoding?: 'utf8' | 'dataUrl' }>
+  ): Promise<{ folderPath: string; filesWritten: string[] } | null> =>
+    ipcRenderer.invoke('seo:export-bundle', bundleFolderName, files),
   probeMediaDuration: (filePath: string): Promise<number> =>
     ipcRenderer.invoke('media:probe-duration', filePath),
   getAudioWaveformEnvelope: (filePath: string): Promise<AudioWaveformEnvelope | null> =>
@@ -93,6 +106,8 @@ const api = {
     ipcRenderer.invoke('clipboard:write-image', dataUrl),
 
   // Video Rendering & Session Checkpointing
+  getHardwareEncoderInfo: (): Promise<HardwareEncoderInfo> =>
+    ipcRenderer.invoke('render:get-hardware-info'),
   checkRenderSession: (
     config: VideoTemplateConfig,
     totalDurationInFrames: number,
@@ -145,6 +160,18 @@ const api = {
     ipcRenderer.invoke('settings:load-thumbnail'),
   saveThumbnailSettings: (settings: Partial<ThumbnailConfig>): Promise<{ success: boolean }> =>
     ipcRenderer.invoke('settings:save-thumbnail', settings),
+  loadChannelSeoProfile: (): Promise<Partial<ChannelSeoProfile>> =>
+    ipcRenderer.invoke('settings:load-channel-seo-profile'),
+  saveChannelSeoProfile: (profile: Partial<ChannelSeoProfile>): Promise<{ success: boolean }> =>
+    ipcRenderer.invoke('settings:save-channel-seo-profile', profile),
+  loadSeoOptions: (): Promise<Partial<YouTubeDescriptionOptions>> =>
+    ipcRenderer.invoke('settings:load-seo-options'),
+  saveSeoOptions: (options: Partial<YouTubeDescriptionOptions>): Promise<{ success: boolean }> =>
+    ipcRenderer.invoke('settings:save-seo-options', options),
+  loadSavedThumbnailTemplates: (): Promise<SavedThumbnailTemplate[]> =>
+    ipcRenderer.invoke('settings:load-thumbnail-templates'),
+  saveSavedThumbnailTemplates: (templates: SavedThumbnailTemplate[]): Promise<{ success: boolean }> =>
+    ipcRenderer.invoke('settings:save-thumbnail-templates', templates),
 };
 
 contextBridge.exposeInMainWorld('electronAPI', api);

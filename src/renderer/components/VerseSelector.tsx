@@ -1,4 +1,5 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useStudioStore } from '../store/studio-store';
 import { SURAHS_LIST, getSurahByNumber } from '../../shared/surahs';
 import { getSurahNameLocalized } from '../../shared/surah-localization';
@@ -7,7 +8,16 @@ import { BookOpen, Hash, Layers, FileJson, Sparkles } from 'lucide-react';
 import { PreambleOpeningSection } from './PreambleOpeningSection';
 
 export const VerseSelector: React.FC = () => {
-  const { config, changeSurah, changeAyahRange, changeScript, customTimestamp, setActiveTab } = useStudioStore();
+  const { config, changeSurah, changeAyahRange, changeScript, customTimestamp, setActiveTab } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      changeSurah: s.changeSurah,
+      changeAyahRange: s.changeAyahRange,
+      changeScript: s.changeScript,
+      customTimestamp: s.customTimestamp,
+      setActiveTab: s.setActiveTab,
+    }))
+  );
   const currentSurah = getSurahByNumber(config.surahNumber);
   const localizedSurahName = getSurahNameLocalized(
     config.surahNumber,

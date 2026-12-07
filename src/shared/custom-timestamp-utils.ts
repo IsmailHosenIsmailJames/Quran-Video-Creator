@@ -617,6 +617,23 @@ export function formatDurationMs(ms: number): string {
 }
 
 /**
+ * Format total seconds into MM:SS or HH:MM:SS.
+ */
+export function formatTimeCode(seconds: number): string {
+  const totalSec = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+
+  const pad = (n: number) => String(n).padStart(2, '0');
+
+  if (hrs > 0) {
+    return `${hrs}:${pad(mins)}:${pad(secs)}`;
+  }
+  return `${pad(mins)}:${pad(secs)}`;
+}
+
+/**
  * Allocates integer composition frames using cumulative wall-clock targets rather than
  * independent per-item round(), eliminating cumulative frame drift over hour-long recordings.
  */

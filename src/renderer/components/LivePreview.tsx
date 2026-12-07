@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState, useLayoutEffect, useEffect, useCallback } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Player, PlayerRef } from '@remotion/player';
 import { QuranVideo } from '../../remotion/compositions/QuranVideo';
 import { useStudioStore } from '../store/studio-store';
@@ -24,7 +25,25 @@ export const LivePreview: React.FC = () => {
     isSafeZoneOverlayEnabled,
     toggleSafeZoneOverlay,
     navigateToTabSection,
-  } = useStudioStore();
+  } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      updateConfig: s.updateConfig,
+      ayahs: s.ayahs,
+      totalDurationInFrames: s.totalDurationInFrames,
+      isLoading: s.isLoading,
+      statusMessage: s.statusMessage,
+      currentFrame: s.currentFrame,
+      setCurrentFrame: s.setCurrentFrame,
+      isPlaying: s.isPlaying,
+      setIsPlaying: s.setIsPlaying,
+      reciters: s.reciters,
+      customTimestamp: s.customTimestamp,
+      isSafeZoneOverlayEnabled: s.isSafeZoneOverlayEnabled,
+      toggleSafeZoneOverlay: s.toggleSafeZoneOverlay,
+      navigateToTabSection: s.navigateToTabSection,
+    }))
+  );
 
   const containerRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<PlayerRef | null>(null);

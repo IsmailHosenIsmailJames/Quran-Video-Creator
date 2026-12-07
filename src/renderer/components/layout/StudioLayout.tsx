@@ -1,21 +1,43 @@
-import React, { useRef, useState, useEffect, useMemo } from 'react';
+import React, { Suspense, useRef, useState, useEffect, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useStudioStore, StudioTabId } from '../../store/studio-store';
 import { ScriptureTab } from '../tabs/ScriptureTab';
 import { TypographyTab } from '../tabs/TypographyTab';
 import { VisualsTab } from '../tabs/VisualsTab';
 import { AudioTab } from '../tabs/AudioTab';
 import { BrandingTab } from '../tabs/BrandingTab';
-import { ThumbnailTab } from '../thumbnail/ThumbnailTab';
-import { ThumbnailCanvas } from '../thumbnail/ThumbnailCanvas';
-import { YouTubeSeoTab } from '../tabs/YouTubeSeoTab';
-import { ThumbnailPreviewView } from '../thumbnail/ThumbnailPreviewView';
 import { LivePreview } from '../LivePreview';
-import { ExportDialog } from '../modals/ExportDialog';
+
+const ThumbnailTab = React.lazy(() =>
+  import('../thumbnail/ThumbnailTab').then((m) => ({ default: m.ThumbnailTab }))
+);
+const ThumbnailCanvas = React.lazy(() =>
+  import('../thumbnail/ThumbnailCanvas').then((m) => ({ default: m.ThumbnailCanvas }))
+);
+const YouTubeSeoTab = React.lazy(() =>
+  import('../tabs/YouTubeSeoTab').then((m) => ({ default: m.YouTubeSeoTab }))
+);
+const ThumbnailPreviewView = React.lazy(() =>
+  import('../thumbnail/ThumbnailPreviewView').then((m) => ({ default: m.ThumbnailPreviewView }))
+);
+const YouTubeFeedSimulatorModal = React.lazy(() =>
+  import('../thumbnail/YouTubeFeedSimulatorModal').then((m) => ({
+    default: m.YouTubeFeedSimulatorModal,
+  }))
+);
+const ExportDialog = React.lazy(() =>
+  import('../modals/ExportDialog').then((m) => ({ default: m.ExportDialog }))
+);
 import { SearchInput } from '../common/SearchInput';
 import { SETTINGS_SEARCH_INDEX, matchesSearchQuery } from '../common/settings-search';
 import { VIDEO_STYLE_PRESETS } from '../../../shared/video-presets';
 import { getMediaUrl } from '../../../shared/media-url';
 import { isSalatJammatManifest } from '../../../shared/types';
+import {
+  generateYouTubeHashtags,
+  generateYouTubeDescription,
+  resolveVideoFormat,
+} from '../../../shared/youtube-seo-generator';
 import {
   BookOpen,
   Type,
@@ -32,6 +54,14 @@ import {
   Wand2,
   ChevronDown,
   ArrowRight,
+  Monitor,
+  Smartphone,
+  Sun,
+  Moon,
+  LayoutGrid,
+  Package,
+  Loader2,
+  FolderOpen,
 } from 'lucide-react';
 import { getSurahByNumber } from '../../../shared/surahs';
 
@@ -49,6 +79,7 @@ export const StudioLayout: React.FC = () => {
     setSearchFilterQuery,
     config,
     totalDurationInFrames,
+    isExportModalOpen,
     setExportModalOpen,
     isProMode,
     toggleProMode,
@@ -56,14 +87,144 @@ export const StudioLayout: React.FC = () => {
     applyVideoStylePreset,
     navigateToTabSection,
     thumbnailConfig,
+    activeThumbnailVariantSlot,
+    thumbnailVariants,
     reciters,
     customTimestamp,
     seoTitle,
-  } = useStudioStore();
+    seoAltTitles,
+    seoCustomTags,
+    seoChapterLabelOverrides,
+    seoOptions,
+    channelSeoProfile,
+    seoCustomDescription,
+    ayahs,
+  } = useStudioStore(
+    useShallow((s) => ({
+      workspaceMode: s.workspaceMode,
+      setWorkspaceMode: s.setWorkspaceMode,
+      activeTab: s.activeTab,
+      setActiveTab: s.setActiveTab,
+      isSidebarCollapsed: s.isSidebarCollapsed,
+      toggleSidebarCollapsed: s.toggleSidebarCollapsed,
+      sidebarWidth: s.sidebarWidth,
+      setSidebarWidth: s.setSidebarWidth,
+      searchFilterQuery: s.searchFilterQuery,
+      setSearchFilterQuery: s.setSearchFilterQuery,
+      config: s.config,
+      totalDurationInFrames: s.totalDurationInFrames,
+      isExportModalOpen: s.isExportModalOpen,
+      setExportModalOpen: s.setExportModalOpen,
+      isProMode: s.isProMode,
+      toggleProMode: s.toggleProMode,
+      activeVideoPresetId: s.activeVideoPresetId,
+      applyVideoStylePreset: s.applyVideoStylePreset,
+      navigateToTabSection: s.navigateToTabSection,
+      thumbnailConfig: s.thumbnailConfig,
+      activeThumbnailVariantSlot: s.activeThumbnailVariantSlot,
+      thumbnailVariants: s.thumbnailVariants,
+      reciters: s.reciters,
+      customTimestamp: s.customTimestamp,
+      seoTitle: s.seoTitle,
+      seoAltTitles: s.seoAltTitles,
+      seoCustomTags: s.seoCustomTags,
+      seoChapterLabelOverrides: s.seoChapterLabelOverrides,
+      seoOptions: s.seoOptions,
+      channelSeoProfile: s.channelSeoProfile,
+      seoCustomDescription: s.seoCustomDescription,
+      ayahs: s.ayahs,
+    }))
+  );
 
   const [isResizing, setIsResizing] = useState(false);
   const [showPresetsDrawer, setShowPresetsDrawer] = useState(false);
   const [publishAvatarError, setPublishAvatarError] = useState(false);
+  const [feedViewport, setFeedViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [feedTheme, setFeedTheme] = useState<'dark' | 'light'>('dark');
+  const [isFeedSimulatorOpen, setIsFeedSimulatorOpen] = useState(false);
+  const [isExportingBundle, setIsExportingBundle] = useState(false);
+  const [hasMountedExportDialog, setHasMountedExportDialog] = useState(false);
+
+  useEffect(() => {
+    if (isExportModalOpen) {
+      setHasMountedExportDialog(true);
+    }
+  }, [isExportModalOpen]);
+
+  const [bundleExportStatus, setBundleExportStatus] = useState<{
+    folderPath?: string;
+    count: number;
+    variantCount: number;
+  } | null>(null);
+
+  const handleExportPublishBundle = async () => {
+    try {
+      setIsExportingBundle(true);
+      const { exportUnifiedPublishBundle } = await import('../../utils/export-publish-bundle');
+      const res = await exportUnifiedPublishBundle({
+        activeSlot: activeThumbnailVariantSlot,
+        activeConfig: thumbnailConfig,
+        variants: thumbnailVariants,
+        videoConfig: config,
+        reciterInfo: reciters[config.reciterIndex],
+        customTimestamp,
+        ayahs,
+        resolution: '1080p',
+        seoTitle,
+        seoAltTitles,
+        seoCustomDescription,
+        seoCustomTags,
+        seoChapterLabelOverrides,
+        seoOptions,
+        channelSeoProfile,
+      });
+      if (res) {
+        setBundleExportStatus({
+          folderPath: res.folderPath,
+          count: res.filesWritten.length,
+          variantCount: res.variantCount,
+        });
+      }
+    } catch (err: any) {
+      console.error('Failed to export publish bundle:', err);
+      alert('Failed to export publish bundle: ' + err.message);
+    } finally {
+      setIsExportingBundle(false);
+    }
+  };
+
+  const publishFeedPreview = useMemo(() => {
+    const reciterInfo = reciters[config.reciterIndex];
+    const resolvedFmt = resolveVideoFormat(config, ayahs, seoOptions.videoFormatMode);
+    const hashtags = generateYouTubeHashtags(
+      config,
+      reciterInfo,
+      {
+        language: seoOptions.language,
+        videoFormatMode: seoOptions.videoFormatMode,
+        salatPrayerType: seoOptions.salatPrayerType,
+        salatImamTitle: seoOptions.salatImamTitle,
+      },
+      customTimestamp
+    );
+    const desc =
+      seoCustomDescription !== null
+        ? seoCustomDescription
+        : generateYouTubeDescription(
+            config,
+            ayahs,
+            reciterInfo,
+            { ...seoOptions, channelProfile: channelSeoProfile },
+            customTimestamp
+          );
+    const singleLine = desc.replace(/\s+/g, ' ').trim();
+    const snippet = singleLine.length > 135 ? singleLine.slice(0, 135).trimEnd() + '…' : singleLine;
+    return {
+      featuredHashtags: hashtags.slice(0, 3),
+      snippet,
+      resolvedFmt,
+    };
+  }, [config, ayahs, reciters, seoOptions, channelSeoProfile, seoCustomDescription, customTimestamp]);
 
   useEffect(() => {
     setPublishAvatarError(false);
@@ -391,13 +552,29 @@ export const StudioLayout: React.FC = () => {
               </span>
             </div>
             <div className="flex-1 overflow-y-auto p-4">
-              <ThumbnailTab />
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center py-12 text-xs text-gray-500">
+                    Loading workspace...
+                  </div>
+                }
+              >
+                <ThumbnailTab />
+              </Suspense>
             </div>
           </div>
 
           {/* Right Canvas: Thumbnail Canvas Preview & Export */}
           <div className="flex-1 flex flex-col min-w-0 bg-[#070a12]">
-            <ThumbnailPreviewView />
+            <Suspense
+              fallback={
+                <div className="flex-1 flex items-center justify-center text-xs text-gray-500">
+                  Loading workspace...
+                </div>
+              }
+            >
+              <ThumbnailPreviewView />
+            </Suspense>
           </div>
         </div>
       )}
@@ -421,7 +598,15 @@ export const StudioLayout: React.FC = () => {
               </span>
             </div>
             <div className="flex-1 overflow-y-auto p-4">
-              <YouTubeSeoTab />
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center py-12 text-xs text-gray-500">
+                    Loading workspace...
+                  </div>
+                }
+              >
+                <YouTubeSeoTab />
+              </Suspense>
             </div>
           </div>
 
@@ -441,60 +626,167 @@ export const StudioLayout: React.FC = () => {
               </div>
 
               {/* YouTube Live Video Feed Card Mockup (Live ThumbnailCanvas + Live SEO Title) */}
-              <div className="rounded-xl overflow-hidden bg-gray-900 border border-gray-800 shadow-lg group">
-                <div className="relative aspect-video bg-black flex items-center justify-center border-b border-gray-800/80 overflow-hidden">
-                  <ThumbnailCanvas
-                    config={thumbnailConfig}
-                    videoConfig={config}
-                    reciterInfo={reciters[config.reciterIndex]}
-                    customTimestamp={customTimestamp}
-                    className="max-h-full max-w-full"
-                  />
-                  <div className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/85 text-[10px] font-mono font-bold text-white shadow z-20">
-                    {Math.floor(Number(durationSec) / 60)}:{String(Math.floor(Number(durationSec) % 60)).padStart(2, '0')}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-gray-400 uppercase tracking-wider">
+                    YouTube Feed Card Simulator
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex bg-gray-900 p-0.5 rounded-lg border border-gray-800">
+                      <button
+                        type="button"
+                        onClick={() => setFeedViewport('desktop')}
+                        className={`flex items-center gap-1 px-2 py-0.5 rounded transition ${
+                          feedViewport === 'desktop' ? 'bg-gray-800 text-white font-semibold' : 'text-gray-400'
+                        }`}
+                      >
+                        <Monitor className="w-3 h-3" />
+                        <span>Desktop</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFeedViewport('mobile')}
+                        className={`flex items-center gap-1 px-2 py-0.5 rounded transition ${
+                          feedViewport === 'mobile' ? 'bg-gray-800 text-amber-300 font-semibold' : 'text-gray-400'
+                        }`}
+                      >
+                        <Smartphone className="w-3 h-3" />
+                        <span>Mobile (60ch)</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFeedTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                      className="p-1 rounded-lg bg-gray-900 border border-gray-800 text-gray-300 hover:text-white transition"
+                      title="Toggle YouTube Dark / Light Theme"
+                    >
+                      {feedTheme === 'dark' ? <Sun className="w-3 h-3 text-amber-400" /> : <Moon className="w-3 h-3 text-indigo-400" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsFeedSimulatorOpen(true)}
+                      className="flex items-center gap-1 px-2 py-1 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-800 text-amber-300 font-semibold transition"
+                      title="Open Full YouTube Home Feed, Search & A/B/C Test & Compare Simulator"
+                    >
+                      <LayoutGrid className="w-3 h-3" />
+                      <span>Feed Simulator</span>
+                    </button>
                   </div>
-                  <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 backdrop-blur-sm text-amber-300 text-[10px] font-mono border border-amber-500/30 z-20">
-                    Live Thumbnail Preview
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setWorkspaceMode('thumbnail')}
-                    className="absolute top-2 right-2 flex items-center gap-1 px-2 py-0.5 rounded bg-black/80 hover:bg-amber-500 text-gray-200 hover:text-black border border-gray-700 hover:border-amber-400 text-[10px] font-semibold transition opacity-90 group-hover:opacity-100 z-20"
-                    title="Customize thumbnail in Thumbnail Studio (Ctrl+2)"
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    <span>Edit Thumbnail</span>
-                  </button>
                 </div>
 
-                <div className="p-3.5 flex gap-3">
-                  {config.logoPath && !publishAvatarError ? (
-                    <img
-                      src={getMediaUrl(config.logoPath)}
-                      alt="Channel Logo"
-                      onError={() => setPublishAvatarError(true)}
-                      className="w-9 h-9 rounded-full object-cover ring-1 ring-amber-500/40 flex-shrink-0 shadow-sm"
-                    />
-                  ) : (
-                    <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-amber-500 to-amber-400 flex items-center justify-center text-black font-bold text-xs flex-shrink-0 shadow-sm">
-                      {config.channelHandle ? config.channelHandle.replace('@', '').slice(0, 2).toUpperCase() : 'QC'}
+                <div
+                  className={`rounded-xl overflow-hidden border shadow-lg group mx-auto transition-all ${
+                    feedViewport === 'mobile' ? 'max-w-[360px]' : 'w-full'
+                  } ${
+                    feedTheme === 'light'
+                      ? 'bg-[#ffffff] border-gray-300 text-gray-900'
+                      : 'bg-gray-900 border-gray-800 text-white'
+                  }`}
+                >
+                  <div className="relative aspect-video bg-black flex items-center justify-center border-b border-gray-800/80 overflow-hidden">
+                    <Suspense
+                      fallback={
+                        <div className="flex items-center justify-center text-xs text-gray-500">
+                          Loading workspace...
+                        </div>
+                      }
+                    >
+                      <ThumbnailCanvas
+                        config={thumbnailConfig}
+                        videoConfig={config}
+                        reciterInfo={reciters[config.reciterIndex]}
+                        customTimestamp={customTimestamp}
+                        ayahs={ayahs}
+                        durationSeconds={Number(durationSec)}
+                        className="max-h-full max-w-full"
+                      />
+                    </Suspense>
+                    <div className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/85 text-[10px] font-mono font-bold text-white shadow z-20">
+                      {Math.floor(Number(durationSec) / 60)}:{String(Math.floor(Number(durationSec) % 60)).padStart(2, '0')}
                     </div>
-                  )}
-                  <div className="flex-1 min-w-0">
-                    <h4 className="text-xs font-bold text-white leading-snug line-clamp-2">
-                      {seoTitle?.trim() ||
-                        `Surah ${currentSurah.nameTransliterated} (${config.fromAyah}–${config.toAyah}) | Heart-Touching Quran Recitation`}
-                    </h4>
-                    <div className="flex items-center gap-1.5 text-[11px] text-gray-400 mt-1 flex-wrap">
-                      <span>{config.channelHandle || '@QuranRecitationStudio'}</span>
-                      {reciters[config.reciterIndex]?.name && (
-                        <>
-                          <span>•</span>
-                          <span className="truncate max-w-[180px]">{reciters[config.reciterIndex].name}</span>
-                        </>
+                    <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 backdrop-blur-sm text-amber-300 text-[10px] font-mono border border-amber-500/30 z-20">
+                      Live Thumbnail Preview
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceMode('thumbnail')}
+                      className="absolute top-2 right-2 flex items-center gap-1 px-2 py-0.5 rounded bg-black/80 hover:bg-amber-500 text-gray-200 hover:text-black border border-gray-700 hover:border-amber-400 text-[10px] font-semibold transition opacity-90 group-hover:opacity-100 z-20"
+                      title="Customize thumbnail in Thumbnail Studio (Ctrl+2)"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Edit Thumbnail</span>
+                    </button>
+                  </div>
+
+                  <div className="p-3.5 flex gap-3">
+                    {config.logoPath && !publishAvatarError ? (
+                      <img
+                        src={getMediaUrl(config.logoPath)}
+                        alt="Channel Logo"
+                        onError={() => setPublishAvatarError(true)}
+                        className="w-9 h-9 rounded-full object-cover ring-1 ring-amber-500/40 flex-shrink-0 shadow-sm"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-amber-500 to-amber-400 flex items-center justify-center text-black font-bold text-xs flex-shrink-0 shadow-sm">
+                        {(channelSeoProfile.channelHandle || config.channelHandle)
+                          ? (channelSeoProfile.channelHandle || config.channelHandle)!.replace('@', '').slice(0, 2).toUpperCase()
+                          : 'QC'}
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0 space-y-1">
+                      {publishFeedPreview.featuredHashtags.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 text-[10px] font-mono text-sky-400">
+                          {publishFeedPreview.featuredHashtags.map((tag) => (
+                            <span key={tag}>{tag}</span>
+                          ))}
+                        </div>
                       )}
-                      <span>•</span>
-                      <span className="text-emerald-400">Preview Ready</span>
+                      {(() => {
+                        const rawTitle =
+                          seoTitle?.trim() ||
+                          `Surah ${currentSurah.nameTransliterated} (${config.fromAyah}–${config.toAyah}) | Peaceful Quran Recitation`;
+                        const shownTitle =
+                          feedViewport === 'mobile' && rawTitle.length > 60
+                            ? rawTitle.slice(0, 60).trimEnd() + '…'
+                            : rawTitle;
+                        return (
+                          <h4
+                            dir={seoOptions.language === 'ar' ? 'rtl' : 'ltr'}
+                            className={`text-xs font-bold leading-snug line-clamp-2 ${
+                              feedTheme === 'light' ? 'text-gray-900' : 'text-white'
+                            }`}
+                          >
+                            {shownTitle}
+                          </h4>
+                        );
+                      })()}
+                      <div
+                        className={`flex items-center gap-1.5 text-[11px] flex-wrap ${
+                          feedTheme === 'light' ? 'text-gray-600' : 'text-gray-400'
+                        }`}
+                      >
+                        <span>{channelSeoProfile.channelName || channelSeoProfile.channelHandle || config.channelHandle || '@QuranRecitationStudio'}</span>
+                        {reciters[config.reciterIndex]?.name && (
+                          <>
+                            <span>•</span>
+                            <span className="truncate max-w-[180px]">{reciters[config.reciterIndex].name}</span>
+                          </>
+                        )}
+                        <span>•</span>
+                        <span className="text-emerald-500 font-medium">
+                          {publishFeedPreview.resolvedFmt === 'shorts' ? 'Shorts Ready' : 'Preview Ready'}
+                        </span>
+                      </div>
+                      {publishFeedPreview.snippet && (
+                        <p
+                          dir={seoOptions.language === 'ar' ? 'rtl' : 'ltr'}
+                          className={`text-[10px] leading-snug line-clamp-2 pt-0.5 ${
+                            feedTheme === 'light' ? 'text-gray-500' : 'text-gray-400/90'
+                          }`}
+                        >
+                          {publishFeedPreview.snippet}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -573,8 +865,31 @@ export const StudioLayout: React.FC = () => {
                 </div>
               </div>
 
-              {/* Action Row: Edit Thumbnail + Export Video */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {/* Action Row: Edit Thumbnail + Publish Bundle + Export Video */}
+              {bundleExportStatus && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-[11px] text-emerald-200">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                    <span className="truncate">
+                      Saved Publish Bundle ({bundleExportStatus.count} files,{' '}
+                      {bundleExportStatus.variantCount} thumbnail variant
+                      {bundleExportStatus.variantCount > 1 ? 's' : ''})
+                    </span>
+                  </div>
+                  {bundleExportStatus.folderPath && (
+                    <button
+                      type="button"
+                      onClick={() => window.electronAPI?.showInFolder(bundleExportStatus.folderPath!)}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 font-semibold flex-shrink-0 transition"
+                    >
+                      <FolderOpen className="w-3 h-3" />
+                      <span>Open Folder</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                 <button
                   type="button"
                   onClick={() => setWorkspaceMode('thumbnail')}
@@ -582,6 +897,20 @@ export const StudioLayout: React.FC = () => {
                 >
                   <Sparkles className="w-4 h-4 text-amber-400" />
                   <span>Edit Thumbnail</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportPublishBundle}
+                  disabled={isExportingBundle}
+                  className="flex items-center justify-center gap-2 py-3 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 font-semibold text-xs transition disabled:opacity-60"
+                  title="Export Thumbnails (A/B/C <2MB), YouTube SEO Kit, Metadata JSON & SRT Captions into one folder"
+                >
+                  {isExportingBundle ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-emerald-300" />
+                  ) : (
+                    <Package className="w-4 h-4 text-emerald-400" />
+                  )}
+                  <span>{isExportingBundle ? 'Bundling...' : 'Publish Bundle'}</span>
                 </button>
                 <button
                   type="button"
@@ -597,8 +926,22 @@ export const StudioLayout: React.FC = () => {
         </div>
       )}
 
-      {/* Global Export Progress Modal */}
-      <ExportDialog />
+      {/* Global Export Progress Modal (keep mounted once opened to preserve listener & state) */}
+      {hasMountedExportDialog && (
+        <Suspense fallback={null}>
+          <ExportDialog />
+        </Suspense>
+      )}
+
+      {/* Full Offline YouTube Feed, Search & A/B/C Test Simulator */}
+      {isFeedSimulatorOpen && (
+        <Suspense fallback={null}>
+          <YouTubeFeedSimulatorModal
+            isOpen={isFeedSimulatorOpen}
+            onClose={() => setIsFeedSimulatorOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

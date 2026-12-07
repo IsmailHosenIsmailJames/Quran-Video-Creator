@@ -1,12 +1,23 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, useEffect } from 'react';
 import { Header } from './components/layout/Header';
 import { StudioLayout } from './components/layout/StudioLayout';
-import { ShortcutsHelpModal } from './components/modals/ShortcutsHelpModal';
-import { CommandPaletteModal } from './components/modals/CommandPaletteModal';
 import { useStudioStore } from './store/studio-store';
 
+const ShortcutsHelpModal = React.lazy(() =>
+  import('./components/modals/ShortcutsHelpModal').then((m) => ({
+    default: m.ShortcutsHelpModal,
+  }))
+);
+const CommandPaletteModal = React.lazy(() =>
+  import('./components/modals/CommandPaletteModal').then((m) => ({
+    default: m.CommandPaletteModal,
+  }))
+);
+
 export const App: React.FC = () => {
-  const { initializeStudio } = useStudioStore();
+  const initializeStudio = useStudioStore((s) => s.initializeStudio);
+  const isHelpModalOpen = useStudioStore((s) => s.isHelpModalOpen);
+  const isCommandPaletteOpen = useStudioStore((s) => s.isCommandPaletteOpen);
 
   useEffect(() => {
     initializeStudio();
@@ -192,8 +203,16 @@ export const App: React.FC = () => {
     <div className="flex flex-col h-screen w-screen bg-[#090d16] text-gray-100 overflow-hidden font-sans">
       <Header />
       <StudioLayout />
-      <ShortcutsHelpModal />
-      <CommandPaletteModal />
+      {isHelpModalOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsHelpModal />
+        </Suspense>
+      )}
+      {isCommandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPaletteModal />
+        </Suspense>
+      )}
     </div>
   );
 };

@@ -7,8 +7,10 @@ import { recitationService } from './services/recitation-service';
 import { remotionRunner } from './services/remotion-runner';
 import { settingsService } from './services/settings-service';
 import { renderSessionManager } from './services/render-session-manager';
+import { hwAccelService } from './services/hw-accel-service';
 import { ScriptType, VideoTemplateConfig, AyahSequenceData } from '../shared/types';
-import { ThumbnailConfig } from '../shared/thumbnail-types';
+import { ThumbnailConfig, SavedThumbnailTemplate } from '../shared/thumbnail-types';
+import { ChannelSeoProfile, YouTubeDescriptionOptions } from '../shared/youtube-seo-generator';
 
 export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   // 1. Scripture lookups
@@ -346,6 +348,94 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     }
   });
 
+  ipcMain.handle(
+    'file:save-text',
+    async (
+      _,
+      content: string,
+      defaultFileName: string,
+      filters?: Array<{ name: string; extensions: string[] }>
+    ) => {
+      try {
+        const lastExportDir = settingsService.getLastDirectory('export');
+        let defaultPath = defaultFileName || 'export.txt';
+        if (lastExportDir && fs.existsSync(lastExportDir)) {
+          defaultPath = path.join(lastExportDir, path.basename(defaultPath));
+        }
+
+        const result = await dialog.showSaveDialog(mainWindow, {
+          title: 'Save File',
+          defaultPath,
+          filters: filters && filters.length > 0 ? filters : [{ name: 'Text Files', extensions: ['txt'] }],
+        });
+
+        if (result.canceled || !result.filePath) {
+          return null;
+        }
+
+        await fs.promises.writeFile(result.filePath, content, 'utf-8');
+        const chosenDir = path.dirname(result.filePath);
+        if (chosenDir && fs.existsSync(chosenDir)) {
+          settingsService.setLastDirectory('export', chosenDir);
+        }
+        return result.filePath;
+      } catch (err) {
+        console.error('Failed to save text file:', err);
+        return null;
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'seo:export-bundle',
+    async (
+      _,
+      bundleFolderName: string,
+      files: Array<{ fileName: string; content: string; encoding?: 'utf8' | 'dataUrl' }>
+    ) => {
+      try {
+        const lastExportDir = settingsService.getLastDirectory('export');
+        const result = await dialog.showOpenDialog(mainWindow, {
+          title: 'Choose Folder for YouTube Publish Bundle',
+          defaultPath: lastExportDir && fs.existsSync(lastExportDir) ? lastExportDir : undefined,
+          properties: ['openDirectory', 'createDirectory'],
+        });
+
+        if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+          return null;
+        }
+
+        const parentDir = result.filePaths[0];
+        const safeFolderName = (bundleFolderName || 'YouTube_SEO_Bundle')
+          .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+          .trim() || 'YouTube_SEO_Bundle';
+        const targetFolder = path.join(parentDir, safeFolderName);
+        await fs.promises.mkdir(targetFolder, { recursive: true });
+
+        const filesWritten: string[] = [];
+        for (const f of files || []) {
+          const safeName = path.basename(f.fileName || '').trim();
+          if (!safeName) continue;
+          const destPath = path.join(targetFolder, safeName);
+          if (f.encoding === 'dataUrl') {
+            const base64Data = (f.content || '').replace(/^data:[^;]+;base64,/, '');
+            const buffer = Buffer.from(base64Data, 'base64');
+            await fs.promises.writeFile(destPath, buffer);
+          } else {
+            await fs.promises.writeFile(destPath, f.content ?? '', 'utf-8');
+          }
+          filesWritten.push(destPath);
+        }
+
+        settingsService.setLastDirectory('export', parentDir);
+        return { folderPath: targetFolder, filesWritten };
+      } catch (err) {
+        console.error('Failed to export SEO bundle:', err);
+        return null;
+      }
+    }
+  );
+
   ipcMain.handle('media:probe-duration', async (_, filePath: string) => {
     try {
       const { Input, FilePathSource, ALL_FORMATS } = require('mediabunny');
@@ -366,6 +456,10 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   });
 
   // 5. Video Rendering
+  ipcMain.handle('render:get-hardware-info', async () => {
+    return hwAccelService.detectHardwareEncoder();
+  });
+
   ipcMain.handle(
     'render:check-session',
     async (
@@ -447,6 +541,33 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
 
   ipcMain.handle('settings:save-thumbnail', async (_, settings: Partial<ThumbnailConfig>) => {
     settingsService.saveThumbnailSettings(settings);
+    return { success: true };
+  });
+
+  ipcMain.handle('settings:load-channel-seo-profile', async () => {
+    return settingsService.loadChannelSeoProfile();
+  });
+
+  ipcMain.handle('settings:save-channel-seo-profile', async (_, profile: Partial<ChannelSeoProfile>) => {
+    settingsService.saveChannelSeoProfile(profile);
+    return { success: true };
+  });
+
+  ipcMain.handle('settings:load-seo-options', async () => {
+    return settingsService.loadSeoOptions();
+  });
+
+  ipcMain.handle('settings:save-seo-options', async (_, options: Partial<YouTubeDescriptionOptions>) => {
+    settingsService.saveSeoOptions(options);
+    return { success: true };
+  });
+
+  ipcMain.handle('settings:load-thumbnail-templates', async () => {
+    return settingsService.loadSavedThumbnailTemplates();
+  });
+
+  ipcMain.handle('settings:save-thumbnail-templates', async (_, templates: SavedThumbnailTemplate[]) => {
+    settingsService.saveSavedThumbnailTemplates(templates);
     return { success: true };
   });
 }

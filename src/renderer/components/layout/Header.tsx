@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useStudioStore, WorkspaceMode } from '../../store/studio-store';
 import { getSurahByNumber } from '../../../shared/surahs';
 import { getSurahNameLocalized } from '../../../shared/surah-localization';
@@ -30,7 +31,23 @@ export const Header: React.FC = () => {
     redoConfig,
     saveProjectToFile,
     openProjectFromFile,
-  } = useStudioStore();
+  } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      totalDurationInFrames: s.totalDurationInFrames,
+      setExportModalOpen: s.setExportModalOpen,
+      workspaceMode: s.workspaceMode,
+      setWorkspaceMode: s.setWorkspaceMode,
+      setHelpModalOpen: s.setHelpModalOpen,
+      setCommandPaletteOpen: s.setCommandPaletteOpen,
+      canUndo: s.canUndo,
+      canRedo: s.canRedo,
+      undoConfig: s.undoConfig,
+      redoConfig: s.redoConfig,
+      saveProjectToFile: s.saveProjectToFile,
+      openProjectFromFile: s.openProjectFromFile,
+    }))
+  );
 
   const currentSurah = getSurahByNumber(config.surahNumber);
   const surahCode = `surah${String(config.surahNumber).padStart(3, '0')}`;

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowRight,
   Command,
@@ -56,7 +57,25 @@ export const CommandPaletteModal: React.FC = () => {
     activeVideoPresetId,
     config,
     toggleSafeZoneOverlay,
-  } = useStudioStore();
+  } = useStudioStore(
+    useShallow((s) => ({
+      isCommandPaletteOpen: s.isCommandPaletteOpen,
+      setCommandPaletteOpen: s.setCommandPaletteOpen,
+      navigateToTabSection: s.navigateToTabSection,
+      setWorkspaceMode: s.setWorkspaceMode,
+      workspaceMode: s.workspaceMode,
+      isProMode: s.isProMode,
+      toggleProMode: s.toggleProMode,
+      toggleSidebarCollapsed: s.toggleSidebarCollapsed,
+      toggleTimelineCollapsed: s.toggleTimelineCollapsed,
+      setExportModalOpen: s.setExportModalOpen,
+      setHelpModalOpen: s.setHelpModalOpen,
+      applyVideoStylePreset: s.applyVideoStylePreset,
+      activeVideoPresetId: s.activeVideoPresetId,
+      config: s.config,
+      toggleSafeZoneOverlay: s.toggleSafeZoneOverlay,
+    }))
+  );
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
