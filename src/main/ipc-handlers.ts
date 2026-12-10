@@ -8,7 +8,7 @@ import { remotionRunner } from './services/remotion-runner';
 import { settingsService } from './services/settings-service';
 import { renderSessionManager } from './services/render-session-manager';
 import { hwAccelService } from './services/hw-accel-service';
-import { ScriptType, VideoTemplateConfig, AyahSequenceData } from '../shared/types';
+import { ScriptType, VideoTemplateConfig, AyahSequenceData, SavedCustomReciter } from '../shared/types';
 import { ThumbnailConfig, SavedThumbnailTemplate } from '../shared/thumbnail-types';
 import { ChannelSeoProfile, YouTubeDescriptionOptions } from '../shared/youtube-seo-generator';
 
@@ -614,6 +614,15 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
 
   ipcMain.handle('settings:save-thumbnail-templates', async (_, templates: SavedThumbnailTemplate[]) => {
     settingsService.saveSavedThumbnailTemplates(templates);
+    return { success: true };
+  });
+
+  ipcMain.handle('settings:load-custom-reciters', async () => {
+    return settingsService.loadSavedCustomReciters();
+  });
+
+  ipcMain.handle('settings:save-custom-reciters', async (_, reciters: SavedCustomReciter[]) => {
+    settingsService.saveSavedCustomReciters(reciters);
     return { success: true };
   });
 }

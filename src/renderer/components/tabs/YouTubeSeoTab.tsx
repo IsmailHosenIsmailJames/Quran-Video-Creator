@@ -33,7 +33,11 @@ import {
   SubtitleTrackMode,
 } from '../../../shared/subtitle-exporter';
 import { getSurahByNumber } from '../../../shared/surahs';
-import { getSurahNameLocalized, getReciterNameLocalized } from '../../../shared/surah-localization';
+import {
+  resolveActiveReciterInfo,
+  getResolvedReciterDisplayName,
+} from '../../../shared/reciter-utils';
+import { getSurahNameLocalized } from '../../../shared/surah-localization';
 import { isSalatJammatManifest } from '../../../shared/types';
 import {
   Youtube,
@@ -130,7 +134,10 @@ export const YouTubeSeoTab: React.FC = () => {
   const [activeLocalizeTab, setActiveLocalizeTab] = useState<SeoLanguage>('en');
   const [bundleBanner, setBundleBanner] = useState<{ message: string; folderPath?: string } | null>(null);
 
-  const reciterInfo = reciters[config.reciterIndex];
+  const reciterInfo = useMemo(
+    () => resolveActiveReciterInfo(config, reciters),
+    [config, reciters]
+  );
   const surahMeta = getSurahByNumber(config.surahNumber);
   const lang: SeoLanguage = seoOptions.language || 'bn';
   const isBn = lang === 'bn';
@@ -561,7 +568,7 @@ export const YouTubeSeoTab: React.FC = () => {
       ? `سورة ${surahMeta?.nameArabic || config.surahNumber}`
       : `Surah ${surahMeta?.nameTransliterated || config.surahNumber}`;
 
-  const reciterDisplayName = getReciterNameLocalized(reciterInfo?.name, lang);
+  const reciterDisplayName = getResolvedReciterDisplayName(reciterInfo, lang);
   const titleCutoff = resolvedFormat === 'shorts' ? 48 : 65;
   const activeTitleLen = activeTitle.trim().length;
 

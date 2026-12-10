@@ -36,6 +36,7 @@ import {
   ChunkFrameDedupPlan,
 } from '../../shared/foreground-frame-planner';
 import { buildAudioMasteringFilters } from '../../shared/visual-effects-utils';
+import { resolveActiveReciterInfo } from '../../shared/reciter-utils';
 
 class RemotionRunnerService {
   private activeJobs = new Map<string, { cancel: () => void }>();
@@ -1281,10 +1282,26 @@ class RemotionRunnerService {
         }
       }
 
+      // Sanitize custom reciter portrait path if present
+      let sanitizedCustomReciterImagePath: string | undefined = undefined;
+      if (config.customReciterImagePath) {
+        const cleanReciterImg = cleanMediaFilePath(config.customReciterImagePath);
+        if (
+          cleanReciterImg.startsWith('http://') ||
+          cleanReciterImg.startsWith('https://') ||
+          cleanReciterImg.startsWith('data:')
+        ) {
+          sanitizedCustomReciterImagePath = cleanReciterImg;
+        } else if (fs.existsSync(cleanReciterImg)) {
+          sanitizedCustomReciterImagePath = localMediaServer.getMediaUrl(cleanReciterImg);
+        }
+      }
+
       // Convert any local filesystem or app-media paths into HTTP streaming URLs for Headless Chrome
       const sanitizedConfig: VideoTemplateConfig = {
         ...config,
         logoPath: sanitizedLogoPath,
+        customReciterImagePath: sanitizedCustomReciterImagePath,
         introCustomLogo: sanitizedIntroCustomLogo,
         introVideoPath: sanitizedIntroVideoPath,
         outroCustomLogo: sanitizedOutroCustomLogo,
@@ -1379,7 +1396,7 @@ class RemotionRunnerService {
       }
 
       const reciters = recitationService.getReciters();
-      const reciter = reciters[config.reciterIndex];
+      const reciter = resolveActiveReciterInfo(sanitizedConfig, reciters);
 
       const effectiveRawAudioPath =
         config.useRecitationVideoAudio && config.recitationVideoPath

@@ -33,6 +33,7 @@ import { AudioReverbPreset, WaveformType, isSalatJammatManifest } from '../../..
 import { formatDurationMs } from '../../../shared/custom-timestamp-utils';
 import { getMediaUrl } from '../../../shared/media-url';
 import { PreambleOpeningSection } from '../PreambleOpeningSection';
+import { ReciterIdentityCard } from '../ReciterIdentityCard';
 
 interface WaveformStyleOption {
   id: WaveformType;
@@ -687,6 +688,13 @@ export const AudioTab: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* Custom / Local Reciter Name, Style, Localized Names & Saved Profiles */}
+        <ReciterIdentityCard
+          defaultExpanded={Boolean(
+            isCustomFileAudioActive || (config.useRecitationVideoAudio && config.recitationVideoPath)
+          )}
+        />
 
         {/* Recitation Playback Speed */}
         <div className="p-3 rounded-xl bg-gray-950/70 border border-gray-800 space-y-2">

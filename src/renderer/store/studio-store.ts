@@ -15,6 +15,7 @@ import {
   WhisperSalatAyahTiming,
   UnifiedTimestampManifest,
   isSalatJammatManifest,
+  SavedCustomReciter,
 } from '../../shared/types';
 import {
   DEFAULT_TEMPLATE_CONFIG,
@@ -192,6 +193,7 @@ interface StudioState {
   activeThumbnailVariantSlot: ThumbnailVariantSlot;
   thumbnailVariants: Partial<Record<ThumbnailVariantSlot, ThumbnailConfig>>;
   savedThumbnailTemplates: SavedThumbnailTemplate[];
+  savedCustomReciters: SavedCustomReciter[];
 
   // Actions
   setWorkspaceMode: (mode: WorkspaceMode) => void;
@@ -242,6 +244,9 @@ interface StudioState {
   saveCurrentThumbnailAsTemplate: (name: string) => void;
   applySavedThumbnailTemplate: (templateId: string) => void;
   deleteSavedThumbnailTemplate: (templateId: string) => void;
+  saveCurrentCustomReciterProfile: () => void;
+  applySavedCustomReciterProfile: (profileId: string) => void;
+  deleteSavedCustomReciterProfile: (profileId: string) => void;
   setCurrentFrame: (currentFrame: number) => void;
   setIsPlaying: (isPlaying: boolean) => void;
   updateConfig: (partial: Partial<VideoTemplateConfig>) => void;
@@ -524,6 +529,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   activeThumbnailVariantSlot: 'A',
   thumbnailVariants: {},
   savedThumbnailTemplates: [],
+  savedCustomReciters: [],
 
   setWorkspaceMode: (mode) => {
     if (mode === 'thumbnail') {
@@ -903,6 +909,55 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ savedThumbnailTemplates: next });
     window.electronAPI?.saveSavedThumbnailTemplates?.(next).catch((err: any) =>
       console.warn('Failed to persist thumbnail template deletion:', err)
+    );
+  },
+  saveCurrentCustomReciterProfile: () => {
+    const { config, savedCustomReciters } = get();
+    const cleanName = config.customReciterName?.trim();
+    if (!cleanName) return;
+    const existingIdx = savedCustomReciters.findIndex(
+      (r) => r.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    const profile: SavedCustomReciter = {
+      id: existingIdx >= 0 ? savedCustomReciters[existingIdx].id : `reciter_${Date.now()}`,
+      name: cleanName,
+      style: config.customReciterStyle?.trim() || undefined,
+      nameBn: config.customReciterNameBn?.trim() || undefined,
+      nameAr: config.customReciterNameAr?.trim() || undefined,
+      imagePath: config.customReciterImagePath?.trim() || undefined,
+      createdAt: Date.now(),
+    };
+    const next =
+      existingIdx >= 0
+        ? savedCustomReciters.map((r, i) => (i === existingIdx ? profile : r))
+        : [profile, ...savedCustomReciters];
+    set({
+      savedCustomReciters: next,
+      statusMessage: `Saved custom reciter profile: ${cleanName}`,
+    });
+    window.electronAPI?.saveSavedCustomReciters?.(next).catch((err: any) =>
+      console.warn('Failed to persist custom reciter profile:', err)
+    );
+  },
+  applySavedCustomReciterProfile: (profileId) => {
+    const { savedCustomReciters } = get();
+    const found = savedCustomReciters.find((r) => r.id === profileId);
+    if (!found) return;
+    get().updateConfig({
+      customReciterEnabled: true,
+      customReciterName: found.name,
+      customReciterStyle: found.style || '',
+      customReciterNameBn: found.nameBn || '',
+      customReciterNameAr: found.nameAr || '',
+      customReciterImagePath: found.imagePath || undefined,
+    });
+  },
+  deleteSavedCustomReciterProfile: (profileId) => {
+    const { savedCustomReciters } = get();
+    const next = savedCustomReciters.filter((r) => r.id !== profileId);
+    set({ savedCustomReciters: next });
+    window.electronAPI?.saveSavedCustomReciters?.(next).catch((err: any) =>
+      console.warn('Failed to persist custom reciter deletion:', err)
     );
   },
   applyThumbnailPreset: (presetId) => {
@@ -3284,6 +3339,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         }
       }
 
+      let savedCustomReciters: SavedCustomReciter[] = [];
+      if (api.loadSavedCustomReciters) {
+        try {
+          savedCustomReciters = await api.loadSavedCustomReciters();
+        } catch (err) {
+          console.error('Failed to load saved custom reciters:', err);
+        }
+      }
+
       if (savedSettings.channelHandle === '@AnNafee_Official') {
         savedSettings.channelHandle = '';
       }
@@ -3541,6 +3605,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         config: resolvedConfig,
         thumbnailConfig: initialThumbnailConfig,
         savedThumbnailTemplates: savedTemplates,
+        savedCustomReciters,
         channelSeoProfile: initialChannelSeoProfile,
         seoOptions: initialSeoOptions,
         customTimestamp: finalManifest,

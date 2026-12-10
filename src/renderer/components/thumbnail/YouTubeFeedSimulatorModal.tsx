@@ -9,6 +9,7 @@ import {
 } from '../../../shared/youtube-seo-generator';
 import { getSurahByNumber } from '../../../shared/surahs';
 import { formatTimeCode } from '../../../shared/custom-timestamp-utils';
+import { resolveActiveReciterInfo } from '../../../shared/reciter-utils';
 import {
   exportThumbnailVariantsBatch,
   resolveEffectiveVariants,
@@ -157,7 +158,10 @@ export const YouTubeFeedSimulatorModal: React.FC<YouTubeFeedSimulatorModalProps>
   const durationSeconds = totalDurationInFrames > 0 ? totalDurationInFrames / (config.fps || 30) : 268;
   const durationBadge = formatTimeCode(durationSeconds);
   const surah = getSurahByNumber(config.surahNumber);
-  const reciterInfo = reciters[config.reciterIndex];
+  const reciterInfo = useMemo(
+    () => resolveActiveReciterInfo(config, reciters),
+    [config, reciters]
+  );
 
   const effectiveVariantsMap = useMemo(() => {
     const list = resolveEffectiveVariants(

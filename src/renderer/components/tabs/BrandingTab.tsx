@@ -17,6 +17,7 @@ import { BumperConfigSection } from './BumperConfigSection';
 import { getMediaUrl } from '../../../shared/media-url';
 import { TITLE_CARD_PRESET_OPTIONS } from '../../../shared/constants';
 import { TransitionType, VideoTemplateConfig } from '../../../shared/types';
+import { resolveActiveReciterInfo } from '../../../shared/reciter-utils';
 
 type BrandingSectionKey = 'intro' | 'titleCard' | 'watermark' | 'outro';
 
@@ -46,6 +47,40 @@ const HeaderSwitch: React.FC<HeaderSwitchProps> = ({
         className={`w-4 h-4 ${checkboxAccent} rounded cursor-pointer`}
       />
     </label>
+  );
+};
+
+const ActiveReciterTitleCardChip: React.FC = () => {
+  const { config, reciters, navigateToTabSection } = useStudioStore(
+    useShallow((s) => ({
+      config: s.config,
+      reciters: s.reciters,
+      navigateToTabSection: s.navigateToTabSection,
+    }))
+  );
+  const active = resolveActiveReciterInfo(config, reciters);
+  if (!active) return null;
+
+  return (
+    <div className="pt-2 mt-2 border-t border-gray-800/70 flex items-center justify-between gap-2 text-[11px]">
+      <div className="min-w-0 truncate text-gray-400">
+        <span>Showing: </span>
+        <strong className="text-gray-200">{active.name}</strong>
+        {active.style && <span className="text-amber-300/90"> • {active.style}</span>}
+        {active.isCustom && (
+          <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+            Custom
+          </span>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={() => navigateToTabSection('audio', 'audio-reciter-identity')}
+        className="text-[10px] px-2 py-1 rounded-md bg-gray-900 hover:bg-gray-800 border border-gray-700 text-amber-300 transition shrink-0"
+      >
+        Edit Reciter
+      </button>
+    </div>
   );
 };
 
@@ -269,6 +304,7 @@ export const BrandingTab: React.FC = () => {
                       <span>Translation Book</span>
                     </label>
                   </div>
+                  <ActiveReciterTitleCardChip />
                 </div>
 
                 {/* Theme Accent Color */}

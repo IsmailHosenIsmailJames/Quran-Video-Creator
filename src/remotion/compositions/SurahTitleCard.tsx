@@ -10,6 +10,7 @@ import {
 import { VideoTemplateConfig, TransitionType, ReciterInfo } from '../../shared/types';
 import { getSurahByNumber } from '../../shared/surahs';
 import { getLocalizedHeader, getTranslationBookName } from '../../shared/surah-localization';
+import { resolveActiveReciterInfo } from '../../shared/reciter-utils';
 
 interface SurahTitleCardProps {
   config: VideoTemplateConfig;
@@ -37,9 +38,16 @@ export const SurahTitleCard: React.FC<SurahTitleCardProps> = ({
   const preset = config.titleCardPreset || 'royal-gold';
   const themeColor = config.titleCardThemeColor || '#F59E0B';
 
-  // Reciter & recitation style info
-  const reciterName = reciterInfo?.name?.trim() || 'Holy Quran Recitation';
-  const reciterStyle = reciterInfo?.style?.trim();
+  // Reciter & recitation style info (respecting custom reciter overrides)
+  const resolvedReciter = resolveActiveReciterInfo(
+    { ...config, reciterIndex: 0 },
+    reciterInfo ? [reciterInfo] : []
+  );
+  const reciterName = resolvedReciter?.name?.trim() || reciterInfo?.name?.trim() || 'Holy Quran Recitation';
+  const reciterStyle =
+    resolvedReciter?.style !== undefined
+      ? resolvedReciter.style.trim()
+      : reciterInfo?.style?.trim();
 
   // Translation book name
   const translationBookName = getTranslationBookName(config);
@@ -522,7 +530,7 @@ export const SurahTitleCard: React.FC<SurahTitleCardProps> = ({
                     fontSize: `${pillFontSize}px`,
                     fontWeight: 600,
                     color: '#FFFFFF',
-                    fontFamily: 'Inter, sans-serif',
+                    fontFamily: "'Inter', 'Hind Siliguri', 'Noto Sans Bengali', 'Amiri', sans-serif",
                   }}
                 >
                   {reciterName}

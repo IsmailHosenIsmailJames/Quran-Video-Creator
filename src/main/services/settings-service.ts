@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
 import { app } from 'electron';
-import { VideoTemplateConfig } from '../../shared/types';
+import { VideoTemplateConfig, SavedCustomReciter } from '../../shared/types';
 import { ThumbnailConfig, SavedThumbnailTemplate } from '../../shared/thumbnail-types';
 import { ChannelSeoProfile, YouTubeDescriptionOptions } from '../../shared/youtube-seo-generator';
 
@@ -110,6 +110,12 @@ export const PERSISTABLE_CONFIG_KEYS: Array<keyof VideoTemplateConfig> = [
 
   // Audio & Waveform
   'reciterIndex',
+  'customReciterEnabled',
+  'customReciterName',
+  'customReciterStyle',
+  'customReciterNameBn',
+  'customReciterNameAr',
+  'customReciterImagePath',
   'recitationSpeed',
   'recitationSourceMode',
   'localLibraryRoot',
@@ -446,6 +452,34 @@ export class SettingsService {
       `).run(JSON.stringify(templates), now);
     } catch (err) {
       console.error('Failed to save thumbnail templates:', err);
+    }
+  }
+
+  public loadSavedCustomReciters(): SavedCustomReciter[] {
+    try {
+      const db = this.getDb();
+      const row = db.prepare("SELECT value FROM settings WHERE key = '__saved_custom_reciters'").get() as
+        | { value: string }
+        | undefined;
+      const parsed = row ? JSON.parse(row.value) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (err) {
+      console.warn('Failed to load saved custom reciters:', err);
+      return [];
+    }
+  }
+
+  public saveSavedCustomReciters(reciters: SavedCustomReciter[]): void {
+    if (!Array.isArray(reciters)) return;
+    try {
+      const db = this.getDb();
+      const now = Date.now();
+      db.prepare(`
+        INSERT OR REPLACE INTO settings (key, value, updated_at)
+        VALUES ('__saved_custom_reciters', ?, ?)
+      `).run(JSON.stringify(reciters), now);
+    } catch (err) {
+      console.error('Failed to save custom reciters:', err);
     }
   }
 

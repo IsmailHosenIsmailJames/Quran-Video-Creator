@@ -7,6 +7,7 @@ import { QuranVideoCompositionProps, AudioWaveformEnvelope } from '../../shared/
 import { Loader2, ShieldCheck, ShieldAlert, Maximize2, Smartphone, Monitor, Square, Radio, Sparkles } from 'lucide-react';
 import { StudioTimeline } from './timeline/StudioTimeline';
 import { isSalatJammatManifest } from '../../shared/types';
+import { resolveActiveReciterInfo, isCustomReciterActive } from '../../shared/reciter-utils';
 
 export const LivePreview: React.FC = () => {
   const {
@@ -159,15 +160,20 @@ export const LivePreview: React.FC = () => {
     return () => cancelAnimationFrame(animId);
   }, [isPlaying, setCurrentFrame]);
 
+  const activeReciterInfo = useMemo(
+    () => resolveActiveReciterInfo(config, reciters),
+    [config, reciters]
+  );
+
   const inputProps: QuranVideoCompositionProps = useMemo(() => {
     return {
       config,
       ayahs,
       totalDurationInFrames,
-      reciterInfo: reciters[config.reciterIndex],
+      reciterInfo: activeReciterInfo,
       fullAudioWaveformEnvelope,
     };
-  }, [config, ayahs, totalDurationInFrames, reciters, fullAudioWaveformEnvelope]);
+  }, [config, ayahs, totalDurationInFrames, activeReciterInfo, fullAudioWaveformEnvelope]);
 
   const { compWidth, compHeight } = useMemo(() => {
     if (config.aspectRatio === '9:16') {
@@ -277,25 +283,42 @@ export const LivePreview: React.FC = () => {
   }, [config, ayahs, currentFrame, totalDurationInFrames]);
 
   const audioSyncBadge = useMemo(() => {
+    const customName = isCustomReciterActive(config) ? config.customReciterName?.trim() : '';
     if (isSalatJammatManifest(customTimestamp)) {
-      return { label: "Salat Sync", sectionId: 'audio-ai-alignment', isSynced: true };
+      return {
+        label: customName ? `Salat • ${customName}` : 'Salat Sync',
+        sectionId: 'audio-ai-alignment',
+        isSynced: true,
+      };
     }
     if (customTimestamp) {
-      return { label: 'Whisper Sync', sectionId: 'audio-ai-alignment', isSynced: true };
+      return {
+        label: customName ? `${customName} • Sync` : 'Whisper Sync',
+        sectionId: 'audio-ai-alignment',
+        isSynced: true,
+      };
     }
     if (config.useRecitationVideoAudio && config.recitationVideoPath) {
-      return { label: 'Video Audio', sectionId: 'audio-source', isSynced: false };
+      return {
+        label: customName ? `${customName} • Video` : 'Video Audio',
+        sectionId: 'audio-reciter-identity',
+        isSynced: false,
+      };
     }
     if (config.recitationAudioMode === 'full-surah-file' && config.customAudioPath) {
-      return { label: 'Custom Audio', sectionId: 'audio-source', isSynced: false };
+      return {
+        label: customName ? `${customName} • Audio` : 'Custom Audio',
+        sectionId: 'audio-reciter-identity',
+        isSynced: false,
+      };
     }
-    const reciterName = reciters[config.reciterIndex]?.name;
+    const reciterName = activeReciterInfo?.name;
     return {
       label: reciterName ? reciterName.split('(')[0].trim() : 'CDN Audio',
       sectionId: 'audio-source',
       isSynced: false,
     };
-  }, [customTimestamp, config, reciters]);
+  }, [customTimestamp, config, activeReciterInfo]);
 
   const toggleFullscreen = useCallback(() => {
     if (!containerRef.current) return;

@@ -112,7 +112,14 @@ export const SETTINGS_SEARCH_INDEX: SearchIndexEntry[] = [
     tabLabel: 'Audio',
     sectionId: 'audio-source',
     title: 'Recitation Voice & Audio Source',
-    keywords: 'reciter qari cdn custom audio mp3 wav speed 0.75 1.25 recitation video audio audition',
+    keywords: 'reciter qari cdn custom audio mp3 wav speed 0.75 1.25 recitation video audio audition custom reciter name local qari',
+  },
+  {
+    tab: 'audio',
+    tabLabel: 'Audio',
+    sectionId: 'audio-reciter-identity',
+    title: 'Custom Reciter Name & Profile',
+    keywords: 'custom reciter name local qari imam style portrait photo bengali arabic credit saved reciter profile',
   },
   {
     tab: 'audio',

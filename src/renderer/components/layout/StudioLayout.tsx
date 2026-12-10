@@ -33,6 +33,7 @@ import { SETTINGS_SEARCH_INDEX, matchesSearchQuery } from '../common/settings-se
 import { VIDEO_STYLE_PRESETS } from '../../../shared/video-presets';
 import { getMediaUrl } from '../../../shared/media-url';
 import { isSalatJammatManifest } from '../../../shared/types';
+import { resolveActiveReciterInfo } from '../../../shared/reciter-utils';
 import {
   generateYouTubeHashtags,
   generateYouTubeDescription,
@@ -166,7 +167,7 @@ export const StudioLayout: React.FC = () => {
         activeConfig: thumbnailConfig,
         variants: thumbnailVariants,
         videoConfig: config,
-        reciterInfo: reciters[config.reciterIndex],
+        reciterInfo: resolveActiveReciterInfo(config, reciters),
         customTimestamp,
         ayahs,
         resolution: '1080p',
@@ -194,7 +195,7 @@ export const StudioLayout: React.FC = () => {
   };
 
   const publishFeedPreview = useMemo(() => {
-    const reciterInfo = reciters[config.reciterIndex];
+    const reciterInfo = resolveActiveReciterInfo(config, reciters);
     const resolvedFmt = resolveVideoFormat(config, ayahs, seoOptions.videoFormatMode);
     const hashtags = generateYouTubeHashtags(
       config,
@@ -694,7 +695,7 @@ export const StudioLayout: React.FC = () => {
                       <ThumbnailCanvas
                         config={thumbnailConfig}
                         videoConfig={config}
-                        reciterInfo={reciters[config.reciterIndex]}
+                        reciterInfo={resolveActiveReciterInfo(config, reciters)}
                         customTimestamp={customTimestamp}
                         ayahs={ayahs}
                         durationSeconds={Number(durationSec)}
@@ -766,10 +767,10 @@ export const StudioLayout: React.FC = () => {
                         }`}
                       >
                         <span>{channelSeoProfile.channelName || channelSeoProfile.channelHandle || config.channelHandle || '@QuranRecitationStudio'}</span>
-                        {reciters[config.reciterIndex]?.name && (
+                        {resolveActiveReciterInfo(config, reciters)?.name && (
                           <>
                             <span>•</span>
-                            <span className="truncate max-w-[180px]">{reciters[config.reciterIndex].name}</span>
+                            <span className="truncate max-w-[180px]">{resolveActiveReciterInfo(config, reciters)?.name}</span>
                           </>
                         )}
                         <span>•</span>

@@ -20,6 +20,11 @@ import { BACKGROUND_PRESETS } from '../../../shared/constants';
 import { COLOR_GRADE_PRESETS } from '../../../shared/visual-effects-utils';
 import { getSurahByNumber } from '../../../shared/surahs';
 import {
+  resolveActiveReciterInfo,
+  getResolvedReciterDisplayName,
+} from '../../../shared/reciter-utils';
+import { getMediaUrl } from '../../../shared/media-url';
+import {
   Sparkles,
   Camera,
   Upload,
@@ -53,7 +58,6 @@ import {
   Plus,
 } from 'lucide-react';
 import { getBengaliSurahTitle, getBengaliReciterName } from '../../../shared/surah-localization';
-import { getArabicReciterName } from '../../../shared/quran-seo-knowledge';
 import { isSalatJammatManifest, ColorGradePresetId } from '../../../shared/types';
 import { extractSalatMetadata } from '../../../shared/youtube-seo-generator';
 import { captureBackgroundFrameForThumbnail } from '../../utils/capture-video-frame';
@@ -1284,32 +1288,46 @@ export const ThumbnailTab: React.FC = () => {
               <div className="space-y-3 pt-2 border-t border-gray-850">
                 {/* Active Reciter Preview Chip */}
                 <div className="flex items-center gap-3 p-2.5 rounded-xl bg-gray-900/80 border border-gray-800">
-                  {thumbnailConfig.reciterPortraitCustomUrl ? (
-                    <img
-                      src={thumbnailConfig.reciterPortraitCustomUrl}
-                      alt="Reciter portrait"
-                      className="w-12 h-12 rounded-xl object-cover border border-amber-500/50 shadow-md flex-shrink-0 bg-gray-950"
-                    />
-                  ) : reciters[config.reciterIndex]?.local_img ? (
-                    <img
-                      src={`./${reciters[config.reciterIndex].local_img!.replace(/^\/+/, '')}`}
-                      alt={reciters[config.reciterIndex].name}
-                      className="w-12 h-12 rounded-xl object-cover border border-amber-500/50 shadow-md flex-shrink-0 bg-gray-950"
-                    />
-                  ) : (
-                    <div className="w-12 h-12 rounded-xl bg-gray-800 border border-gray-700 flex items-center justify-center text-gray-400 flex-shrink-0">
-                      <User className="w-6 h-6" />
-                    </div>
-                  )}
+                  {(() => {
+                    const activeReciter = resolveActiveReciterInfo(config, reciters);
+                    const previewImg =
+                      thumbnailConfig.reciterPortraitCustomUrl ||
+                      (activeReciter?.local_img
+                        ? `./${activeReciter.local_img.replace(/^\/+/, '')}`
+                        : activeReciter?.img
+                        ? getMediaUrl(activeReciter.img)
+                        : undefined);
+                    return previewImg ? (
+                      <img
+                        src={previewImg}
+                        alt={activeReciter?.name || 'Reciter portrait'}
+                        className="w-12 h-12 rounded-xl object-cover border border-amber-500/50 shadow-md flex-shrink-0 bg-gray-950"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-xl bg-gray-800 border border-gray-700 flex items-center justify-center text-gray-400 flex-shrink-0">
+                        <User className="w-6 h-6" />
+                      </div>
+                    );
+                  })()}
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-bold text-white truncate">
-                      {thumbnailConfig.reciterNameText || reciters[config.reciterIndex]?.name || 'Auto Reciter'}
+                      {thumbnailConfig.reciterNameText ||
+                        resolveActiveReciterInfo(config, reciters)?.name ||
+                        'Auto Reciter'}
                     </div>
                     <div className="text-[11px] text-amber-400/90 font-medium truncate">
-                      {thumbnailConfig.bengaliReciterNameText || getBengaliReciterName(reciters[config.reciterIndex]?.name)}
+                      {thumbnailConfig.bengaliReciterNameText ||
+                        getResolvedReciterDisplayName(
+                          resolveActiveReciterInfo(config, reciters),
+                          'bn'
+                        )}
                     </div>
                     <div className="text-[9px] text-gray-500 font-mono mt-0.5">
-                      {thumbnailConfig.reciterPortraitSource === 'custom' ? 'Custom Uploaded' : 'Ultra-HD Verified'}
+                      {thumbnailConfig.reciterPortraitSource === 'custom'
+                        ? 'Custom Uploaded'
+                        : resolveActiveReciterInfo(config, reciters)?.isCustom
+                        ? 'Custom Reciter Profile'
+                        : 'Ultra-HD Verified'}
                     </div>
                   </div>
                 </div>
@@ -1323,7 +1341,9 @@ export const ThumbnailTab: React.FC = () => {
                     value={
                       thumbnailConfig.reciterPortraitSource === 'custom'
                         ? '__custom__'
-                        : thumbnailConfig.reciterNameText || reciters[config.reciterIndex]?.name || ''
+                        : thumbnailConfig.reciterNameText ||
+                          resolveActiveReciterInfo(config, reciters)?.name ||
+                          ''
                     }
                     onChange={(e) => {
                       if (e.target.value === '__custom__') {
@@ -2264,7 +2284,7 @@ export const ThumbnailTab: React.FC = () => {
                 dir="rtl"
                 value={
                   thumbnailConfig.arabicReciterNameText ??
-                  getArabicReciterName(reciters[config.reciterIndex]?.name)
+                  getResolvedReciterDisplayName(resolveActiveReciterInfo(config, reciters), 'ar')
                 }
                 onChange={(e) => updateThumbnailConfig({ arabicReciterNameText: e.target.value })}
                 placeholder="اسم القارئ"
@@ -2333,7 +2353,10 @@ export const ThumbnailTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      const autoReciter = getBengaliReciterName(reciters[config.reciterIndex]?.name);
+                      const autoReciter = getResolvedReciterDisplayName(
+                        resolveActiveReciterInfo(config, reciters),
+                        'bn'
+                      );
                       updateThumbnailConfig({ bengaliReciterNameText: autoReciter });
                     }}
                     className="text-[10px] text-amber-400 hover:text-amber-300 flex items-center gap-1 font-mono transition"
@@ -2348,7 +2371,10 @@ export const ThumbnailTab: React.FC = () => {
                   value={
                     thumbnailConfig.bengaliReciterNameText !== undefined
                       ? thumbnailConfig.bengaliReciterNameText
-                      : getBengaliReciterName(reciters[config.reciterIndex]?.name)
+                      : getResolvedReciterDisplayName(
+                          resolveActiveReciterInfo(config, reciters),
+                          'bn'
+                        )
                   }
                   onChange={(e) => updateThumbnailConfig({ bengaliReciterNameText: e.target.value })}
                   placeholder="যেমন: আহমদ আল নুফাইস"

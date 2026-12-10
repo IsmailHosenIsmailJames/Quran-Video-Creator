@@ -10,7 +10,6 @@ export { formatTimeCode };
 import {
   getTranslationBookName,
   getSurahNameLocalized,
-  getReciterNameLocalized,
   getSurahMeaningLocalized,
   getTranslationBookNameLocalized,
   getRevelationTypeLocalized,
@@ -23,9 +22,17 @@ import {
   detectFamousPassage,
   SURAH_THEMES_114,
   AUTHENTIC_SURAH_VIRTUES,
-  getArabicReciterName,
   getPhoneticSearchVariants,
 } from './quran-seo-knowledge';
+import { getResolvedReciterDisplayName } from './reciter-utils';
+
+function resolveSeoReciterStrings(reciterInfo: ReciterInfo | undefined, fallbackEn: string) {
+  const reciterBn = getResolvedReciterDisplayName(reciterInfo, 'bn');
+  const reciterEn = reciterInfo?.name?.trim() || fallbackEn;
+  const reciterAr = getResolvedReciterDisplayName(reciterInfo, 'ar');
+  const reciterStyle = reciterInfo?.style?.trim() ? ` (${reciterInfo.style.trim()})` : '';
+  return { reciterBn, reciterEn, reciterAr, reciterStyle };
+}
 
 export type { SeoLanguage, FamousPassageMeta };
 export type SalatPrayerType = 'taraweeh' | 'tahajjud' | 'salat-jamaah' | 'jumuah' | 'general-salat';
@@ -1074,13 +1081,12 @@ export function generateYouTubeTitles(
   const resolvedFormat = resolveVideoFormat(config, [], options?.videoFormatMode);
   const isSalat = isSalatJammatManifest(customTimestamp);
   const salatMeta = isSalat ? extractSalatMetadata(customTimestamp, options) : null;
-  const reciterRawName = reciterInfo?.name;
 
   if (isSalat && salatMeta) {
-    const reciterBn = getReciterNameLocalized(reciterRawName, 'bn');
-    const reciterEn = reciterRawName || 'Congregational Prayer';
-    const reciterAr = getArabicReciterName(reciterRawName);
-    const reciterStyle = reciterInfo?.style ? ` (${reciterInfo.style})` : '';
+    const { reciterBn, reciterEn, reciterAr, reciterStyle } = resolveSeoReciterStrings(
+      reciterInfo,
+      'Congregational Prayer'
+    );
 
     if (lang === 'ar') {
       if (resolvedFormat === 'shorts') {
@@ -1236,10 +1242,10 @@ export function generateYouTubeTitles(
   const isFull = config.fromAyah === 1 && config.toAyah === surah.totalAyahs;
   const passage = detectFamousPassage(config.surahNumber, config.fromAyah, config.toAyah);
 
-  const reciterBn = getReciterNameLocalized(reciterRawName, 'bn');
-  const reciterEn = reciterRawName || 'Holy Quran Recitation';
-  const reciterAr = getArabicReciterName(reciterRawName);
-  const reciterStyle = reciterInfo?.style ? ` (${reciterInfo.style})` : '';
+  const { reciterBn, reciterEn, reciterAr, reciterStyle } = resolveSeoReciterStrings(
+    reciterInfo,
+    'Holy Quran Recitation'
+  );
 
   if (lang === 'ar') {
     const rangeAr = isFull
@@ -1489,14 +1495,14 @@ export function generateYouTubeHashtags(
   if (isSalat && salatMeta) {
     if (lang === 'bn') {
       const cleanPrayer = salatMeta.prayerNameBn.replace(/[\s-]+/g, '_');
-      const cleanReciter = getReciterNameLocalized(reciterInfo?.name, 'bn').replace(/[\s-]+/g, '_');
+      const cleanReciter = getResolvedReciterDisplayName(reciterInfo, 'bn').replace(/[\s-]+/g, '_');
       const surahTags = Array.from(
         new Set(salatMeta.surahs.map((s) => `#সূরা_${s.nameBn.replace(/[\s-]+/g, '_')}`))
       ).slice(0, 2);
       tags.push(`#${cleanPrayer}`, ...surahTags, `#${cleanReciter}`, '#কুরআন_তিলাওয়াত', '#Quran');
     } else if (lang === 'ar') {
       const cleanPrayer = salatMeta.prayerNameAr.replace(/[\s-]+/g, '_');
-      const cleanReciter = getArabicReciterName(reciterInfo?.name).replace(/[\s-]+/g, '_');
+      const cleanReciter = getResolvedReciterDisplayName(reciterInfo, 'ar').replace(/[\s-]+/g, '_');
       const surahTags = Array.from(
         new Set(salatMeta.surahs.map((s) => `#سورة_${s.nameAr.replace(/[\s-]+/g, '_')}`))
       ).slice(0, 2);
@@ -1513,13 +1519,13 @@ export function generateYouTubeHashtags(
     const passage = detectFamousPassage(config.surahNumber, config.fromAyah, config.toAyah);
     if (lang === 'bn') {
       const surahBn = getSurahNameLocalized(config.surahNumber, 'bn').replace(/[\s-]+/g, '_');
-      const cleanReciter = getReciterNameLocalized(reciterInfo?.name, 'bn').replace(/[\s-]+/g, '_');
+      const cleanReciter = getResolvedReciterDisplayName(reciterInfo, 'bn').replace(/[\s-]+/g, '_');
       tags.push(`#সূরা_${surahBn}`);
       if (passage) tags.push(`#${passage.name.bn.replace(/[\s-]+/g, '_')}`);
       tags.push(`#${cleanReciter}`, '#কুরআন_তিলাওয়াত', '#বাংলা_অনুবাদ', '#Quran');
     } else if (lang === 'ar') {
       const surahAr = surah.nameArabic.replace(/[\s-]+/g, '_');
-      const reciterAr = getArabicReciterName(reciterInfo?.name).replace(/[\s-]+/g, '_');
+      const reciterAr = getResolvedReciterDisplayName(reciterInfo, 'ar').replace(/[\s-]+/g, '_');
       tags.push(`#سورة_${surahAr}`);
       if (passage) tags.push(`#${passage.name.ar.replace(/[\s()-]+/g, '_')}`);
       tags.push(`#${reciterAr}`, '#القرآن_الكريم', '#تلاوة_خاشعة', '#Quran');
@@ -1620,10 +1626,10 @@ export function generateYouTubeDescription(
   const surahAr = surah.nameArabic;
   const meaningBn = getSurahMeaningLocalized(config.surahNumber, 'bn');
   const meaningEn = surah.nameEnglish;
-  const reciterBn = getReciterNameLocalized(reciterInfo?.name, 'bn');
-  const reciterEn = reciterInfo?.name || 'Noble Quran Recitation';
-  const reciterAr = getArabicReciterName(reciterInfo?.name);
-  const reciterStyle = reciterInfo?.style ? ` (${reciterInfo.style})` : '';
+  const { reciterBn, reciterEn, reciterAr, reciterStyle } = resolveSeoReciterStrings(
+    reciterInfo,
+    'Noble Quran Recitation'
+  );
   const translationBookBn = getTranslationBookNameLocalized(config, 'bn') || 'বাংলা অনুবাদ';
   const translationBookEn = getTranslationBookName(config);
   const hashtags = generateYouTubeHashtags(config, reciterInfo, options, customTimestamp);
@@ -2235,9 +2241,7 @@ export function generateYouTubeTags(
 
   let baseTags: string[];
   if (isSalat && salatMeta) {
-    const reciterBn = getReciterNameLocalized(reciterInfo?.name, 'bn');
-    const reciterEn = reciterInfo?.name || 'Quran';
-    const reciterAr = getArabicReciterName(reciterInfo?.name);
+    const { reciterBn, reciterEn, reciterAr } = resolveSeoReciterStrings(reciterInfo, 'Quran');
 
     if (lang === 'bn') {
       const prayerBn = salatMeta.prayerNameBn;
@@ -2308,8 +2312,7 @@ export function generateYouTubeTags(
     }
   } else if (lang === 'bn') {
     const surahBn = getSurahNameLocalized(config.surahNumber, 'bn');
-    const reciterBn = getReciterNameLocalized(reciterInfo?.name, 'bn');
-    const reciterEn = reciterInfo?.name || 'Quran';
+    const { reciterBn, reciterEn } = resolveSeoReciterStrings(reciterInfo, 'Quran');
     const phonetic = includePhonetic ? getPhoneticSearchVariants(config.surahNumber, reciterInfo?.name, 'bn') : [];
 
     baseTags = [
@@ -2333,8 +2336,7 @@ export function generateYouTubeTags(
       'Quran',
     ];
   } else if (lang === 'ar') {
-    const reciterAr = getArabicReciterName(reciterInfo?.name);
-    const reciterEn = reciterInfo?.name || 'Quran';
+    const { reciterAr, reciterEn } = resolveSeoReciterStrings(reciterInfo, 'Quran');
     const phonetic = includePhonetic ? getPhoneticSearchVariants(config.surahNumber, reciterInfo?.name, 'ar') : [];
 
     baseTags = [
@@ -2605,9 +2607,7 @@ export function generatePinnedComment(
   const isSalat = isSalatJammatManifest(customTimestamp);
   const surah = getSurahByNumber(config.surahNumber);
   const surahBn = getSurahNameLocalized(config.surahNumber, 'bn');
-  const reciterBn = getReciterNameLocalized(reciterInfo?.name, 'bn');
-  const reciterEn = reciterInfo?.name || 'Holy Quran';
-  const reciterAr = getArabicReciterName(reciterInfo?.name);
+  const { reciterBn, reciterEn, reciterAr } = resolveSeoReciterStrings(reciterInfo, 'Holy Quran');
 
   // Pick a meaningful recited verse (> 0) for reflection quote
   const sampleAyah = ayahs.find((a) => !a.isInterstitial && a.ayah > 0);

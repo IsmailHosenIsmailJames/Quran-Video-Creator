@@ -14,6 +14,7 @@ import { getSurahByNumber } from '../../../shared/surahs';
 import { getTranslationBookName } from '../../../shared/surah-localization';
 import { generateYouTubeDescription } from '../../../shared/youtube-seo-generator';
 import { estimateTimelineDedupSummary } from '../../../shared/foreground-frame-planner';
+import { resolveActiveReciterInfo } from '../../../shared/reciter-utils';
 import {
   X,
   Film,
@@ -126,7 +127,7 @@ export const ExportDialog: React.FC = () => {
   };
 
   // Requirement: Export file name includes reciter name, style of recitation (optional), surah name, starting ayah, ending ayah number, and translation book name
-  const reciter = reciters[config.reciterIndex];
+  const reciter = resolveActiveReciterInfo(config, reciters);
   const surahMeta = getSurahByNumber(config.surahNumber);
   const surahName = surahMeta ? surahMeta.nameTransliterated : `Surah_${config.surahNumber}`;
   const translationBookName = useMemo(() => getTranslationBookName(config), [

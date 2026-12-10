@@ -4,6 +4,8 @@ import { useStudioStore } from '../../store/studio-store';
 import { VerseSelector } from '../VerseSelector';
 import { AccordionSection } from '../common/AccordionSection';
 import { isSalatJammatManifest } from '../../../shared/types';
+import { resolveActiveReciterInfo } from '../../../shared/reciter-utils';
+import { getMediaUrl } from '../../../shared/media-url';
 import {
   BookOpen,
   Music,
@@ -13,6 +15,7 @@ import {
   Sparkles,
   ArrowRight,
   SlidersHorizontal,
+  UserCheck,
 } from 'lucide-react';
 
 export const ScriptureTab: React.FC = () => {
@@ -24,6 +27,7 @@ export const ScriptureTab: React.FC = () => {
     customTimestampPath,
     searchFilterQuery,
     setActiveTab,
+    navigateToTabSection,
   } = useStudioStore(
     useShallow((s) => ({
       config: s.config,
@@ -33,10 +37,11 @@ export const ScriptureTab: React.FC = () => {
       customTimestampPath: s.customTimestampPath,
       searchFilterQuery: s.searchFilterQuery,
       setActiveTab: s.setActiveTab,
+      navigateToTabSection: s.navigateToTabSection,
     }))
   );
 
-  const currentReciter = reciters[config.reciterIndex];
+  const currentReciter = resolveActiveReciterInfo(config, reciters);
   const isSalat = isSalatJammatManifest(customTimestamp);
   const isCustomFileAudio = Boolean(config.customAudioPath && config.recitationSourceMode === 'custom-file');
   const isLocalLibraryAudio = Boolean(
@@ -90,52 +95,74 @@ export const ScriptureTab: React.FC = () => {
         }
       >
         {config.useRecitationVideoAudio && config.recitationVideoPath ? (
-          <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
-                <Film className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-white truncate">
-                  {config.recitationVideoFileName || config.recitationVideoPath.split(/[/\\]/).pop()}
+          <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
+                  <Film className="w-4 h-4" />
                 </div>
-                <div className="text-[11px] text-emerald-300/80">
-                  Using audio directly from uploaded recitation video
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white truncate">
+                    {config.recitationVideoFileName || config.recitationVideoPath.split(/[/\\]/).pop()}
+                  </div>
+                  <div className="text-[11px] text-emerald-300/80">
+                    Using audio directly from uploaded recitation video
+                  </div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => navigateToTabSection('audio', 'audio-reciter-identity')}
+                className="px-2.5 py-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-750 text-[11px] text-amber-300 font-medium shrink-0 transition"
+              >
+                {currentReciter?.isCustom ? 'Edit Reciter' : 'Set Reciter'}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab('audio')}
-              className="px-2.5 py-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-750 text-[11px] text-amber-300 font-medium shrink-0 transition"
-            >
-              Manage
-            </button>
+            {currentReciter?.isCustom && (
+              <div className="pt-2 border-t border-emerald-500/20 flex items-center gap-2 text-[11px] text-amber-200">
+                <UserCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="truncate font-medium">
+                  Reciter: {currentReciter.name}
+                  {currentReciter.style ? ` • ${currentReciter.style}` : ''}
+                </span>
+              </div>
+            )}
           </div>
         ) : isCustomFileAudio ? (
-          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
-                <FileAudio className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-white truncate">
-                  {config.customAudioFileName || 'Custom Recitation Audio'}
+          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
+                  <FileAudio className="w-4 h-4" />
                 </div>
-                <div className="text-[11px] text-gray-400">
-                  {config.customAudioDurationSeconds
-                    ? `${config.customAudioDurationSeconds.toFixed(1)}s master track`
-                    : 'Custom audio file active'}
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white truncate">
+                    {config.customAudioFileName || 'Custom Recitation Audio'}
+                  </div>
+                  <div className="text-[11px] text-gray-400">
+                    {config.customAudioDurationSeconds
+                      ? `${config.customAudioDurationSeconds.toFixed(1)}s master track`
+                      : 'Custom audio file active'}
+                  </div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => navigateToTabSection('audio', 'audio-reciter-identity')}
+                className="px-2.5 py-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-750 text-[11px] text-amber-300 font-medium shrink-0 transition"
+              >
+                {currentReciter?.isCustom ? 'Edit Reciter' : 'Set Reciter'}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab('audio')}
-              className="px-2.5 py-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-750 text-[11px] text-amber-300 font-medium shrink-0 transition"
-            >
-              Change
-            </button>
+            {currentReciter?.isCustom && (
+              <div className="pt-2 border-t border-amber-500/20 flex items-center gap-2 text-[11px] text-amber-200">
+                <UserCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="truncate font-medium">
+                  Reciter: {currentReciter.name}
+                  {currentReciter.style ? ` • ${currentReciter.style}` : ''}
+                </span>
+              </div>
+            )}
           </div>
         ) : currentReciter ? (
           <div className="p-3 rounded-xl bg-gray-950/70 border border-gray-800 space-y-2.5">
@@ -146,7 +173,7 @@ export const ScriptureTab: React.FC = () => {
                     src={
                       currentReciter.local_img
                         ? `./${currentReciter.local_img.replace(/^\/+/, '')}`
-                        : currentReciter.img
+                        : getMediaUrl(currentReciter.img)
                     }
                     alt={currentReciter.name}
                     className="w-10 h-10 rounded-full object-cover border border-amber-500/40 shrink-0 bg-gray-900"
@@ -161,10 +188,21 @@ export const ScriptureTab: React.FC = () => {
                   />
                 ) : null}
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-white truncate">{currentReciter.name}</div>
+                  <div className="text-xs font-semibold text-white truncate flex items-center gap-1.5">
+                    <span className="truncate">{currentReciter.name}</span>
+                    {currentReciter.isCustom && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
+                        Custom
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[11px] text-gray-400 flex items-center gap-1.5">
-                    <span>{currentReciter.style}</span>
-                    <span>•</span>
+                    {currentReciter.style && (
+                      <>
+                        <span>{currentReciter.style}</span>
+                        <span>•</span>
+                      </>
+                    )}
                     <span className="text-emerald-400 flex items-center gap-1">
                       <CheckCircle2 className="w-3 h-3" />
                       {isLocalLibraryAudio
@@ -178,10 +216,10 @@ export const ScriptureTab: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setActiveTab('audio')}
+                onClick={() => navigateToTabSection('audio', 'audio-reciter-identity')}
                 className="px-2.5 py-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-750 text-[11px] text-amber-300 font-medium shrink-0 transition"
               >
-                Audio Options
+                {currentReciter.isCustom ? 'Edit Reciter' : 'Audio / Name'}
               </button>
             </div>
 

@@ -55,7 +55,7 @@ function resolveAssetUrl(url: string): string {
   if (url.startsWith('/icon')) return `.${url}`;
   if (url.startsWith('/Quran fonts/')) return `.${url}`;
   if (url.startsWith('reciter_images/') || url.startsWith('calligraphy/')) return `./${url}`;
-  if (/^[a-zA-Z]:[\\/]|^\//.test(url)) return getMediaUrl(url);
+  if (url.startsWith('app-media://') || /^[a-zA-Z]:[\\/]|^\//.test(url)) return getMediaUrl(url);
   return url;
 }
 
@@ -952,6 +952,8 @@ async function renderReciterPortraitLayer(
     portraitUrl = config.bgCapturedDataUrl;
   } else if (reciterInfo?.local_img) {
     portraitUrl = reciterInfo.local_img;
+  } else if (reciterInfo?.img) {
+    portraitUrl = reciterInfo.img;
   }
   if (!portraitUrl) return;
 
@@ -1640,9 +1642,9 @@ export async function renderThumbnailToCanvas(
 
   const resolvedReciter =
     langMode === 'bengali'
-      ? config.bengaliReciterNameText || getBengaliReciterName(reciterName)
+      ? config.bengaliReciterNameText || reciterInfo?.nameBn || getBengaliReciterName(reciterName)
       : langMode === 'arabic'
-      ? config.arabicReciterNameText || getArabicReciterName(reciterName)
+      ? config.arabicReciterNameText || reciterInfo?.nameAr || getArabicReciterName(reciterName)
       : reciterStyle
       ? `${reciterName} • ${reciterStyle}`
       : reciterName;

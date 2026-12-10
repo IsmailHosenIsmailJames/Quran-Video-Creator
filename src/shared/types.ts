@@ -46,6 +46,8 @@ export interface ReciterInfo {
   hasLocalLibrary?: boolean;// True when local continuous .m4a + timestamps are ready on disk
   localSurahCount?: number; // Number of surahs found in local library for this reciter
   name: string;
+  nameBn?: string;          // Optional custom Bengali display name
+  nameAr?: string;          // Optional custom Arabic display name
   style: string;            // "Murattal" | "Mujawwad" | "Warsh"
   link: string;             // Base CDN URL
   segments_url?: string;    // Compressed timing manifest URL
@@ -53,6 +55,17 @@ export interface ReciterInfo {
   local_img?: string;       // High-resolution local portrait asset (reciter_images/<slug>.<ext>)
   bio?: string;
   source?: string;
+  isCustom?: boolean;       // True when overridden by a custom/local reciter identity
+}
+
+export interface SavedCustomReciter {
+  id: string;
+  name: string;
+  style?: string;
+  nameBn?: string;
+  nameAr?: string;
+  imagePath?: string;
+  createdAt: number;
 }
 
 export interface LocalLibraryStatus {
@@ -479,6 +492,12 @@ export interface VideoTemplateConfig {
 
   // Audio & Waveform
   reciterIndex: number;
+  customReciterEnabled?: boolean;
+  customReciterName?: string;
+  customReciterStyle?: string;
+  customReciterNameBn?: string;
+  customReciterNameAr?: string;
+  customReciterImagePath?: string;
   recitationSpeed: number;      // 0.75x to 1.25x (default 1.0)
   recitationSourceMode?: 'auto-library' | 'cdn-per-ayah' | 'custom-file';
   localLibraryRoot?: string;

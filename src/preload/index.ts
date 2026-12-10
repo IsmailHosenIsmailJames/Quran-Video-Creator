@@ -12,6 +12,7 @@ import {
   HardwareEncoderInfo,
   LocalLibraryStatus,
   LocalSurahBundle,
+  SavedCustomReciter,
 } from '../shared/types';
 import { ThumbnailConfig, SavedThumbnailTemplate } from '../shared/thumbnail-types';
 import { ChannelSeoProfile, YouTubeDescriptionOptions } from '../shared/youtube-seo-generator';
@@ -184,6 +185,10 @@ const api = {
     ipcRenderer.invoke('settings:load-thumbnail-templates'),
   saveSavedThumbnailTemplates: (templates: SavedThumbnailTemplate[]): Promise<{ success: boolean }> =>
     ipcRenderer.invoke('settings:save-thumbnail-templates', templates),
+  loadSavedCustomReciters: (): Promise<SavedCustomReciter[]> =>
+    ipcRenderer.invoke('settings:load-custom-reciters'),
+  saveSavedCustomReciters: (reciters: SavedCustomReciter[]): Promise<{ success: boolean }> =>
+    ipcRenderer.invoke('settings:save-custom-reciters', reciters),
 };
 
 contextBridge.exposeInMainWorld('electronAPI', api);
