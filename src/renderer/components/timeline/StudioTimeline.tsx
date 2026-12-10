@@ -15,6 +15,7 @@ import {
   TEXT_ANIMATION_OUT_OPTIONS,
 } from '../../../shared/constants';
 import { computeAdaptiveFontSizes } from '../../../shared/typography-utils';
+import { resolveVideoClipPlayback } from '../../../shared/visual-effects-utils';
 import {
   Play,
   Pause,
@@ -309,24 +310,23 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
 
       const durationSec = Number(((percent / 100) * (recitationFrames / fps)).toFixed(1));
 
-      // Calculate effective speed for display
-      const isVideo = clip.type === 'video' || /\.(mp4|webm|mov|mkv)(\?.*)?$/i.test(clip.source);
-      const isLooping = Boolean(isVideo && clip.loopVideo);
-      let displaySpeed = isLooping ? `Loop ${clip.speed || 1.0}×` : `${clip.speed || 1.0}×`;
+      // Calculate effective speed for display (matches renderer's resolveVideoClipPlayback)
+      const isVideo = clip.type === 'video' || /\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i.test(clip.source);
+      const playback = isVideo ? resolveVideoClipPlayback(clip, Math.max(0.1, durationSec)) : null;
+      const isLooping = Boolean(playback?.isLoop);
+      let displaySpeed = isLooping
+        ? `Loop ${playback?.effectivePlaybackRate || 1.0}×`
+        : `${playback?.effectivePlaybackRate ?? (clip.speed || 1.0)}×`;
       let isAutoSlowed = false;
 
-      if (isVideo && !isLooping && clip.autoFitSpeed !== false) {
-        const slotSec = Math.max(0.1, durationSec);
-        const trimStart = clip.trimStartSeconds || 0;
-        let available = clip.sourceDurationSeconds ? clip.sourceDurationSeconds - trimStart : undefined;
-        if (clip.trimEndSeconds && clip.trimEndSeconds > trimStart && available !== undefined) {
-          available = Math.min(available, clip.trimEndSeconds - trimStart);
-        }
-        if (available !== undefined && slotSec > available) {
-          const fitSpeed = Math.max(0.05, Math.min(1.0, available / slotSec));
-          displaySpeed = `${fitSpeed.toFixed(2)}×`;
+      if (isVideo && !isLooping && playback && clip.autoFitSpeed !== false) {
+        if (
+          playback.availableSourceSeconds !== undefined &&
+          Math.max(0.1, durationSec) > playback.availableSourceSeconds
+        ) {
+          displaySpeed = `${playback.effectivePlaybackRate.toFixed(2)}×`;
           isAutoSlowed = true;
-        } else if (available !== undefined) {
+        } else if (playback.availableSourceSeconds !== undefined) {
           displaySpeed = `1.0×`;
         }
       }
@@ -651,6 +651,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
         name: fileName,
         durationRatio: 1.0,
         speed: 1.0,
+        loopVideo: isVideoFile,
         autoFitSpeed: true,
         sourceDurationSeconds,
         trimStartSeconds: 0,
@@ -1740,11 +1741,11 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                     onClick={() =>
                       updateBackgroundClip(selectedClip.id, {
                         loopVideo: true,
-                        autoFitSpeed: false,
+                        autoFitSpeed: true,
                       })
                     }
                     className={`px-2 py-0.5 rounded transition ${
-                      selectedClip.loopVideo
+                      selectedLayout.isLooping
                         ? 'bg-emerald-500 text-black font-bold'
                         : 'text-gray-400 hover:text-white'
                     }`}
@@ -1761,7 +1762,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                       })
                     }
                     className={`px-2 py-0.5 rounded transition ${
-                      !selectedClip.loopVideo && selectedClip.autoFitSpeed !== false
+                      !selectedLayout.isLooping && selectedClip.autoFitSpeed !== false
                         ? 'bg-amber-500 text-black font-bold'
                         : 'text-gray-400 hover:text-white'
                     }`}
@@ -1778,7 +1779,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                       })
                     }
                     className={`px-2 py-0.5 rounded transition ${
-                      !selectedClip.loopVideo && selectedClip.autoFitSpeed === false
+                      !selectedLayout.isLooping && selectedClip.autoFitSpeed === false
                         ? 'bg-sky-500 text-black font-bold'
                         : 'text-gray-400 hover:text-white'
                     }`}
@@ -1788,7 +1789,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                   </button>
                 </div>
 
-                {!selectedClip.loopVideo && selectedClip.autoFitSpeed !== false ? (
+                {!selectedLayout.isLooping && selectedClip.autoFitSpeed !== false ? (
                   <span
                     className="text-[10px] text-gray-400 font-mono bg-gray-900 px-1.5 py-0.5 rounded border border-gray-800"
                     title={
@@ -1810,11 +1811,12 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                         onClick={() =>
                           updateBackgroundClip(selectedClip.id, {
                             speed: spd,
+                            autoFitSpeed: false,
                           })
                         }
                         className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition ${
                           (selectedClip.speed || 1.0) === spd
-                            ? selectedClip.loopVideo
+                            ? selectedLayout.isLooping
                               ? 'bg-emerald-500 text-black font-bold'
                               : 'bg-amber-500 text-black font-bold'
                             : 'text-gray-400 hover:text-white bg-gray-900'

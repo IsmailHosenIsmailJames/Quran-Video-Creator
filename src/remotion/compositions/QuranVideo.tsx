@@ -73,7 +73,7 @@ const IntroSequence: React.FC<IntroSequenceProps> = ({
       <OffthreadVideo
         src={getMediaUrl(videoPath)}
         muted={muted}
-        toneMapped={false}
+        toneMapped={true}
         transparent={false}
         style={{
           width: '100%',

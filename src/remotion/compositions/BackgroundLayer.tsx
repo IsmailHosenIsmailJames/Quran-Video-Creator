@@ -2,7 +2,7 @@ import React from 'react';
 import { AbsoluteFill, interpolate, useCurrentFrame, OffthreadVideo, Img, Sequence, Loop } from 'remotion';
 import { BackgroundClip, ColorGradePresetId, TransitionType } from '../../shared/types';
 import { getMediaUrl } from '../../shared/media-url';
-import { getColorGradePreset } from '../../shared/visual-effects-utils';
+import { getColorGradePreset, resolveVideoClipPlayback } from '../../shared/visual-effects-utils';
 
 interface BackgroundLayerProps {
   type: 'video' | 'image' | 'preset';
@@ -119,44 +119,17 @@ const ClipItem: React.FC<ClipItemProps> = ({
   const slotDurationSeconds = Math.max(0.1, durationInFrames / fps);
 
   // Deterministic playback rate calculated purely from clip props
-  const naturalDuration = clip.sourceDurationSeconds;
-  const isLoop = Boolean(isVideo && clip.loopVideo);
-
-  // Calculate playback rate:
-  // If loopVideo is enabled, play at `speed` and loop seamlessly across the slot.
-  // Otherwise, if autoFitSpeed is enabled (default true) and slotDurationSeconds > available source duration,
-  // slow down the video so it stretches across the entire slot without repeating.
-  let effectivePlaybackRate = clip.speed && clip.speed > 0 ? clip.speed : 1.0;
-  let loopFrames: number | undefined = undefined;
-
-  if (isVideo) {
-    const trimStart = clip.trimStartSeconds || 0;
-    let availableSource: number | undefined = undefined;
-
-    if (naturalDuration && naturalDuration > trimStart) {
-      availableSource = naturalDuration - trimStart;
-      if (clip.trimEndSeconds && clip.trimEndSeconds > trimStart) {
-        availableSource = Math.min(availableSource, clip.trimEndSeconds - trimStart);
-      }
-      availableSource = Math.max(0.1, availableSource);
-    }
-
-    if (isLoop) {
-      effectivePlaybackRate = clip.speed && clip.speed > 0 ? clip.speed : 1.0;
-      if (availableSource !== undefined) {
-        loopFrames = Math.max(1, Math.round((availableSource / effectivePlaybackRate) * fps));
-      }
-    } else {
-      const shouldAutoFit = clip.autoFitSpeed !== false;
-
-      if (shouldAutoFit && availableSource !== undefined && slotDurationSeconds > availableSource) {
-        // Calculate slow down rate: source duration / slot duration
-        effectivePlaybackRate = Math.max(0.05, Math.min(1.0, availableSource / slotDurationSeconds));
-      } else if (clip.speed && clip.speed > 0) {
-        effectivePlaybackRate = clip.speed;
-      }
-    }
-  }
+  const playback = isVideo ? resolveVideoClipPlayback(clip, slotDurationSeconds) : null;
+  const isLoop = Boolean(playback?.isLoop);
+  const effectivePlaybackRate = playback
+    ? playback.effectivePlaybackRate
+    : clip.speed && clip.speed > 0
+    ? clip.speed
+    : 1.0;
+  const loopFrames =
+    playback?.isLoop && playback.availableSourceSeconds !== undefined
+      ? Math.max(1, Math.round((playback.availableSourceSeconds / effectivePlaybackRate) * fps))
+      : undefined;
 
   const videoElement = (
     <OffthreadVideo
@@ -165,7 +138,7 @@ const ClipItem: React.FC<ClipItemProps> = ({
       playbackRate={effectivePlaybackRate}
       pauseWhenBuffering
       muted
-      toneMapped={false}
+      toneMapped={true}
       transparent={false}
       style={{
         width: '100%',
@@ -318,7 +291,7 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
             playbackRate={1.0}
             pauseWhenBuffering
             muted
-            toneMapped={false}
+            toneMapped={true}
             transparent={false}
             style={{
               width: '100%',
@@ -357,7 +330,8 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
               percentage: 100,
               durationRatio: 1,
               speed: 1,
-              autoFitSpeed: true,
+              loopVideo: type === 'video',
+              autoFitSpeed: type !== 'video',
               sourceDurationSeconds: clips?.[0]?.sourceDurationSeconds,
               trimStartSeconds: 0,
               kenBurns: kenBurnsEffect,

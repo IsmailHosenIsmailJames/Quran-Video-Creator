@@ -144,6 +144,7 @@ export const VisualsTab: React.FC = () => {
         name: fileName,
         durationRatio: 1.0,
         speed: 1.0,
+        loopVideo: isVideoFile,
         autoFitSpeed: true,
         sourceDurationSeconds,
         trimStartSeconds: 0,
@@ -377,7 +378,7 @@ export const VisualsTab: React.FC = () => {
                   const isVideoClip =
                     clip.type === 'video' || /\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i.test(clip.source);
                   const reuseCount = sourceCounts.get(clip.source) || 1;
-                  const isLoop = Boolean(isVideoClip && clip.loopVideo);
+                  const isLoop = Boolean(isVideoClip && clip.loopVideo !== false);
 
                   return (
                   <div
@@ -409,8 +410,8 @@ export const VisualsTab: React.FC = () => {
                           type="button"
                           onClick={() =>
                             updateBackgroundClip(clip.id, {
-                              loopVideo: !clip.loopVideo,
-                              autoFitSpeed: clip.loopVideo ? true : false,
+                              loopVideo: !isLoop,
+                              autoFitSpeed: isLoop,
                             })
                           }
                           className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border transition ${

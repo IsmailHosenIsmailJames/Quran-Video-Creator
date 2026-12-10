@@ -90,6 +90,7 @@ class RenderSessionManager {
     // styles, colors, translations, waveforms, or quality invalidate stale checkpoints.
     const safeOutput = path.resolve(outputPath).replace(/\\/g, '/');
     const sessionKey = [
+      'hybrid_v2',
       safeOutput,
       `frames_${totalDurationInFrames}`,
       `cfg_${stableStringify(config)}`,

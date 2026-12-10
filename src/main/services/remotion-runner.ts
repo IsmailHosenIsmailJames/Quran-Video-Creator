@@ -28,6 +28,7 @@ import {
   backgroundMediaOptimizer,
   BackgroundProxyEntry,
   ComputedClipSequence,
+  SourceColorInfo,
 } from './background-media-optimizer';
 import {
   checkForegroundDedupEligibility,
@@ -666,6 +667,8 @@ class RemotionRunnerService {
       height: number;
       recitationVideoPath?: string;
       recitationStartFromFrame: number;
+      sourceColorInfo?: SourceColorInfo;
+      supportsTonemap?: boolean;
       sequences: ComputedClipSequence[];
       proxyMap: Map<string, BackgroundProxyEntry>;
       clipToCacheKey: Map<number, string>;
@@ -708,6 +711,8 @@ class RemotionRunnerService {
         backgroundBlur: config.backgroundBlur ?? 0,
         backgroundFilmGrain: config.backgroundFilmGrain ?? 0,
         hwDecodeAccel: forceSoftware ? null : hwInfo.hwDecodeAccel,
+        sourceColorInfo: hybridContext.sourceColorInfo,
+        supportsTonemap: hybridContext.supportsTonemap,
       });
 
       ffmpegArgs.push(
@@ -721,7 +726,7 @@ class RemotionRunnerService {
         '-i',
         'pipe:0',
         '-filter_complex',
-        `${bgSpec.filterPrefix};[${bgSpec.bgOutputLabel}][${bgSpec.foregroundInputIndex}:v]overlay=0:0:shortest=1:format=auto,${enc.vfSuffix}[outv]`,
+        `${bgSpec.filterPrefix};[${bgSpec.bgOutputLabel}][${bgSpec.foregroundInputIndex}:v]overlay=0:0:shortest=1:format=rgb,${enc.vfSuffix}[outv]`,
         '-map',
         '[outv]'
       );
@@ -939,9 +944,21 @@ class RemotionRunnerService {
       ? { ...inputProps, renderBackground: false }
       : inputProps;
 
+    // Remotion renderFrames() feeds composition.props (serializedResolvedPropsWithCustomSchema)
+    // to window.remotion_setBundleMode(), so renderBackground MUST be updated on composition.props too.
+    const effectiveComposition = hybridContext
+      ? {
+          ...composition,
+          props: {
+            ...(composition?.props || {}),
+            renderBackground: false,
+          },
+        }
+      : composition;
+
     try {
       await renderFrames({
-        composition,
+        composition: effectiveComposition,
         serveUrl: bundleLocation,
         outputDir: null,
         ...(dedupPlan
@@ -1167,7 +1184,8 @@ class RemotionRunnerService {
           percentage: 100,
           durationRatio: 1,
           speed: 1,
-          autoFitSpeed: true,
+          loopVideo: isVideo,
+          autoFitSpeed: !isVideo,
           sourceDurationSeconds: duration,
           trimStartSeconds: 0,
           kenBurns: config.kenBurnsEffect,
@@ -1474,6 +1492,14 @@ class RemotionRunnerService {
         message: `Starting ${hwInfo.displayName} render engine (${concurrency} workers • ${perfMode})...`,
       });
 
+      // Check hybrid eligibility before selectComposition so Chromium never fetches background
+      // OffthreadVideo frames via /proxy when FFmpeg handles the background layer.
+      const hybridEligibility = backgroundMediaOptimizer.canUseHybridBackgroundCompositor(
+        configWithProbedClips,
+        cleanMediaFilePath,
+        hwInfo
+      );
+
       // Open ONE persistent browser instance shared across selectComposition and all chunks
       sharedBrowser = await openBrowser('chrome', {
         browserExecutable,
@@ -1481,10 +1507,14 @@ class RemotionRunnerService {
       });
 
       // 2. Select Composition
+      const selectProps: QuranVideoCompositionProps = hybridEligibility.eligible
+        ? { ...inputProps, renderBackground: false }
+        : inputProps;
+
       const composition = await selectComposition({
         serveUrl: bundleLocation,
         id: 'QuranVideo',
-        inputProps: inputProps as unknown as Record<string, unknown>,
+        inputProps: selectProps as unknown as Record<string, unknown>,
         puppeteerInstance: sharedBrowser,
         binariesDirectory,
       });
@@ -1494,11 +1524,6 @@ class RemotionRunnerService {
       );
 
       // 2b. Prepare Hybrid Background Compositor & Deduplicated Proxy Cache if eligible
-      const hybridEligibility = backgroundMediaOptimizer.canUseHybridBackgroundCompositor(
-        configWithProbedClips,
-        cleanMediaFilePath,
-        hwInfo
-      );
 
       let hybridContext: {
         mode: 'recitation-video' | 'single-loop' | 'multi-clip';
@@ -1509,6 +1534,8 @@ class RemotionRunnerService {
         height: number;
         recitationVideoPath?: string;
         recitationStartFromFrame: number;
+        sourceColorInfo?: SourceColorInfo;
+        supportsTonemap?: boolean;
         sequences: ComputedClipSequence[];
         proxyMap: Map<string, BackgroundProxyEntry>;
         clipToCacheKey: Map<number, string>;
@@ -1566,6 +1593,15 @@ class RemotionRunnerService {
             }
           }
 
+          const cleanRecitationVideoPath = cleanMediaFilePath(config.recitationVideoPath);
+          const [sourceColorInfo, supportsTonemap] = await Promise.all([
+            backgroundMediaOptimizer.probeSourceColorInfo(
+              hwInfo.ffmpegPath,
+              cleanRecitationVideoPath
+            ),
+            backgroundMediaOptimizer.supportsTonemapFilters(hwInfo.ffmpegPath),
+          ]);
+
           hybridContext = {
             mode: 'recitation-video',
             scriptureStartFrame,
@@ -1573,8 +1609,10 @@ class RemotionRunnerService {
             hasPrecedingFadeIn,
             width,
             height,
-            recitationVideoPath: cleanMediaFilePath(config.recitationVideoPath),
+            recitationVideoPath: cleanRecitationVideoPath,
             recitationStartFromFrame,
+            sourceColorInfo,
+            supportsTonemap,
             sequences: [],
             proxyMap: new Map(),
             clipToCacheKey: new Map(),

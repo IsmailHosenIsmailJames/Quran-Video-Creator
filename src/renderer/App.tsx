@@ -65,6 +65,7 @@ export const App: React.FC = () => {
               name: p.split(/[/\\]/).pop() || 'Video clip',
               durationRatio: 1.0,
               speed: 1.0,
+              loopVideo: true,
               autoFitSpeed: true,
               trimStartSeconds: 0,
               kenBurns: store.config.kenBurnsEffect,

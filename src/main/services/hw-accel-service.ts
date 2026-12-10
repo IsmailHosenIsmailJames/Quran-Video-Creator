@@ -10,6 +10,7 @@ export interface VideoEncodeArgsOptions {
   useHardwareEncoder: boolean;
   fps: number;
   forceSoftware?: boolean;
+  isIntermediateProxy?: boolean;
 }
 
 export interface VideoEncodeArgsResult {
@@ -580,6 +581,7 @@ class HardwareAccelService {
     const is4K = opts.resolution === '4k';
     const is720p = opts.resolution === '720p';
     const quality = opts.exportQuality || 'balanced';
+    const isProxy = Boolean(opts.isIntermediateProxy);
 
     const shouldUseSoftware =
       Boolean(opts.forceSoftware) ||
@@ -600,6 +602,11 @@ class HardwareAccelService {
       '90000',
     ];
 
+    const bt709Yuv420Suffix =
+      'scale=out_color_matrix=bt709:out_range=tv:flags=lanczos,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv';
+    const bt709Nv12Suffix =
+      'scale=out_color_matrix=bt709:out_range=tv:flags=lanczos,format=nv12,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv';
+
     if (targetEncoder === 'libx264') {
       const preset =
         quality === 'fast'
@@ -608,27 +615,29 @@ class HardwareAccelService {
           ? 'medium'
           : 'veryfast';
 
-      const crf = is4K
+      const crf = isProxy
+        ? 15
+        : is4K
         ? quality === 'fast'
-          ? 22
+          ? 20
           : quality === 'master'
-          ? 15
-          : 18
+          ? 14
+          : 17
         : is720p
         ? quality === 'fast'
-          ? 26
+          ? 24
           : quality === 'master'
-          ? 19
-          : 23
+          ? 18
+          : 21
         : quality === 'fast'
-        ? 25
+        ? 23
         : quality === 'master'
-        ? 18
-        : 22;
+        ? 17
+        : 20;
 
       return {
         preInputArgs: [],
-        vfSuffix: 'format=yuv420p',
+        vfSuffix: bt709Yuv420Suffix,
         codecArgs: [
           '-c:v',
           'libx264',
@@ -646,22 +655,24 @@ class HardwareAccelService {
     }
 
     if (targetEncoder === 'h264_vaapi') {
-      const qp = is4K
+      const qp = isProxy
+        ? 14
+        : is4K
         ? quality === 'fast'
-          ? 23
-          : 19
+          ? 19
+          : 16
         : is720p
         ? quality === 'fast'
-          ? 26
-          : 22
+          ? 21
+          : 18
         : quality === 'fast'
-        ? 25
-        : 21;
+        ? 20
+        : 17;
 
       const device = hwInfo.vaapiDevice || '/dev/dri/renderD128';
       return {
         preInputArgs: ['-vaapi_device', device],
-        vfSuffix: 'format=nv12,hwupload',
+        vfSuffix: `${bt709Nv12Suffix},hwupload`,
         codecArgs: [
           '-c:v',
           'h264_vaapi',
@@ -678,13 +689,39 @@ class HardwareAccelService {
 
     if (targetEncoder === 'h264_nvenc') {
       const preset = quality === 'fast' ? 'p2' : 'p4';
-      const cq = is4K ? (quality === 'fast' ? 23 : 19) : is720p ? (quality === 'fast' ? 26 : 22) : quality === 'fast' ? 25 : 21;
-      const bitrate = is4K ? (quality === 'fast' ? '24M' : '36M') : is720p ? (quality === 'fast' ? '4.5M' : '6.5M') : quality === 'fast' ? '8M' : '13M';
-      const maxrate = is4K ? '48M' : is720p ? '9M' : '18M';
+      const cq = isProxy
+        ? 15
+        : is4K
+        ? quality === 'fast'
+          ? 19
+          : 16
+        : is720p
+        ? quality === 'fast'
+          ? 21
+          : 18
+        : quality === 'fast'
+        ? 20
+        : 17;
+      const bitrate = isProxy
+        ? is4K
+          ? '48M'
+          : '24M'
+        : is4K
+        ? quality === 'fast'
+          ? '32M'
+          : '42M'
+        : is720p
+        ? quality === 'fast'
+          ? '6M'
+          : '9M'
+        : quality === 'fast'
+        ? '12M'
+        : '18M';
+      const maxrate = isProxy ? (is4K ? '64M' : '32M') : is4K ? '56M' : is720p ? '14M' : '26M';
 
       return {
         preInputArgs: [],
-        vfSuffix: 'format=yuv420p',
+        vfSuffix: bt709Yuv420Suffix,
         codecArgs: [
           '-c:v',
           'h264_nvenc',
@@ -709,11 +746,23 @@ class HardwareAccelService {
 
     if (targetEncoder === 'h264_amf') {
       const amfQuality = quality === 'fast' ? 'speed' : 'balanced';
-      const qp = is4K ? (quality === 'fast' ? 23 : 19) : is720p ? (quality === 'fast' ? 26 : 22) : quality === 'fast' ? 25 : 21;
+      const qp = isProxy
+        ? 15
+        : is4K
+        ? quality === 'fast'
+          ? 19
+          : 16
+        : is720p
+        ? quality === 'fast'
+          ? 21
+          : 18
+        : quality === 'fast'
+        ? 20
+        : 17;
 
       return {
         preInputArgs: [],
-        vfSuffix: 'format=yuv420p',
+        vfSuffix: bt709Yuv420Suffix,
         codecArgs: [
           '-c:v',
           'h264_amf',
@@ -736,11 +785,23 @@ class HardwareAccelService {
 
     if (targetEncoder === 'h264_qsv') {
       const preset = quality === 'fast' ? 'veryfast' : 'fast';
-      const globalQuality = is4K ? (quality === 'fast' ? 23 : 19) : is720p ? (quality === 'fast' ? 26 : 22) : quality === 'fast' ? 25 : 21;
+      const globalQuality = isProxy
+        ? 15
+        : is4K
+        ? quality === 'fast'
+          ? 19
+          : 16
+        : is720p
+        ? quality === 'fast'
+          ? 21
+          : 18
+        : quality === 'fast'
+        ? 20
+        : 17;
 
       return {
         preInputArgs: [],
-        vfSuffix: 'format=nv12',
+        vfSuffix: bt709Nv12Suffix,
         codecArgs: [
           '-c:v',
           'h264_qsv',
@@ -758,21 +819,25 @@ class HardwareAccelService {
     }
 
     // h264_videotoolbox
-    const vtBitrate = is4K
+    const vtBitrate = isProxy
+      ? is4K
+        ? '48M'
+        : '24M'
+      : is4K
       ? quality === 'fast'
-        ? '24M'
-        : '36M'
+        ? '32M'
+        : '42M'
       : is720p
       ? quality === 'fast'
-        ? '4.5M'
-        : '6.5M'
+        ? '6M'
+        : '9M'
       : quality === 'fast'
-      ? '8M'
-      : '13M';
+      ? '12M'
+      : '18M';
 
     return {
       preInputArgs: [],
-      vfSuffix: 'format=yuv420p',
+      vfSuffix: bt709Yuv420Suffix,
       codecArgs: [
         '-c:v',
         'h264_videotoolbox',

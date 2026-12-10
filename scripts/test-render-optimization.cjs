@@ -43,7 +43,7 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
       '-i',
       'pipe:0',
       '-filter_complex',
-      `${bgSpec.filterPrefix};[${bgSpec.bgOutputLabel}][${bgSpec.foregroundInputIndex}:v]overlay=0:0:shortest=1:format=auto,${enc.vfSuffix}[outv]`,
+      `${bgSpec.filterPrefix};[${bgSpec.bgOutputLabel}][${bgSpec.foregroundInputIndex}:v]overlay=0:0:shortest=1:format=rgb,${enc.vfSuffix}[outv]`,
       '-map',
       '[outv]',
       '-an',
@@ -175,6 +175,23 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
   assert(masterRes.encoderUsed === 'libx264', 'Master quality uses software libx264');
   assert(masterRes.codecArgs.includes('medium'), 'Master quality uses -preset medium');
 
+  // Verify intermediate proxy uses near-lossless QP/CRF and balanced VAAPI uses higher-quality QP 17
+  const vaapiBalanced = hwAccelService.buildVideoEncodeArgs(hwInfo, {
+    resolution: '1080p',
+    exportQuality: 'balanced',
+    useHardwareEncoder: true,
+    fps: 30,
+  });
+  const vaapiProxy = hwAccelService.buildVideoEncodeArgs(hwInfo, {
+    resolution: '1080p',
+    exportQuality: 'balanced',
+    useHardwareEncoder: true,
+    fps: 30,
+    isIntermediateProxy: true,
+  });
+  assert(vaapiBalanced.codecArgs.includes('17'), 'h264_vaapi balanced 1080p uses tighter -qp 17');
+  assert(vaapiProxy.codecArgs.includes('14'), 'h264_vaapi intermediate proxy uses near-lossless -qp 14');
+
   // ==========================================
   // Test Group 3: Deduplication & Persistent Proxy Cache
   // ==========================================
@@ -186,6 +203,130 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
   );
   execSync(
     `ffmpeg -hide_banner -loglevel error -y -f lavfi -i smptehdbars=duration=1:size=1920x1080:rate=30 -c:v libx264 -preset ultrafast -pix_fmt yuv420p "${sampleVideoB}"`
+  );
+
+  const shortClipAutoLoop = backgroundMediaOptimizer.computeClipSequences(
+    [
+      {
+        id: 'short-auto',
+        type: 'video',
+        source: sampleVideoA,
+        name: 'Short Auto',
+        percentage: 100,
+        durationRatio: 1.0,
+        speed: 1,
+        autoFitSpeed: true,
+        sourceDurationSeconds: 4.0,
+        trimStartSeconds: 0,
+        transition: 'cut',
+        transitionDurationFrames: 0,
+      },
+    ],
+    1500, // 50s @ 30fps
+    30
+  );
+  assert(
+    shortClipAutoLoop[0].isLoop === true &&
+      shortClipAutoLoop[0].effectivePlaybackRate >= 0.5 &&
+      shortClipAutoLoop[0].effectivePlaybackRate <= 0.75,
+    `Short video with unset loopVideo uses calm 0.5x-0.75x slow-mo loop (got loop=${shortClipAutoLoop[0].isLoop}, rate=${shortClipAutoLoop[0].effectivePlaybackRate})`
+  );
+
+  const nearSlotClip = backgroundMediaOptimizer.computeClipSequences(
+    [
+      {
+        id: 'near-slot',
+        type: 'video',
+        source: sampleVideoA,
+        name: 'Near Slot',
+        percentage: 100,
+        durationRatio: 1.0,
+        speed: 1,
+        autoFitSpeed: true,
+        sourceDurationSeconds: 30.0,
+        trimStartSeconds: 0,
+        transition: 'cut',
+        transitionDurationFrames: 0,
+      },
+    ],
+    1500, // 50s @ 30fps
+    30
+  );
+  assert(
+    nearSlotClip[0].isLoop === false && Math.abs(nearSlotClip[0].effectivePlaybackRate - 0.6) < 0.01,
+    `Clip >= 50% of slot stretches smoothly in one pass without repeating (got loop=${nearSlotClip[0].isLoop}, rate=${nearSlotClip[0].effectivePlaybackRate})`
+  );
+
+  // Verify seamless crossfade loop proxy generation on >= 2.5s clip
+  const sampleVideoLong = path.join(testCacheDir, 'sample_bg_3s.mp4');
+  execSync(
+    `ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=duration=3.2:size=1920x1080:rate=30 -c:v libx264 -preset ultrafast -pix_fmt yuv420p "${sampleVideoLong}"`
+  );
+  const xfadeLoopSeq = backgroundMediaOptimizer.computeClipSequences(
+    [
+      {
+        id: 'xfade-loop',
+        type: 'video',
+        source: sampleVideoLong,
+        name: 'Xfade Loop 3.2s',
+        percentage: 100,
+        durationRatio: 1.0,
+        speed: 1,
+        autoFitSpeed: true,
+        sourceDurationSeconds: 3.2,
+        trimStartSeconds: 0,
+        transition: 'cut',
+        transitionDurationFrames: 0,
+      },
+    ],
+    900,
+    30
+  );
+  const prepXfade = await backgroundMediaOptimizer.prepareDeduplicatedProxies({
+    sequences: xfadeLoopSeq,
+    config: {
+      aspectRatio: '16:9',
+      resolution: '1080p',
+      fps: 30,
+      exportQuality: 'balanced',
+      useHardwareEncoder: true,
+      overlayOpacity: 0.45,
+      vignetteIntensity: 0.85,
+      backgroundClips: xfadeLoopSeq.map((s) => s.clip),
+    },
+    hwInfo,
+    cleanMediaFilePath: (p) => p || '',
+  });
+  const xfadeProxy = prepXfade.proxyMap.get(prepXfade.clipToCacheKey.get(0));
+  assert(
+    Boolean(xfadeProxy) && xfadeProxy.durationSeconds > 2.0 && xfadeProxy.durationSeconds < 3.0,
+    `Seamless crossfade loop proxy encoded cleanly with overlap folded in (got ${xfadeProxy?.durationSeconds?.toFixed(2)}s)`
+  );
+
+  const shortClipNoLoop = backgroundMediaOptimizer.computeClipSequences(
+    [
+      {
+        id: 'short-noloop',
+        type: 'video',
+        source: sampleVideoA,
+        name: 'Short No Loop',
+        percentage: 100,
+        durationRatio: 1.0,
+        speed: 1,
+        loopVideo: false,
+        autoFitSpeed: true,
+        sourceDurationSeconds: 4.0,
+        trimStartSeconds: 0,
+        transition: 'cut',
+        transitionDurationFrames: 0,
+      },
+    ],
+    1500, // 50s @ 30fps
+    30
+  );
+  assert(
+    shortClipNoLoop[0].isLoop === false && shortClipNoLoop[0].effectivePlaybackRate >= 0.5,
+    `Explicit loopVideo=false caps slow-motion at >= 0.5x (got rate=${shortClipNoLoop[0].effectivePlaybackRate})`
   );
 
   const mockConfigMultiRepeated = {
@@ -399,6 +540,32 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
   assert(
     Number(probeC1.streams[0].nb_frames) === 60 && Math.abs(Number(probeC1.format.duration) - 2.0) < 0.05,
     `Chunk 1 (non-zero loop offset) valid 60 frames / 2.00s (got ${probeC1.streams[0].nb_frames} frames, ${probeC1.format.duration}s)`
+  );
+
+  // Verify non-zero loop offset wraps back to 0:00 instead of repeating [seekSec..end]
+  const bgSpecMidOffset = backgroundMediaOptimizer.buildChunkBackgroundSpec({
+    chunkStartFrame: 15,
+    chunkEndFrame: 74, // 2.0s across 1.0s clip starting at 0.5s
+    scriptureStartFrame: 0,
+    outroStartFrame: 120,
+    hasPrecedingFadeIn: false,
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    mode: 'single-loop',
+    sequences: seqLoop,
+    proxyMap: prep2.proxyMap,
+    clipToCacheKey: prep2.clipToCacheKey,
+    overlayOpacity: 0.45,
+    vignetteIntensity: 0.85,
+  });
+  assert(
+    !(bgSpecMidOffset.inputArgs.includes('-stream_loop') && bgSpecMidOffset.inputArgs.includes('-ss')),
+    'Looping background spec never combines -stream_loop with pre-input -ss'
+  );
+  assert(
+    bgSpecMidOffset.filterPrefix.includes('trim=start=0.500000'),
+    'Mid-clip loop offset uses post-loop trim=start so full clip repeats instead of tail-only'
   );
 
   // Concat the 2 VAAPI chunks losslessly
@@ -677,7 +844,7 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
       '-i',
       'pipe:0',
       '-filter_complex',
-      `${bgSpec300.filterPrefix};[${bgSpec300.bgOutputLabel}][${bgSpec300.foregroundInputIndex}:v]overlay=0:0:shortest=1:format=auto,${encVaapi.vfSuffix}[outv]`,
+      `${bgSpec300.filterPrefix};[${bgSpec300.bgOutputLabel}][${bgSpec300.foregroundInputIndex}:v]overlay=0:0:shortest=1:format=rgb,${encVaapi.vfSuffix}[outv]`,
       '-map',
       '[outv]',
       '-an',
@@ -735,10 +902,64 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
     4
   );
   assert(
-    gradingWithFx.includes('colorbalance=') &&
+    gradingWithFx.includes('format=gbrp') &&
+      gradingWithFx.includes('colorchannelmixer=') &&
+      gradingWithFx.includes('lutrgb=') &&
       gradingWithFx.includes('gblur=') &&
       gradingWithFx.includes('noise='),
-    'buildGradingFilter includes colorbalance, gblur, and noise when effects enabled'
+    'buildGradingFilter includes format=gbrp, colorchannelmixer, lutrgb, gblur, and noise when effects enabled'
+  );
+
+  // Verify RGB color parity (no YUV drawbox gray-green desaturation & accurate BT.709 output)
+  const skinColorSrc = path.join(testCacheDir, 'skin_bt709.mp4');
+  execSync(
+    `"${hwInfo.ffmpegPath}" -hide_banner -loglevel error -y -f lavfi -i color=c=0xd29b75:s=1280x720:r=30:d=0.2 -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv" -c:v libx264 -preset ultrafast "${skinColorSrc}"`
+  );
+  const skinColorInfo = await backgroundMediaOptimizer.probeSourceColorInfo(hwInfo.ffmpegPath, skinColorSrc);
+  const skinSpec = backgroundMediaOptimizer.buildChunkBackgroundSpec({
+    chunkStartFrame: 0,
+    chunkEndFrame: 2,
+    scriptureStartFrame: 0,
+    outroStartFrame: 10,
+    hasPrecedingFadeIn: false,
+    width: 1280,
+    height: 720,
+    fps: 30,
+    mode: 'recitation-video',
+    recitationVideoPath: skinColorSrc,
+    recitationStartFromFrame: 0,
+    sequences: [],
+    proxyMap: new Map(),
+    clipToCacheKey: new Map(),
+    overlayOpacity: 0.45,
+    vignetteIntensity: 0.85,
+    colorGrade: 'natural',
+    sourceColorInfo: skinColorInfo,
+    supportsTonemap: false,
+  });
+  const skinOutPath = path.join(testCacheDir, 'skin_graded_out.mp4');
+  await pipePngFramesToFfmpeg({
+    ffmpegPath: hwInfo.ffmpegPath,
+    preInputArgs: encVaapi.preInputArgs,
+    bgSpec: skinSpec,
+    enc: encVaapi,
+    fps: 30,
+    frameCount: 3,
+    pngBytes,
+    outputPath: skinOutPath,
+  });
+  const skinRaw = execSync(
+    `"${hwInfo.ffmpegPath}" -hide_banner -loglevel error -i "${skinOutPath}" -vf "format=rgb24" -frames:v 1 -f rawvideo -`,
+    { maxBuffer: 10 * 1024 * 1024 }
+  );
+  const centerIdx = (360 * 1280 + 640) * 3;
+  const rC = skinRaw[centerIdx];
+  const gC = skinRaw[centerIdx + 1];
+  const bC = skinRaw[centerIdx + 2];
+  // CSS natural (brightness 0.9, contrast 1.05, saturate 0.92) + 0.45 overlay on (210,155,117) => ~(104, 77, 59)
+  assert(
+    rC >= 95 && rC <= 112 && gC >= 68 && gC <= 85 && bC >= 50 && bC <= 67 && rC - bC >= 35,
+    `Natural grade + 45% overlay preserves warm skin hue without YUV drawbox shift (got RGB ${rC},${gC},${bC})`
   );
 
   const gradedLoopConfig = {
