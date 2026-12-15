@@ -9,6 +9,8 @@ import {
   generateYouTubeDescription,
   generateYouTubeTags,
   generateYouTubeHashtags,
+  formatTagAsHashtag,
+  formatTagsAsHashtags,
   evaluateYouTubeSeoHealth,
   generatePinnedComment,
   generateLocalizedSeoPack,
@@ -133,6 +135,7 @@ export const YouTubeSeoTab: React.FC = () => {
   const [subIncludePreamble, setSubIncludePreamble] = useState(true);
   const [activeLocalizeTab, setActiveLocalizeTab] = useState<SeoLanguage>('en');
   const [bundleBanner, setBundleBanner] = useState<{ message: string; folderPath?: string } | null>(null);
+  const [tagFormatMode, setTagFormatMode] = useState<'hashtag' | 'plain'>('hashtag');
 
   const reciterInfo = useMemo(
     () => resolveActiveReciterInfo(config, reciters),
@@ -290,6 +293,11 @@ export const YouTubeSeoTab: React.FC = () => {
   );
   const activeTags = seoCustomTags !== null ? seoCustomTags : autoTags;
   const tagsFormatted = useMemo(() => activeTags.join(', '), [activeTags]);
+  const hashedTagsFormatted = useMemo(
+    () => formatTagsAsHashtags(activeTags, resolvedFormat === 'shorts'),
+    [activeTags, resolvedFormat]
+  );
+  const activeTagCopyText = tagFormatMode === 'hashtag' ? hashedTagsFormatted : tagsFormatted;
 
   const phoneticVariants = useMemo(
     () => getPhoneticSearchVariants(config.surahNumber, reciterInfo?.name, lang),
@@ -594,6 +602,24 @@ export const YouTubeSeoTab: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                handleCopy(
+                  `${activeTitle}\n\n${displayedDescription}\n\n${hashedTagsFormatted}`,
+                  'quick-full-copy'
+                )
+              }
+              className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-semibold transition active:scale-95 ${
+                copiedKey === 'quick-full-copy'
+                  ? 'bg-emerald-500 text-black border-emerald-400 font-bold'
+                  : 'bg-gray-900 hover:bg-gray-800 border-gray-750 text-gray-200'
+              }`}
+              title="Copy Title + Description + #Hashtags together (great for Shorts & mobile upload)"
+            >
+              {copiedKey === 'quick-full-copy' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3 text-emerald-400" />}
+              <span>{copiedKey === 'quick-full-copy' ? 'Copied' : 'All'}</span>
+            </button>
             <button
               type="button"
               onClick={handleDownloadTxt}
@@ -1396,15 +1422,70 @@ export const YouTubeSeoTab: React.FC = () => {
       {/* ========================================================= */}
       {activeSubTab === 'tags' && (
         <div className="space-y-3.5">
-          {/* Tags Budget Bar */}
+          {/* Format Mode Switcher: #Hashtags (Default) vs Plain Studio Tags */}
+          <div className="p-2 rounded-xl bg-gray-950 border border-gray-800 space-y-2">
+            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-gray-900 border border-gray-800 text-[10px]">
+              <button
+                type="button"
+                onClick={() => setTagFormatMode('hashtag')}
+                className={`py-1.5 px-2 rounded-md font-bold transition ${
+                  tagFormatMode === 'hashtag'
+                    ? 'bg-red-600 text-white shadow-sm'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                # Hashtags (Shorts / Desc)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTagFormatMode('plain')}
+                className={`py-1.5 px-2 rounded-md font-bold transition ${
+                  tagFormatMode === 'plain'
+                    ? 'bg-amber-500 text-black shadow-sm'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                Plain Keywords (Studio Box)
+              </button>
+            </div>
+            <p className="text-[10px] text-gray-400 leading-snug px-1">
+              {tagFormatMode === 'hashtag'
+                ? isBn
+                  ? 'প্রতিটি ট্যাগের সামনে # যুক্ত করা হয়েছে — YouTube Shorts বা ভিডিও Description-এ সরাসরি পেস্ট করুন।'
+                  : 'Every tag includes # prefix — paste directly into YouTube Shorts or Video Description.'
+                : isBn
+                ? 'কমা-সেপারেটেড কীওয়ার্ড — ডেস্কটপ YouTube Studio-এর "Tags" বক্সে পেস্ট করার জন্য।'
+                : 'Comma-separated keywords for the desktop YouTube Studio "Tags" input box (500-char cap).'}
+            </p>
+          </div>
+
+          {/* Tags Budget & Copy Bar */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
                 <span className="text-xs font-semibold text-white block">
-                  {isBn ? 'ইন্টারেক্টিভ ইউটিউব ট্যাগ' : isAr ? 'الكلمات المفتاحية (Tags)' : 'Interactive Video Tags'}
+                  {tagFormatMode === 'hashtag'
+                    ? isBn
+                      ? 'হ্যাশট্যাগসমূহ (# সহ)'
+                      : isAr
+                      ? 'الوسوم (#Hashtags)'
+                      : 'Hashtags (# Prefix)'
+                    : isBn
+                    ? 'ইন্টারেক্টিভ ইউটিউব ট্যাগ'
+                    : isAr
+                    ? 'الكلمات المفتاحية (Tags)'
+                    : 'Interactive Video Tags'}
                 </span>
-                <span className={`text-[10px] font-mono ${tagsFormatted.length > 500 ? 'text-rose-400 font-bold' : 'text-gray-400'}`}>
-                  {tagsFormatted.length} / 500 characters • {activeTags.length} tags
+                <span
+                  className={`text-[10px] font-mono ${
+                    tagFormatMode === 'plain' && tagsFormatted.length > 500
+                      ? 'text-rose-400 font-bold'
+                      : 'text-gray-400'
+                  }`}
+                >
+                  {tagFormatMode === 'hashtag'
+                    ? `${activeTags.length + (resolvedFormat === 'shorts' ? 1 : 0)} #tags • ${hashedTagsFormatted.length} chars`
+                    : `${tagsFormatted.length} / 500 characters • ${activeTags.length} tags`}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -1419,13 +1500,19 @@ export const YouTubeSeoTab: React.FC = () => {
                 )}
                 <button
                   type="button"
-                  onClick={() => handleCopy(tagsFormatted, 'tags')}
+                  onClick={() => handleCopy(activeTagCopyText, 'tags')}
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
                     copiedKey === 'tags' ? 'bg-emerald-500 text-black font-bold' : 'bg-red-600 hover:bg-red-500 text-white'
                   }`}
                 >
                   {copiedKey === 'tags' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                  <span>{copiedKey === 'tags' ? 'Copied' : 'Copy Tags'}</span>
+                  <span>
+                    {copiedKey === 'tags'
+                      ? 'Copied'
+                      : tagFormatMode === 'hashtag'
+                      ? 'Copy #Tags'
+                      : 'Copy Tags'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1438,6 +1525,33 @@ export const YouTubeSeoTab: React.FC = () => {
                 style={{ width: `${Math.min(100, (tagsFormatted.length / 500) * 100)}%` }}
               />
             </div>
+
+            {tagFormatMode === 'hashtag' && (
+              <div className="p-2 rounded-xl bg-gray-950/90 border border-gray-800 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-gray-400 font-semibold">
+                    {isBn ? 'কপি করার জন্য প্রস্তুত (# সহ):' : 'Ready to paste (#hashtags):'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const base = displayedDescription.trim();
+                      setSeoCustomDescription(base ? `${base}\n\n${hashedTagsFormatted}` : hashedTagsFormatted);
+                      setActiveSubTab('description');
+                    }}
+                    className="text-[10px] text-amber-300 hover:text-amber-200 font-semibold hover:underline"
+                  >
+                    + Add to Description
+                  </button>
+                </div>
+                <p
+                  dir={isAr ? 'rtl' : 'ltr'}
+                  className="text-[11px] font-mono text-sky-300 leading-relaxed break-words select-all bg-gray-900/70 p-2 rounded-lg border border-gray-800/80"
+                >
+                  {hashedTagsFormatted}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Add Custom Tag */}
@@ -1448,15 +1562,15 @@ export const YouTubeSeoTab: React.FC = () => {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  handleAddTag(tagInput);
+                  handleAddTag(tagInput.replace(/^#+/, ''));
                 }
               }}
-              placeholder="Add custom tag & press Enter..."
+              placeholder={tagFormatMode === 'hashtag' ? 'Add tag (e.g. QuranTilawat) & Enter...' : 'Add custom tag & press Enter...'}
               className="flex-1 bg-gray-950 border border-gray-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-red-500"
             />
             <button
               type="button"
-              onClick={() => handleAddTag(tagInput)}
+              onClick={() => handleAddTag(tagInput.replace(/^#+/, ''))}
               className="px-2.5 py-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-750 text-xs text-gray-200 flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -1466,12 +1580,19 @@ export const YouTubeSeoTab: React.FC = () => {
 
           {/* Editable Tag Chips */}
           <div className="flex flex-wrap gap-1.5 p-2.5 rounded-xl bg-gray-950 border border-gray-800 max-h-44 overflow-y-auto">
+            {tagFormatMode === 'hashtag' && resolvedFormat === 'shorts' && (
+              <span className="inline-flex items-center text-[11px] px-2 py-0.5 rounded-lg bg-red-600/20 border border-red-500/40 text-red-300 font-mono font-semibold">
+                #Shorts
+              </span>
+            )}
             {activeTags.map((tag, idx) => (
               <span
                 key={`${tag}-${idx}`}
                 className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-lg bg-gray-900 border border-gray-750 text-gray-200"
               >
-                <span>{tag}</span>
+                <span className={tagFormatMode === 'hashtag' ? 'font-mono text-sky-300' : ''}>
+                  {tagFormatMode === 'hashtag' ? formatTagAsHashtag(tag) : tag}
+                </span>
                 <button
                   type="button"
                   onClick={() => handleRemoveTag(idx)}

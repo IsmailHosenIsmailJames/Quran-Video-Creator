@@ -6,10 +6,14 @@ import {
   CanvasLayerBounds,
   ThumbnailExportResolution,
   TextMaterialFinish,
+  TextStyleConfig,
+  resolveLegacyFinishToTextStyle,
   CALLIGRAPHY_SVG_ASSETS,
   ThumbnailLayerTransform,
   MushafThumbnailBorder,
 } from '../../../shared/thumbnail-types';
+import { renderPbrTextLine } from './text-pbr-renderer';
+import { drawGlassPanel, resolveGlassOptions } from './glass-blur-renderer';
 import {
   VideoTemplateConfig,
   ReciterInfo,
@@ -89,6 +93,9 @@ async function ensureThumbnailFontsLoaded(config: ThumbnailConfig): Promise<void
       "800 48px 'Hind Siliguri'",
       "700 48px 'Tiro Bangla'",
       "700 48px 'Cinzel'",
+      "700 48px 'Oswald'",
+      "700 48px 'Barlow Condensed'",
+      "700 48px 'Playfair Display'",
       "700 24px 'Inter'",
     ];
     await Promise.race([
@@ -157,70 +164,6 @@ function createVerticalLiquidGold(
   return grad;
 }
 
-function createVerticalPlatinum(
-  ctx: CanvasRenderingContext2D,
-  topY: number,
-  bottomY: number
-): CanvasGradient {
-  const safeBottom = bottomY > topY ? bottomY : topY + 40;
-  const grad = ctx.createLinearGradient(0, topY, 0, safeBottom);
-  grad.addColorStop(0.0, '#FFFFFF');
-  grad.addColorStop(0.52, '#F1F5F9');
-  grad.addColorStop(1.0, '#CBD5E1');
-  return grad;
-}
-
-function createVerticalEmeraldJade(
-  ctx: CanvasRenderingContext2D,
-  topY: number,
-  bottomY: number
-): CanvasGradient {
-  const safeBottom = bottomY > topY ? bottomY : topY + 40;
-  const grad = ctx.createLinearGradient(0, topY, 0, safeBottom);
-  grad.addColorStop(0.0, '#ECFDF5');
-  grad.addColorStop(0.42, '#6EE7B7');
-  grad.addColorStop(1.0, '#10B981');
-  return grad;
-}
-
-function createVerticalChampagneIvory(
-  ctx: CanvasRenderingContext2D,
-  topY: number,
-  bottomY: number
-): CanvasGradient {
-  const safeBottom = bottomY > topY ? bottomY : topY + 40;
-  const grad = ctx.createLinearGradient(0, topY, 0, safeBottom);
-  grad.addColorStop(0.0, '#FFFFFF');
-  grad.addColorStop(0.55, '#FFF6E0');
-  grad.addColorStop(1.0, '#E8C88B');
-  return grad;
-}
-
-function resolveVerticalMaterialFill(
-  ctx: CanvasRenderingContext2D,
-  finish: TextMaterialFinish | undefined,
-  topY: number,
-  bottomY: number,
-  customColor?: string
-): string | CanvasGradient {
-  switch (finish) {
-    case 'liquid-gold':
-      return createVerticalLiquidGold(ctx, topY, bottomY);
-    case 'champagne-ivory':
-      return createVerticalChampagneIvory(ctx, topY, bottomY);
-    case 'pearl-platinum':
-      return createVerticalPlatinum(ctx, topY, bottomY);
-    case 'emerald-jade':
-      return createVerticalEmeraldJade(ctx, topY, bottomY);
-    case 'pure-white':
-      return '#FFFFFF';
-    case 'custom':
-      return customColor || '#FFFFFF';
-    default:
-      return createVerticalLiquidGold(ctx, topY, bottomY);
-  }
-}
-
 function resolveTintHex(tintColor?: string, themeColor: string = '#F59E0B'): string {
   switch (tintColor) {
     case 'gold':
@@ -243,7 +186,7 @@ function applyLetterSpacing(ctx: CanvasRenderingContext2D, spacingPx: number) {
 }
 
 /**
- * Draws crisp hero text with dark separation shadow + tight protective stroke + vertical foil fill.
+ * Draws hero text using the 3D SDF + PBR Studio Reflection Engine.
  */
 function drawHeroTextLine(
   ctx: CanvasRenderingContext2D,
@@ -253,36 +196,18 @@ function drawHeroTextLine(
   fontSize: number,
   finish: TextMaterialFinish,
   customColor?: string,
-  glowColor?: string
+  glowColor?: string,
+  textStyle?: TextStyleConfig
 ) {
-  const topY = centerY - fontSize * 0.48;
-  const bottomY = centerY + fontSize * 0.48;
-
-  ctx.save();
-  // 1. Crisp protective edge stroke
-  ctx.lineJoin = 'round';
-  ctx.miterLimit = 2;
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
-  ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.055));
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-  ctx.shadowBlur = Math.max(12, Math.round(fontSize * 0.24));
-  ctx.shadowOffsetY = Math.max(3, Math.round(fontSize * 0.06));
-  ctx.strokeText(text, x, centerY);
-
-  // 2. Subtle atmospheric rim bloom
-  if (glowColor) {
-    ctx.shadowColor = `${glowColor}55`;
-    ctx.shadowBlur = Math.max(10, Math.round(fontSize * 0.18));
-    ctx.shadowOffsetY = 0;
-  } else {
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
-  }
-
-  // 3. True vertical foil gradient fill across glyph height
-  ctx.fillStyle = resolveVerticalMaterialFill(ctx, finish, topY, bottomY, customColor);
-  ctx.fillText(text, x, centerY);
-  ctx.restore();
+  const baseStyle = textStyle || resolveLegacyFinishToTextStyle(finish, customColor);
+  const isCalligraphyFont = ctx.font.includes('surah-name-v1');
+  const effectiveStyle = isCalligraphyFont
+    ? {
+        ...baseStyle,
+        bevelWidth: Math.min(baseStyle.bevelWidth ?? 0.085, 0.062),
+      }
+    : baseStyle;
+  renderPbrTextLine(ctx, text, x, centerY, fontSize, effectiveStyle, glowColor);
 }
 
 function drawVectorMicIcon(
@@ -719,6 +644,66 @@ function renderProceduralScene(
     ctx.closePath();
     ctx.fill();
     ctx.restore();
+  } else if (sceneStyle === 'emerald-waterfall') {
+    // Deep teal-emerald canyon base + cascading waterfall light curtains + mist
+    const canyon = ctx.createLinearGradient(0, 0, 0, h);
+    canyon.addColorStop(0, '#042327');
+    canyon.addColorStop(0.45, '#073b3e');
+    canyon.addColorStop(0.78, '#052c31');
+    canyon.addColorStop(1, '#021518');
+    ctx.fillStyle = canyon;
+    ctx.fillRect(0, 0, w, h);
+
+    // Overhead forest canopy light
+    const canopyLight = ctx.createRadialGradient(w * 0.5, h * 0.14, 20, w * 0.5, h * 0.14, Math.max(w, h) * 0.72);
+    canopyLight.addColorStop(0, 'rgba(94, 234, 212, 0.24)');
+    canopyLight.addColorStop(0.5, 'rgba(20, 184, 166, 0.08)');
+    canopyLight.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = canopyLight;
+    ctx.fillRect(0, 0, w, h);
+
+    // Soft vertical waterfall curtains
+    ctx.save();
+    for (let i = 0; i < 6; i++) {
+      const fx = w * (0.24 + i * 0.105 + (rng() - 0.5) * 0.03);
+      const fw = w * (0.035 + rng() * 0.04);
+      const fallGrad = ctx.createLinearGradient(fx, h * 0.08, fx, h * 0.76);
+      fallGrad.addColorStop(0, 'rgba(204, 251, 241, 0.02)');
+      fallGrad.addColorStop(0.3, `rgba(224, 247, 250, ${(0.08 + rng() * 0.08).toFixed(3)})`);
+      fallGrad.addColorStop(0.85, 'rgba(153, 246, 228, 0.14)');
+      fallGrad.addColorStop(1, 'rgba(20, 184, 166, 0)');
+      ctx.fillStyle = fallGrad;
+      ctx.fillRect(fx - fw / 2, h * 0.08, fw, h * 0.68);
+    }
+    ctx.restore();
+
+    // Central waterfall pool mist
+    const mist = ctx.createRadialGradient(w * 0.5, h * 0.72, 20, w * 0.5, h * 0.72, Math.max(w, h) * 0.48);
+    mist.addColorStop(0, 'rgba(204, 251, 241, 0.22)');
+    mist.addColorStop(0.5, 'rgba(45, 212, 191, 0.08)');
+    mist.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = mist;
+    ctx.fillRect(0, 0, w, h);
+    drawBokehLayer(ctx, w, h, 16, ['#99F6E4', '#2DD4BF', '#A7F3D0'], rng);
+  } else if (sceneStyle === 'aurora-mesh') {
+    // Modern dark web Aurora Mesh — multi-node luminous radial orbs
+    const orbs: Array<{ x: number; y: number; r: number; c: string; a: number }> = [
+      { x: w * 0.22, y: h * 0.24, r: Math.max(w, h) * 0.52, c: themeColor, a: 0.28 },
+      { x: w * 0.78, y: h * 0.28, r: Math.max(w, h) * 0.48, c: '#38BDF8', a: 0.22 },
+      { x: w * 0.52, y: h * 0.80, r: Math.max(w, h) * 0.54, c: '#8B5CF6', a: 0.22 },
+      { x: w * 0.50, y: h * 0.42, r: Math.max(w, h) * 0.34, c: '#FDE68A', a: 0.10 },
+    ];
+    for (const orb of orbs) {
+      const g = ctx.createRadialGradient(orb.x, orb.y, 10, orb.x, orb.y, orb.r);
+      const alphaHex = Math.round(orb.a * 255).toString(16).padStart(2, '0');
+      const midHex = Math.round(orb.a * 0.4 * 255).toString(16).padStart(2, '0');
+      g.addColorStop(0, `${orb.c}${alphaHex}`);
+      g.addColorStop(0.5, `${orb.c}${midHex}`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    }
+    drawBokehLayer(ctx, w, h, 12, [themeColor, '#E2E8F0', '#38BDF8'], rng);
   } else if (sceneStyle === 'mushaf-parchment') {
     const lamp = ctx.createRadialGradient(w * 0.5, h * 0.36, 20, w * 0.5, h * 0.36, Math.max(w, h) * 0.68);
     lamp.addColorStop(0, 'rgba(245, 158, 11, 0.22)');
@@ -792,6 +777,46 @@ function drawMushafBorderOverlay(
       ctx.fill();
     }
   }
+  ctx.restore();
+}
+
+function drawIslamicArchFrameOverlay(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  themeColor: string
+) {
+  const padX = w > h ? 30 : 28;
+  const padTop = w > h ? 22 : 28;
+  const padBot = w > h ? 24 : 28;
+  const ax = padX;
+  const ay = padTop;
+  const aw = w - padX * 2;
+  const ah = h - padTop - padBot;
+
+  ctx.save();
+  ctx.strokeStyle = createVerticalLiquidGold(ctx, ay, ay + ah);
+  ctx.globalAlpha = 0.62;
+  ctx.lineWidth = 2.2;
+  drawArchClipPath(ctx, ax, ay, aw, ah);
+  ctx.stroke();
+
+  ctx.globalAlpha = 0.3;
+  ctx.lineWidth = 1.1;
+  drawArchClipPath(ctx, ax + 9, ay + 9, aw - 18, ah - 18);
+  ctx.stroke();
+
+  // Peak diamond finial at arch apex
+  ctx.globalAlpha = 0.85;
+  ctx.fillStyle = themeColor;
+  const cx = w / 2;
+  ctx.beginPath();
+  ctx.moveTo(cx, ay - 5);
+  ctx.lineTo(cx + 6, ay + 2);
+  ctx.lineTo(cx, ay + 9);
+  ctx.lineTo(cx - 6, ay + 2);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 }
 
@@ -1216,7 +1241,8 @@ function drawEyebrowBadge(
   fontSize: number,
   fontFamily: string,
   accentColor: string,
-  badgeId?: string
+  badgeId?: string,
+  config?: ThumbnailConfig
 ): { x: number; y: number; width: number; height: number } {
   // Clean leading emojis so vector crescent/dot renders crisply instead
   const cleanText = text.replace(/^[\s●🌙🕌⭐🤲📿🎙️🎧💎]+/, '').trim() || text.trim();
@@ -1229,12 +1255,23 @@ function drawEyebrowBadge(
   const pillH = Math.round(fontSize * 1.95);
   const px = align === 'center' ? anchorX - pillW / 2 : anchorX;
 
-  roundRect(ctx, px, y, pillW, pillH, pillH / 2);
-  ctx.fillStyle = 'rgba(10, 14, 22, 0.82)';
-  ctx.fill();
-  ctx.strokeStyle = `${accentColor}88`;
-  ctx.lineWidth = 1.3;
-  ctx.stroke();
+  if (config && config.glassStyle && config.glassStyle !== 'none') {
+    drawGlassPanel(
+      ctx,
+      { kind: 'rect', x: px, y, width: pillW, height: pillH, radius: pillH / 2 },
+      resolveGlassOptions(config, accentColor, {
+        blur: Math.min(20, config.glassBlur ?? 18),
+        dropShadow: true,
+      })
+    );
+  } else {
+    roundRect(ctx, px, y, pillW, pillH, pillH / 2);
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.82)';
+    ctx.fill();
+    ctx.strokeStyle = `${accentColor}88`;
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+  }
 
   const iconX = px + padX + 5;
   const iconY = y + pillH / 2;
@@ -1266,27 +1303,137 @@ function drawReciterCreditLine(
   fontFamily: string,
   color: string,
   accentColor: string,
-  showMic: boolean
+  showMic: boolean,
+  maxWidth?: number
 ) {
   ctx.save();
-  ctx.font = `600 ${fontSize}px ${fontFamily}`;
-  const textW = ctx.measureText(nameText).width;
-  const micGap = showMic ? fontSize * 1.15 : 0;
-  const totalW = textW + micGap;
+  let fittedFontSize = fontSize;
+  ctx.font = `600 ${fittedFontSize}px ${fontFamily}`;
+  let micGap = showMic ? fittedFontSize * 1.15 : 0;
+  let textW = ctx.measureText(nameText).width;
+  if (maxWidth && maxWidth > 40 && textW + micGap > maxWidth) {
+    const minSize = Math.max(12, Math.round(fontSize * 0.56));
+    while (fittedFontSize > minSize && textW + micGap > maxWidth) {
+      fittedFontSize -= 1;
+      ctx.font = `600 ${fittedFontSize}px ${fontFamily}`;
+      micGap = showMic ? fittedFontSize * 1.15 : 0;
+      textW = ctx.measureText(nameText).width;
+    }
+  }
+  const totalW = Math.min(textW + micGap, maxWidth ?? Infinity);
   const startX = align === 'center' ? x - totalW / 2 : x;
+  const availableTextW = maxWidth ? Math.max(30, maxWidth - micGap) : undefined;
 
   ctx.shadowColor = 'rgba(0,0,0,0.9)';
   ctx.shadowBlur = 12;
   ctx.shadowOffsetY = 2;
 
   if (showMic) {
-    drawVectorMicIcon(ctx, startX + fontSize * 0.38, centerY, fontSize * 0.82, accentColor);
+    drawVectorMicIcon(ctx, startX + fittedFontSize * 0.38, centerY, fittedFontSize * 0.82, accentColor);
   }
   ctx.fillStyle = color;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(nameText, startX + micGap, centerY);
+  if (availableTextW !== undefined) {
+    ctx.fillText(nameText, startX + micGap, centerY, availableTextW);
+  } else {
+    ctx.fillText(nameText, startX + micGap, centerY);
+  }
   ctx.restore();
+}
+
+function drawHookBannerCard(
+  ctx: CanvasRenderingContext2D,
+  config: ThumbnailConfig,
+  x: number,
+  y: number,
+  maxWidth: number,
+  align: 'left' | 'center',
+  fontFamily: string,
+  themeColor: string,
+  scale: number = 1
+): { x: number; y: number; width: number; height: number } {
+  const titleText = (config.hookTitleText || '').trim();
+  const subText = (config.hookTitleSubtitle || '').trim();
+  const baseFs = Math.round((config.hookTitleFontSize || 24) * scale);
+  const bgStyle = config.hookTitleBgStyle || 'glass-card';
+  const accentColor = config.hookTitleColor || '#FDE68A';
+
+  ctx.save();
+  let fittedFs = baseFs;
+  ctx.font = `700 ${fittedFs}px ${fontFamily}`;
+  const padX = bgStyle === 'none' ? 4 : 20;
+  while (fittedFs > 13 && titleText && ctx.measureText(titleText).width + padX * 2 > maxWidth) {
+    fittedFs -= 1;
+    ctx.font = `700 ${fittedFs}px ${fontFamily}`;
+  }
+  const titleW = titleText ? ctx.measureText(titleText).width : 0;
+  const subFs = Math.max(12, Math.round(fittedFs * 0.62));
+  ctx.font = `500 ${subFs}px 'Inter', ${fontFamily}`;
+  const subW = subText ? ctx.measureText(subText).width : 0;
+
+  const cardW = Math.min(maxWidth, Math.max(titleW, subW) + padX * 2);
+  const cardH = (titleText ? fittedFs * 1.35 : 0) + (subText ? subFs * 1.45 + 2 : 0) + (bgStyle === 'none' ? 6 : 16);
+  const bx = align === 'center' ? x - cardW / 2 : x;
+
+  if (bgStyle === 'glass-card' && config.glassStyle !== 'none') {
+    drawGlassPanel(
+      ctx,
+      { kind: 'rect', x: bx, y, width: cardW, height: cardH, radius: Math.min(18, config.glassCornerRadius ?? 14) },
+      resolveGlassOptions(config, themeColor, { dropShadow: true })
+    );
+  } else if (bgStyle !== 'none') {
+    roundRect(ctx, bx, y, cardW, cardH, 12);
+    if (bgStyle === 'gradient-pill') {
+      const g = ctx.createLinearGradient(bx, y, bx + cardW, y + cardH);
+      g.addColorStop(0, `${themeColor}38`);
+      g.addColorStop(1, 'rgba(10, 14, 22, 0.86)');
+      ctx.fillStyle = g;
+    } else if (bgStyle === 'glow-outline') {
+      ctx.fillStyle = 'rgba(8, 12, 22, 0.72)';
+    } else if (bgStyle === 'minimal-line') {
+      ctx.fillStyle = 'rgba(10, 14, 22, 0.45)';
+    } else {
+      ctx.fillStyle = config.hookTitleBgColor || 'rgba(12, 16, 26, 0.84)';
+    }
+    ctx.fill();
+    ctx.strokeStyle = bgStyle === 'glow-outline' ? accentColor : `${themeColor}66`;
+    ctx.lineWidth = bgStyle === 'glow-outline' ? 1.8 : 1.2;
+    ctx.stroke();
+  }
+
+  const textX = align === 'center' ? bx + cardW / 2 : bx + padX;
+  let ty = y + (bgStyle === 'none' ? 2 : 9);
+
+  if (config.hookTitleGlow !== false) {
+    ctx.shadowColor = `${accentColor}77`;
+    ctx.shadowBlur = 12;
+  } else {
+    ctx.shadowColor = 'rgba(0,0,0,0.85)';
+    ctx.shadowBlur = 8;
+  }
+  ctx.shadowOffsetY = 2;
+
+  if (titleText) {
+    ctx.font = `700 ${fittedFs}px ${fontFamily}`;
+    ctx.fillStyle = accentColor;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'top';
+    ctx.fillText(titleText, textX, ty, cardW - padX * 2);
+    ty += fittedFs * 1.35 + 2;
+  }
+
+  if (subText) {
+    ctx.shadowBlur = 6;
+    ctx.font = `500 ${subFs}px 'Inter', ${fontFamily}`;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.90)';
+    ctx.textAlign = align;
+    ctx.textBaseline = 'top';
+    ctx.fillText(subText, textX, ty, cardW - padX * 2);
+  }
+  ctx.restore();
+
+  return { x: bx, y, width: cardW, height: cardH };
 }
 
 function measureAndDrawColumnAyahQuote(
@@ -1333,18 +1480,36 @@ function measureAndDrawColumnAyahQuote(
   const bx = align === 'center' ? x - boxW / 2 : x;
 
   ctx.save();
-  roundRect(ctx, bx, y, boxW, boxH, 10);
-  ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
-  ctx.fill();
-  ctx.strokeStyle = `${themeColor}55`;
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
+  const quoteStyle = config.ayahQuoteStyle || 'glass-plaque';
+  if (quoteStyle === 'clean-divider') {
+    drawGoldDivider(ctx, bx + boxW / 2, y + 2, Math.min(boxW * 0.72, 220), themeColor);
+    drawGoldDivider(ctx, bx + boxW / 2, y + boxH - 2, Math.min(boxW * 0.72, 220), themeColor);
+  } else {
+    const useGlass = config.glassStyle && config.glassStyle !== 'none';
+    if (useGlass) {
+      drawGlassPanel(
+        ctx,
+        { kind: 'rect', x: bx, y, width: boxW, height: boxH, radius: Math.min(18, config.glassCornerRadius ?? 14) },
+        resolveGlassOptions(config, themeColor, {
+          style: quoteStyle === 'mushaf-ribbon' ? 'deep-glass' : config.glassStyle,
+          accentStripe: align === 'left',
+          dropShadow: true,
+        })
+      );
+    } else {
+      roundRect(ctx, bx, y, boxW, boxH, 10);
+      ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
+      ctx.fill();
+      ctx.strokeStyle = `${themeColor}55`;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
 
-  if (align === 'left') {
-    // Sleek vertical accent bar along left quote edge
-    ctx.fillStyle = themeColor;
-    roundRect(ctx, bx, y + 6, 3.5, boxH - 12, 2);
-    ctx.fill();
+      if (align === 'left') {
+        ctx.fillStyle = themeColor;
+        roundRect(ctx, bx, y + 6, 3.5, boxH - 12, 2);
+        ctx.fill();
+      }
+    }
   }
 
   const textAnchorX = align === 'center' ? bx + boxW / 2 : bx + 18;
@@ -1412,6 +1577,147 @@ async function drawOrnamentSvg(
   }
 }
 
+function drawCornerCalligraphyWatermarks(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  surahLigatureCode: string,
+  color: string,
+  opacity: number = 0.14
+): void {
+  const safeOp = Math.min(0.32, Math.max(0.02, opacity));
+  const glyphSize = Math.round(Math.min(w, h) * 0.56);
+
+  ctx.save();
+  ctx.font = `${glyphSize}px 'surah-name-v1', sans-serif`;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Top-left sweeping watermark flourish
+  ctx.save();
+  ctx.globalAlpha = safeOp;
+  ctx.translate(w * 0.08, h * 0.12);
+  ctx.rotate(-0.18);
+  ctx.fillText(surahLigatureCode, 0, 0);
+  ctx.restore();
+
+  // Bottom-right counter-balanced watermark flourish
+  ctx.save();
+  ctx.globalAlpha = safeOp * 0.92;
+  ctx.translate(w * 0.91, h * 0.88);
+  ctx.rotate(0.16);
+  ctx.fillText(surahLigatureCode, 0, 0);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+async function resolveAndLoadPortraitImage(
+  config: ThumbnailConfig,
+  reciterInfo: ReciterInfo | undefined
+): Promise<HTMLImageElement | null> {
+  let portraitUrl: string | undefined;
+  if (config.reciterPortraitSource === 'custom' && config.reciterPortraitCustomUrl) {
+    portraitUrl = config.reciterPortraitCustomUrl;
+  } else if (config.reciterPortraitSource === 'captured-frame' && config.bgCapturedDataUrl) {
+    portraitUrl = config.bgCapturedDataUrl;
+  } else if (reciterInfo?.local_img) {
+    portraitUrl = reciterInfo.local_img;
+  } else if (reciterInfo?.img) {
+    portraitUrl = reciterInfo.img;
+  }
+  if (!portraitUrl) return null;
+  try {
+    const img = await loadCachedImage(portraitUrl);
+    if (!img.naturalWidth || !img.naturalHeight) return null;
+    return img;
+  } catch {
+    return null;
+  }
+}
+
+async function drawCalligraphyCrest(
+  ctx: CanvasRenderingContext2D,
+  config: ThumbnailConfig,
+  surahLigatureCode: string,
+  surahArabicTitle: string,
+  arFont: string,
+  cx: number,
+  centerY: number,
+  size: number,
+  textAlign: 'left' | 'center' | 'right',
+  resolvedMaterialFinish: TextMaterialFinish,
+  themeColor: string,
+  effectiveCalligraphyStyle: TextStyleConfig,
+  boundsOut: CanvasLayerBounds[],
+  calligT: ThumbnailLayerTransform,
+  skipBounds: boolean = false
+): Promise<void> {
+  const mode = config.surahCalligraphyMode || 'ligature';
+  const color = config.surahCalligraphyColor || themeColor;
+  const glow = config.surahCalligraphyGlow !== false ? themeColor : undefined;
+
+  if (mode === 'svg-ornament') {
+    const svgId = config.surahCalligraphySvgId || 'bismillah-thuluth';
+    const scale = (size / 95) * 0.72;
+    const drawCx = textAlign === 'left' ? cx + 115 * scale : textAlign === 'right' ? cx - 115 * scale : cx;
+    const drawn = await drawOrnamentSvg(ctx, svgId, drawCx, centerY, scale, color, 0.96);
+    if (drawn && !skipBounds) {
+      boundsOut.push({
+        id: 'calligraphy',
+        label: 'Surah Calligraphy',
+        kind: 'builtin',
+        x: drawCx - drawn.width / 2,
+        y: centerY - drawn.height / 2,
+        width: drawn.width,
+        height: drawn.height,
+        locked: calligT.locked,
+      });
+    }
+    return;
+  }
+
+  const isCustomText = mode === 'custom-text';
+  const textToDraw = isCustomText
+    ? config.surahCalligraphyCustomText?.trim() || surahArabicTitle
+    : surahLigatureCode;
+  const effectiveSize = isCustomText ? Math.round(size * 0.62) : size;
+
+  ctx.save();
+  ctx.font = isCustomText ? `700 ${effectiveSize}px ${arFont}` : `${effectiveSize}px 'surah-name-v1', sans-serif`;
+  ctx.textAlign = textAlign;
+  ctx.textBaseline = 'middle';
+  drawHeroTextLine(
+    ctx,
+    textToDraw,
+    cx,
+    centerY,
+    effectiveSize,
+    resolvedMaterialFinish,
+    color,
+    glow,
+    effectiveCalligraphyStyle
+  );
+  ctx.restore();
+
+  if (!skipBounds) {
+    const estW = Math.max(size * 1.6, 140);
+    const estH = size * 1.08;
+    const bx = textAlign === 'left' ? cx : textAlign === 'right' ? cx - estW : cx - estW / 2;
+    boundsOut.push({
+      id: 'calligraphy',
+      label: 'Surah Calligraphy',
+      kind: 'builtin',
+      x: bx,
+      y: centerY - estH / 2,
+      width: estW,
+      height: estH,
+      locked: calligT.locked,
+    });
+  }
+}
+
 // =============================================================================
 // 7. MAIN CANVAS RENDER PIPELINE
 // =============================================================================
@@ -1455,15 +1761,28 @@ export async function renderThumbnailToCanvas(
       })
     : null;
 
+  const calligSurahNum = Math.max(1, Math.min(114, config.surahCalligraphySurahNumber || videoConfig.surahNumber));
+  const calligSurahMeta = getSurahByNumber(calligSurahNum);
   const localized = getLocalizedHeader(videoConfig, videoConfig.surahNumber, videoConfig.fromAyah || 1);
   const translationName = config.translationBadgeText || getTranslationBookName(videoConfig);
   const surahArabicTitle =
     config.arabicCustomTitleText ||
     (isSalat && salatMeta ? salatMeta.combinedSurahsAr : `سورة ${surahMeta?.nameArabic || ''}`);
-  const surahLigatureCode = getSurahLigatureCode(videoConfig.surahNumber);
+  const calligArabicTitle =
+    config.surahCalligraphyCustomText?.trim() ||
+    (config.surahCalligraphySurahNumber
+      ? `سورة ${calligSurahMeta?.nameArabic || ''}`
+      : surahArabicTitle);
+  const surahLigatureCode = getSurahLigatureCode(calligSurahNum);
 
-  const reciterName = config.reciterNameText || reciterInfo?.name || 'Mishari Rashid Alafasy';
-  const reciterStyle = config.reciterStyleText || reciterInfo?.style || '';
+  const explicitStyle = config.reciterStyleText?.trim();
+  const reciterName = config.reciterNameText?.trim() || reciterInfo?.name || 'Mishari Rashid Alafasy';
+  const reciterStyle =
+    config.showReciterStyle === false
+      ? ''
+      : explicitStyle || '';
+  const engAutoStyle =
+    config.showReciterStyle === false ? '' : explicitStyle || reciterInfo?.style || '';
   const ayahRangeText =
     config.ayahRangeBadgeText ||
     (isSalat && salatMeta
@@ -1491,6 +1810,14 @@ export async function renderThumbnailToCanvas(
     (config.titleMetallicGold === false || config.goldGradientText === false
       ? 'pure-white'
       : 'liquid-gold');
+
+  const effectiveTitleStyle: TextStyleConfig =
+    config.titleTextStyle ||
+    resolveLegacyFinishToTextStyle(resolvedMaterialFinish, config.englishSurahNameColor);
+  const effectiveCalligraphyStyle: TextStyleConfig =
+    config.calligraphyInheritTitleStyle === false && config.calligraphyTextStyle
+      ? config.calligraphyTextStyle
+      : effectiveTitleStyle;
 
   // -------------------------------------------------------------------------
   // STEP 1: BACKGROUND (Studio Procedural Scene or Photo Frame + Color Grade)
@@ -1588,10 +1915,23 @@ export async function renderThumbnailToCanvas(
 
   if (config.showSunRays) drawSunRays(ctx, w, h, themeColor);
   if (config.showGoldenSparks) drawGoldenSparks(ctx, w, h, themeColor);
+  if (config.showCornerCalligraphyWatermark) {
+    drawCornerCalligraphyWatermarks(
+      ctx,
+      w,
+      h,
+      surahLigatureCode,
+      themeColor,
+      config.cornerWatermarkOpacity ?? 0.14
+    );
+  }
 
   // Subtle architectural framing (keep Mushaf borders inset & non-intrusive)
   if (config.mushafBorderStyle && config.mushafBorderStyle !== 'none') {
     drawMushafBorderOverlay(ctx, w, h, config.mushafBorderStyle, themeColor);
+  }
+  if (config.showIslamicArchFrame) {
+    drawIslamicArchFrameOverlay(ctx, w, h, themeColor);
   }
   if (config.showArabesqueCorners) {
     const margin = isPortrait ? 44 : 34;
@@ -1628,40 +1968,89 @@ export async function renderThumbnailToCanvas(
   const enFont = `'${config.titleFontFamily || 'Cinzel'}', 'Inter', sans-serif`;
   const arFont = `'${config.arabicFontFamily || 'Amiri'}', 'KFGQPC Uthmanic Script HAFS', serif`;
 
+  const resolvedBengaliTitle =
+    config.bengaliSurahTitleText ||
+    (isSalat && salatMeta
+      ? salatMeta.combinedSurahsBn
+      : getBengaliSurahTitle(videoConfig.surahNumber, config.bengaliSurahPrefix ?? 'সূরা: '));
+  const isBilingualDualHero = langMode === 'bilingual' && config.bilingualDualHero !== false;
+
   const resolvedTitle =
-    langMode === 'bengali'
-      ? config.bengaliSurahTitleText ||
-        (isSalat && salatMeta
-          ? salatMeta.combinedSurahsBn
-          : getBengaliSurahTitle(videoConfig.surahNumber, config.bengaliSurahPrefix ?? 'সূরা: '))
+    langMode === 'bengali' || isBilingualDualHero
+      ? resolvedBengaliTitle
       : langMode === 'arabic'
       ? surahArabicTitle
+      : config.showEnglishSurahName === false
+      ? ''
       : langMode === 'bilingual'
       ? surahMeta?.nameTransliterated?.toUpperCase() || surahEnglishTitle
       : surahEnglishTitle;
 
-  const resolvedReciter =
+  const resolvedBnReciter =
+    config.bengaliReciterNameText?.trim() ||
+    config.reciterNameText?.trim() ||
+    reciterInfo?.nameBn ||
+    getBengaliReciterName(reciterName);
+  const resolvedArReciter =
+    config.arabicReciterNameText?.trim() ||
+    config.reciterNameText?.trim() ||
+    reciterInfo?.nameAr ||
+    getArabicReciterName(reciterName);
+  const resolvedPrimaryReciter =
     langMode === 'bengali'
-      ? config.bengaliReciterNameText || reciterInfo?.nameBn || getBengaliReciterName(reciterName)
+      ? resolvedBnReciter
       : langMode === 'arabic'
-      ? config.arabicReciterNameText || reciterInfo?.nameAr || getArabicReciterName(reciterName)
-      : reciterStyle
-      ? `${reciterName} • ${reciterStyle}`
+      ? resolvedArReciter
+      : langMode === 'bilingual'
+      ? `${resolvedBnReciter}  |  ${reciterName}`
       : reciterName;
+  const activeStyleSuffix =
+    langMode === 'english' || langMode === 'calligraphy-english' ? engAutoStyle : reciterStyle;
+  const resolvedReciterBase = activeStyleSuffix
+    ? `${resolvedPrimaryReciter} • ${activeStyleSuffix}`
+    : resolvedPrimaryReciter;
+  const cleanTranslationLabel =
+    !config.showTranslationBadge ||
+    !translationName ||
+    translationName === 'No Translation' ||
+    /^[a-z0-9-]+$/i.test(translationName)
+      ? ''
+      : translationName;
+  const resolvedReciter = [
+    resolvedReciterBase,
+    config.showAyahRangeBadge && ayahRangeText && layoutMode !== 'split-screen' && layoutMode !== 'spotlight-aurora'
+      ? ayahRangeText
+      : '',
+    cleanTranslationLabel && layoutMode !== 'centerpiece' ? cleanTranslationLabel : '',
+  ]
+    .filter(Boolean)
+    .join('  •  ');
+  const reciterScale = config.reciterFontSizeScale ?? 1.0;
+  const reciterTextColor = config.reciterTextColor || 'rgba(248, 250, 252, 0.94)';
+  const subtitleColor = config.subtitleColor || 'rgba(226, 232, 240, 0.86)';
+  const showDivider = config.showOrnamentalDivider !== false;
 
   const titleFontSpec =
-    langMode === 'bengali' ? bnFont : langMode === 'arabic' ? arFont : enFont;
+    langMode === 'bengali' || isBilingualDualHero
+      ? bnFont
+      : langMode === 'arabic'
+      ? arFont
+      : enFont;
   const reciterFontSpec =
-    langMode === 'bengali' ? bnFont : langMode === 'arabic' ? arFont : `'Inter', sans-serif`;
+    langMode === 'bengali' || langMode === 'bilingual'
+      ? bnFont
+      : langMode === 'arabic'
+      ? arFont
+      : `'Inter', sans-serif`;
 
   const activeBadgePreset =
     config.activeBadge && config.activeBadge !== 'none'
       ? THUMBNAIL_BADGE_PRESETS.find((b) => b.id === config.activeBadge)
       : null;
   const eyebrowText = activeBadgePreset
-    ? activeBadgePreset.label
-    : config.showHookTitle && config.hookTitleText
-    ? config.hookTitleText
+    ? config.badgeCustomText?.trim() || activeBadgePreset.label
+    : config.badgeCustomText?.trim()
+    ? config.badgeCustomText.trim()
     : '';
   const eyebrowColor = activeBadgePreset?.dot && activeBadgePreset.dot !== 'transparent'
     ? activeBadgePreset.dot
@@ -1712,6 +2101,7 @@ export async function renderThumbnailToCanvas(
     const titleT = getLayerTransform(config, 'title-block');
     const badgeT = getLayerTransform(config, 'badge');
     const quoteT = getLayerTransform(config, 'ayah-quote');
+    const hookT = getLayerTransform(config, 'hook-card');
     const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
 
     const textAlign: 'left' | 'center' = isPortrait ? 'center' : 'left';
@@ -1724,31 +2114,83 @@ export async function renderThumbnailToCanvas(
         : w * 0.495) + titleT.offsetX;
 
     // Measure components so whole stack centers cleanly inside its zone
-    const baseHeroSize = Math.round((isPortrait ? 96 : langMode === 'bengali' ? 92 : 76) * fontScale);
-    const titleLayout = layoutAutoFitText(
-      ctx,
-      resolvedTitle,
-      baseHeroSize,
-      800,
-      titleFontSpec,
-      textMaxW,
-      2,
-      36
+    const baseHeroSize = Math.round(
+      (isPortrait
+        ? 96
+        : isBilingualDualHero
+        ? 76
+        : langMode === 'bengali'
+        ? 92
+        : 76) * fontScale
     );
-
-    const hasCalligCrest = Boolean(config.showSurahCalligraphy);
-    const calligCrestH = hasCalligCrest ? (isPortrait ? 86 : 74) : 0;
-    const eyebrowH = !badgeT.hidden && eyebrowText ? 38 : 0;
-    const bilingualSub =
-      langMode === 'bilingual'
-        ? isSalat && salatMeta
-          ? salatMeta.combinedSurahsBn
-          : getBengaliSurahTitle(videoConfig.surahNumber, config.bengaliSurahPrefix ?? 'সূরা: ')
+    const hasMainTitle = Boolean(resolvedTitle);
+    const titleLayout = hasMainTitle
+      ? layoutAutoFitText(
+          ctx,
+          resolvedTitle,
+          baseHeroSize,
+          800,
+          titleFontSpec,
+          textMaxW,
+          isBilingualDualHero ? 1 : 2,
+          36
+        )
+      : { lines: [], fontSize: baseHeroSize, lineHeight: 0, width: 0, height: 0 };
+    const bilingualHeroEnText =
+      isBilingualDualHero && config.showEnglishSurahName !== false
+        ? config.englishSurahNameText ||
+          (isSalat && salatMeta
+            ? salatMeta.combinedSurahsEn
+            : surahMeta?.nameTransliterated
+            ? `Surah ${surahMeta.nameTransliterated}`
+            : surahEnglishTitle)
         : '';
-    const bilingualSubH = bilingualSub ? 32 : 0;
-    const dividerH = 22;
+    const bilingualHeroEnLayout = bilingualHeroEnText
+      ? layoutAutoFitText(
+          ctx,
+          bilingualHeroEnText,
+          Math.round((isPortrait ? 74 : 66) * fontScale),
+          800,
+          enFont,
+          textMaxW,
+          1,
+          30
+        )
+      : null;
+
+    const calligT = getLayerTransform(config, 'calligraphy');
+    const hasCalligCrest = Boolean(config.showSurahCalligraphy && !calligT.hidden);
+    const calligCrestH = hasCalligCrest ? (isPortrait ? 96 : 84) : 0;
+    const showVocalAr = Boolean(config.showArabicSurahName && langMode !== 'arabic' && surahArabicTitle);
+    const vocalArSize = Math.round(config.arabicSurahNameSize || 34);
+    const vocalArH = showVocalAr ? Math.round(vocalArSize * 1.25) : 0;
+    const eyebrowH = !badgeT.hidden && eyebrowText ? 42 : 0;
+    const explicitMeaning = config.englishMeaningText?.trim();
+    const bilingualSub =
+      config.showEnglishMeaning !== false
+        ? explicitMeaning ||
+          (langMode === 'bilingual' && !isBilingualDualHero
+            ? isSalat && salatMeta
+              ? salatMeta.combinedSurahsBn
+              : getBengaliSurahTitle(videoConfig.surahNumber, config.bengaliSurahPrefix ?? 'সূরা: ')
+            : langMode !== 'bengali' && surahEnglishMeaning
+            ? surahEnglishMeaning
+            : '')
+        : '';
+    const bilingualSubH = bilingualHeroEnLayout
+      ? bilingualHeroEnLayout.height + 6
+      : bilingualSub
+      ? 32
+      : 0;
+    const hasHookBanner = Boolean(
+      config.showHookTitle && !hookT.hidden && (config.hookTitleText?.trim() || config.hookTitleSubtitle?.trim())
+    );
+    const hookBannerEstH = hasHookBanner
+      ? Math.round((config.hookTitleFontSize || 24) * 1.5 + (config.hookTitleSubtitle?.trim() ? 24 : 0) + 18)
+      : 0;
+    const dividerH = showDivider ? 22 : 8;
     const reciterSize = Math.round((isPortrait ? 32 : 27) * fontScale);
-    const reciterH = reciterSize + 10;
+    const reciterH = config.showReciterBadge !== false ? reciterSize + 10 : 0;
 
     let quoteHeightEstimate = 0;
     if (quoteData && !quoteT.hidden) {
@@ -1758,9 +2200,11 @@ export async function renderThumbnailToCanvas(
     const totalStackH =
       (eyebrowH ? eyebrowH + 16 : 0) +
       (calligCrestH ? calligCrestH + 10 : 0) +
+      (vocalArH ? vocalArH + 6 : 0) +
       titleLayout.height +
       bilingualSubH +
       dividerH +
+      (hookBannerEstH ? hookBannerEstH + 12 : 0) +
       reciterH +
       (quoteHeightEstimate ? 20 + quoteHeightEstimate : 0);
 
@@ -1779,7 +2223,8 @@ export async function renderThumbnailToCanvas(
         15,
         bnFont,
         eyebrowColor,
-        config.activeBadge
+        config.activeBadge,
+        config
       );
       boundsOut.push({
         id: 'badge',
@@ -1793,76 +2238,145 @@ export async function renderThumbnailToCanvas(
 
     // 2. Luminous Surah Calligraphy Crest
     if (hasCalligCrest) {
-      ctx.save();
-      const crestSize = Math.round((isPortrait ? 84 : 74) * (config.surahCalligraphyScale || 1.0));
-      ctx.font = `${crestSize}px 'surah-name-v1', sans-serif`;
-      ctx.textAlign = textAlign;
-      ctx.textBaseline = 'middle';
-      const crestY = cursorY + calligCrestH * 0.48;
-      drawHeroTextLine(
+      const crestSize = Math.round((isPortrait ? 84 : 74) * (config.surahCalligraphyScale || 1.0) * calligT.scale);
+      const crestY = cursorY + calligCrestH * 0.54 + calligT.offsetY;
+      await drawCalligraphyCrest(
         ctx,
+        config,
         surahLigatureCode,
-        anchorX,
+        calligArabicTitle,
+        arFont,
+        anchorX + calligT.offsetX,
         crestY,
         crestSize,
+        textAlign,
         resolvedMaterialFinish,
-        config.surahCalligraphyColor || themeColor,
-        config.surahCalligraphyGlow ? themeColor : undefined
+        themeColor,
+        effectiveCalligraphyStyle,
+        boundsOut,
+        calligT
       );
-      ctx.restore();
       cursorY += calligCrestH + 8;
+    }
+
+    // 2b. Optional Vocalized Arabic Surah Name (when explicitly enabled)
+    if (showVocalAr) {
+      ctx.save();
+      ctx.font = `700 ${vocalArSize}px ${arFont}`;
+      ctx.fillStyle = config.arabicSurahNameColor || '#FEF3C7';
+      ctx.textAlign = textAlign;
+      ctx.textBaseline = 'top';
+      ctx.shadowColor = 'rgba(0,0,0,0.85)';
+      ctx.shadowBlur = 12;
+      ctx.fillText(surahArabicTitle, anchorX, cursorY, textMaxW);
+      ctx.restore();
+      cursorY += vocalArH + 4;
     }
 
     // 3. Commanding Hero Surah Title
     const titleStartTop = cursorY;
-    ctx.save();
-    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
-    ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
-    ctx.textAlign = textAlign;
-    ctx.textBaseline = 'middle';
-    titleLayout.lines.forEach((line, idx) => {
-      const ly = cursorY + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48;
-      drawHeroTextLine(
-        ctx,
-        line,
-        anchorX,
-        ly,
-        titleLayout.fontSize,
-        resolvedMaterialFinish,
-        config.englishSurahNameColor,
-        themeColor
-      );
-    });
-    ctx.restore();
-    cursorY += titleLayout.height;
-
-    if (bilingualSub) {
+    if (hasMainTitle) {
       ctx.save();
-      ctx.font = `700 ${Math.round(24 * fontScale)}px ${bnFont}`;
-      ctx.fillStyle = 'rgba(254, 243, 199, 0.92)';
+      applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+      ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
+      ctx.textAlign = textAlign;
+      ctx.textBaseline = 'middle';
+      titleLayout.lines.forEach((line, idx) => {
+        const ly = cursorY + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48;
+        drawHeroTextLine(
+          ctx,
+          line,
+          anchorX,
+          ly,
+          titleLayout.fontSize,
+          resolvedMaterialFinish,
+          config.englishSurahNameColor,
+          themeColor,
+          effectiveTitleStyle
+        );
+      });
+      ctx.restore();
+      cursorY += titleLayout.height;
+    }
+
+    if (bilingualHeroEnLayout) {
+      ctx.save();
+      applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+      ctx.font = `800 ${bilingualHeroEnLayout.fontSize}px ${enFont}`;
+      ctx.textAlign = textAlign;
+      ctx.textBaseline = 'middle';
+      bilingualHeroEnLayout.lines.forEach((line, idx) => {
+        const ly = cursorY + 4 + idx * bilingualHeroEnLayout.lineHeight + bilingualHeroEnLayout.lineHeight * 0.48;
+        drawHeroTextLine(
+          ctx,
+          line,
+          anchorX,
+          ly,
+          bilingualHeroEnLayout.fontSize,
+          resolvedMaterialFinish,
+          config.englishSurahNameColor,
+          themeColor,
+          effectiveTitleStyle
+        );
+      });
+      ctx.restore();
+      cursorY += bilingualHeroEnLayout.height + 6;
+    } else if (bilingualSub) {
+      ctx.save();
+      ctx.font = `600 ${Math.round(22 * fontScale)}px ${langMode === 'bengali' ? bnFont : "'Inter', sans-serif"}`;
+      ctx.fillStyle = subtitleColor;
       ctx.textAlign = textAlign;
       ctx.textBaseline = 'top';
+      ctx.shadowColor = 'rgba(0,0,0,0.85)';
+      ctx.shadowBlur = 10;
       ctx.fillText(bilingualSub, anchorX, cursorY + 2, textMaxW);
       ctx.restore();
       cursorY += bilingualSubH;
     }
 
     // 4. Thin Ornamental Accent Rule
-    const barW = Math.min(textMaxW * 0.45, 90);
-    if (isPortrait) {
-      drawGoldDivider(ctx, anchorX, cursorY + 10, barW * 1.6, themeColor);
+    if (showDivider) {
+      const barW = Math.min(textMaxW * 0.45, 90);
+      if (isPortrait) {
+        drawGoldDivider(ctx, anchorX, cursorY + 10, barW * 1.6, themeColor);
+      } else {
+        ctx.save();
+        const barGrad = ctx.createLinearGradient(anchorX, 0, anchorX + barW, 0);
+        barGrad.addColorStop(0, '#FEF3C7');
+        barGrad.addColorStop(0.5, themeColor);
+        barGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = barGrad;
+        roundRect(ctx, anchorX, cursorY + 8, barW, 3, 1.5);
+        ctx.fill();
+        ctx.restore();
+      }
+      cursorY += dividerH;
     } else {
-      ctx.save();
-      const barGrad = ctx.createLinearGradient(anchorX, 0, anchorX + barW, 0);
-      barGrad.addColorStop(0, '#FEF3C7');
-      barGrad.addColorStop(0.5, themeColor);
-      barGrad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = barGrad;
-      roundRect(ctx, anchorX, cursorY + 8, barW, 3, 1.5);
-      ctx.fill();
-      ctx.restore();
+      cursorY += 8;
     }
-    cursorY += dividerH;
+
+    // 4b. Optional Hook / Reflection Banner (works cleanly in reciter-focus too!)
+    if (hasHookBanner) {
+      const hb = drawHookBannerCard(
+        ctx,
+        config,
+        anchorX + hookT.offsetX,
+        cursorY + hookT.offsetY,
+        textMaxW,
+        textAlign,
+        bnFont,
+        themeColor,
+        hookT.scale
+      );
+      boundsOut.push({
+        id: 'hook-card',
+        label: 'Hook Banner',
+        kind: 'builtin',
+        ...hb,
+        locked: hookT.locked,
+      });
+      cursorY += hb.height + 12;
+    }
 
     // 5. Reciter Credit with Vector Microphone
     if (config.showReciterBadge !== false) {
@@ -1872,9 +2386,9 @@ export async function renderThumbnailToCanvas(
         anchorX,
         cursorY + reciterSize * 0.48,
         textAlign,
-        reciterSize,
+        Math.round(reciterSize * reciterScale),
         reciterFontSpec,
-        'rgba(248, 250, 252, 0.94)',
+        reciterTextColor,
         themeColor,
         config.showMicIcon !== false
       );
@@ -1938,13 +2452,23 @@ export async function renderThumbnailToCanvas(
         ctx.arc(medCenterX, medCenterY, medR * 1.5, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = 'rgba(10, 14, 22, 0.86)';
-        ctx.beginPath();
-        ctx.arc(medCenterX, medCenterY, medR, 0, Math.PI * 2);
-        ctx.fill();
+        if (config.glassStyle && config.glassStyle !== 'none') {
+          drawGlassPanel(
+            ctx,
+            { kind: 'circle', cx: medCenterX, cy: medCenterY, radius: medR },
+            resolveGlassOptions(config, themeColor, { dropShadow: true })
+          );
+        } else {
+          ctx.fillStyle = 'rgba(10, 14, 22, 0.86)';
+          ctx.beginPath();
+          ctx.arc(medCenterX, medCenterY, medR, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
         ctx.strokeStyle = createVerticalLiquidGold(ctx, medCenterY - medR, medCenterY + medR);
         ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(medCenterX, medCenterY, medR, 0, Math.PI * 2);
         ctx.stroke();
 
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
@@ -1955,31 +2479,37 @@ export async function renderThumbnailToCanvas(
       }
 
       const glyphSize = Math.round(134 * (config.surahCalligraphyScale || 1.05) * calligT.scale);
-      ctx.font = `${glyphSize}px 'surah-name-v1', sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      drawHeroTextLine(
+      await drawCalligraphyCrest(
         ctx,
+        config,
         surahLigatureCode,
+        calligArabicTitle,
+        arFont,
         medCenterX,
         medCenterY,
         glyphSize,
+        'center',
         resolvedMaterialFinish,
-        config.surahCalligraphyColor || themeColor,
-        themeColor
+        themeColor,
+        effectiveCalligraphyStyle,
+        boundsOut,
+        calligT,
+        config.calligraphyMedallion !== false
       );
       ctx.restore();
 
-      boundsOut.push({
-        id: 'calligraphy',
-        label: 'Calligraphy Medallion',
-        kind: 'builtin',
-        x: medCenterX - medR,
-        y: medCenterY - medR,
-        width: medR * 2,
-        height: medR * 2,
-        locked: calligT.locked,
-      });
+      if (config.calligraphyMedallion !== false) {
+        boundsOut.push({
+          id: 'calligraphy',
+          label: 'Calligraphy Medallion',
+          kind: 'builtin',
+          x: medCenterX - medR,
+          y: medCenterY - medR,
+          width: medR * 2,
+          height: medR * 2,
+          locked: calligT.locked,
+        });
+      }
     }
 
     const rightX = w * 0.49 + titleT.offsetX;
@@ -2011,7 +2541,8 @@ export async function renderThumbnailToCanvas(
         14,
         bnFont,
         eyebrowColor,
-        config.activeBadge
+        config.activeBadge,
+        config
       );
       boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', ...b, locked: badgeT.locked });
       cy += b.height + 14;
@@ -2025,7 +2556,7 @@ export async function renderThumbnailToCanvas(
     ctx.textBaseline = 'middle';
     titleLayout.lines.forEach((line, idx) => {
       const ly = cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48;
-      drawHeroTextLine(ctx, line, rightX, ly, titleLayout.fontSize, resolvedMaterialFinish, config.englishSurahNameColor, themeColor);
+      drawHeroTextLine(ctx, line, rightX, ly, titleLayout.fontSize, resolvedMaterialFinish, config.englishSurahNameColor, themeColor, effectiveTitleStyle);
     });
     ctx.restore();
     cy += titleLayout.height;
@@ -2033,7 +2564,7 @@ export async function renderThumbnailToCanvas(
     if (config.showEnglishMeaning && surahEnglishMeaning) {
       ctx.save();
       ctx.font = '600 21px Inter, sans-serif';
-      ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
+      ctx.fillStyle = subtitleColor;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillText(surahEnglishMeaning, rightX, cy + 4, rightMaxW);
@@ -2067,12 +2598,20 @@ export async function renderThumbnailToCanvas(
           })()
         : 0;
       const cardW = Math.min(rightMaxW, Math.max(hm.width, subW) + 42);
-      roundRect(ctx, hx, hy, cardW, hookCardH, 12);
-      ctx.fillStyle = config.hookTitleBgColor || 'rgba(12, 16, 26, 0.82)';
-      ctx.fill();
-      ctx.strokeStyle = `${themeColor}66`;
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
+      if (config.glassStyle && config.glassStyle !== 'none') {
+        drawGlassPanel(
+          ctx,
+          { kind: 'rect', x: hx, y: hy, width: cardW, height: hookCardH, radius: Math.min(18, config.glassCornerRadius ?? 14) },
+          resolveGlassOptions(config, themeColor, { dropShadow: true })
+        );
+      } else {
+        roundRect(ctx, hx, hy, cardW, hookCardH, 12);
+        ctx.fillStyle = config.hookTitleBgColor || 'rgba(12, 16, 26, 0.82)';
+        ctx.fill();
+        ctx.strokeStyle = `${themeColor}66`;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
 
       ctx.font = `700 ${Math.round(18 * hookT.scale)}px ${bnFont}`;
       ctx.fillStyle = config.hookTitleColor || '#FDE68A';
@@ -2102,22 +2641,25 @@ export async function renderThumbnailToCanvas(
     }
 
     // Reciter + Ayah footer line
-    const footerStr =
-      config.showAyahRangeBadge && ayahRangeText
-        ? `${resolvedReciter}   •   ${ayahRangeText}`
-        : resolvedReciter;
-    drawReciterCreditLine(
-      ctx,
-      footerStr,
-      rightX,
-      cy + 14,
-      'left',
-      21,
-      reciterFontSpec,
-      '#FFFFFF',
-      themeColor,
-      config.showMicIcon !== false
-    );
+    if (config.showReciterBadge !== false) {
+      const footerStr =
+        config.showAyahRangeBadge && ayahRangeText
+          ? `${resolvedReciter}   •   ${ayahRangeText}`
+          : resolvedReciter;
+      drawReciterCreditLine(
+        ctx,
+        footerStr,
+        rightX,
+        cy + 14,
+        'left',
+        Math.round(21 * reciterScale),
+        reciterFontSpec,
+        reciterTextColor,
+        themeColor,
+        config.showMicIcon !== false,
+        w - rightX - 48
+      );
+    }
   } else if (layoutMode === 'centerpiece') {
     // -----------------------------------------------------------------------
     // CENTERPIECE: Dynamic Measured Sacred Stack (Bismillah -> Calligraphy -> Title -> Quote -> Reciter)
@@ -2144,7 +2686,11 @@ export async function renderThumbnailToCanvas(
     const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
     const titleLayout = layoutAutoFitText(
       ctx,
-      langMode === 'arabic' ? surahArabicTitle : surahEnglishTitle,
+      langMode === 'arabic'
+        ? surahArabicTitle
+        : isBilingualDualHero
+        ? resolvedBengaliTitle
+        : surahEnglishTitle,
       Math.round((hasBismillah && hasQuote ? 64 : 78) * fontScale),
       800,
       langMode === 'arabic' ? arFont : titleFontSpec,
@@ -2153,7 +2699,7 @@ export async function renderThumbnailToCanvas(
       36
     );
     const subTitleStr =
-      langMode === 'arabic'
+      langMode === 'arabic' || isBilingualDualHero
         ? surahEnglishTitle
         : config.showEnglishMeaning && surahEnglishMeaning
         ? surahEnglishMeaning
@@ -2210,38 +2756,41 @@ export async function renderThumbnailToCanvas(
       ctx.save();
       if (config.calligraphyMedallion) {
         const medR = calligH * 0.62;
-        ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
-        ctx.beginPath();
-        ctx.arc(cx, calY, medR, 0, Math.PI * 2);
-        ctx.fill();
+        if (config.glassStyle && config.glassStyle !== 'none') {
+          drawGlassPanel(
+            ctx,
+            { kind: 'circle', cx, cy: calY, radius: medR },
+            resolveGlassOptions(config, themeColor, { dropShadow: true })
+          );
+        } else {
+          ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
+          ctx.beginPath();
+          ctx.arc(cx, calY, medR, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.strokeStyle = createVerticalLiquidGold(ctx, calY - medR, calY + medR);
         ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, calY, medR, 0, Math.PI * 2);
         ctx.stroke();
       }
-      ctx.font = `${calligGlyphSize}px 'surah-name-v1', sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      drawHeroTextLine(
+      await drawCalligraphyCrest(
         ctx,
+        config,
         surahLigatureCode,
+        calligArabicTitle,
+        arFont,
         cx,
         calY,
         calligGlyphSize,
+        'center',
         resolvedMaterialFinish,
-        config.surahCalligraphyColor || themeColor,
-        themeColor
+        themeColor,
+        effectiveCalligraphyStyle,
+        boundsOut,
+        calligT
       );
       ctx.restore();
-      boundsOut.push({
-        id: 'calligraphy',
-        label: 'Surah Calligraphy',
-        kind: 'builtin',
-        x: cx - calligH * 0.7,
-        y: calY - calligH * 0.55,
-        width: calligH * 1.4,
-        height: calligH * 1.1,
-        locked: calligT.locked,
-      });
       cy += calligH + 12;
     }
 
@@ -2259,7 +2808,8 @@ export async function renderThumbnailToCanvas(
       titleLayout.fontSize,
       resolvedMaterialFinish,
       config.englishSurahNameColor,
-      themeColor
+      themeColor,
+      effectiveTitleStyle
     );
     ctx.restore();
     cy += titleLayout.height;
@@ -2267,7 +2817,7 @@ export async function renderThumbnailToCanvas(
     if (subTitleStr) {
       ctx.save();
       ctx.font = '600 20px Inter, sans-serif';
-      ctx.fillStyle = 'rgba(241, 245, 249, 0.82)';
+      ctx.fillStyle = subtitleColor;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.fillText(subTitleStr, centerX + titleT.offsetX, cy + 4 + titleT.offsetY, maxCenterW);
@@ -2302,24 +2852,19 @@ export async function renderThumbnailToCanvas(
       );
       boundsOut.push({ id: 'ayah-quote', label: 'Ayah Quote', kind: 'builtin', ...qb, locked: quoteT.locked });
       cy += qb.height;
-    } else {
+    } else if (showDivider) {
       cy += 14;
       drawGoldDivider(ctx, centerX, cy, 180, themeColor);
       cy += 8;
+    } else {
+      cy += 10;
     }
 
     // 5. Crisp Reciter Attribution
     if (config.showReciterBadge !== false) {
       cy += 14;
-      const cleanTranslation =
-        langMode === 'arabic' ||
-        !translationName ||
-        translationName === 'No Translation' ||
-        /^[a-z0-9-]+$/i.test(translationName)
-          ? ''
-          : translationName;
-      const creditStr = cleanTranslation
-        ? `${resolvedReciter}  •  ${cleanTranslation}`
+      const creditStr = cleanTranslationLabel
+        ? `${resolvedReciter}  •  ${cleanTranslationLabel}`
         : resolvedReciter;
       drawReciterCreditLine(
         ctx,
@@ -2327,16 +2872,1141 @@ export async function renderThumbnailToCanvas(
         centerX,
         cy + 14,
         'center',
-        21,
+        Math.round(21 * reciterScale),
         reciterFontSpec,
-        'rgba(248, 250, 252, 0.92)',
+        reciterTextColor,
         themeColor,
         config.showMicIcon !== false
       );
     }
+  } else if (layoutMode === 'scenic-hero') {
+    // -----------------------------------------------------------------------
+    // SCENIC-HERO: Nafee / Zikrullah Nature Hero — Centered Calligraphy + Bold Display + Spaced Subtitle
+    // -----------------------------------------------------------------------
+    const calligT = getLayerTransform(config, 'calligraphy');
+    const titleT = getLayerTransform(config, 'title-block');
+    const quoteT = getLayerTransform(config, 'ayah-quote');
+    const badgeT = getLayerTransform(config, 'badge');
+    const hookT = getLayerTransform(config, 'hook-card');
+    const centerX = w * 0.5;
+    const maxW = isPortrait ? w * 0.88 : w * 0.84;
+
+    // Gentle top/bottom readability scrims while keeping middle waterfall/scenery vivid
+    ctx.save();
+    const topScrim = ctx.createLinearGradient(0, 0, 0, h * 0.35);
+    topScrim.addColorStop(0, 'rgba(0, 0, 0, 0.42)');
+    topScrim.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = topScrim;
+    ctx.fillRect(0, 0, w, h * 0.35);
+
+    const botScrim = ctx.createLinearGradient(0, h * 0.62, 0, h);
+    botScrim.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    botScrim.addColorStop(1, 'rgba(0, 0, 0, 0.72)');
+    ctx.fillStyle = botScrim;
+    ctx.fillRect(0, h * 0.62, w, h * 0.38);
+    ctx.restore();
+
+    const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
+    const heroFont =
+      langMode === 'bengali' || isBilingualDualHero
+        ? bnFont
+        : langMode === 'arabic'
+        ? arFont
+        : `'${config.titleFontFamily || 'Oswald'}', 'Barlow Condensed', 'Inter', sans-serif`;
+
+    const displayTitle =
+      langMode === 'bengali' || isBilingualDualHero
+        ? resolvedTitle
+        : langMode === 'arabic'
+        ? surahArabicTitle
+        : surahEnglishTitle.toUpperCase();
+
+    const titleLayout = layoutAutoFitText(
+      ctx,
+      displayTitle,
+      Math.round((isPortrait ? 104 : 112) * fontScale),
+      800,
+      heroFont,
+      maxW,
+      isPortrait ? 2 : 1,
+      40
+    );
+
+    const subtitleText =
+      config.showHookTitle && config.hookTitleText
+        ? config.hookTitleText
+        : config.showEnglishMeaning && surahEnglishMeaning
+        ? surahEnglishMeaning.replace(/^"|"$/g, '').toUpperCase()
+        : '';
+
+    const hasCallig = Boolean(config.showSurahCalligraphy !== false && !calligT.hidden);
+    const hasEyebrow = Boolean(!badgeT.hidden && eyebrowText);
+    const calligGlyphSize = Math.round((isPortrait ? 116 : 110) * (config.surahCalligraphyScale || 1.0) * calligT.scale);
+    const calligH = hasCallig ? Math.round(calligGlyphSize * 1.12) : 0;
+    const eyebrowH = hasEyebrow ? 38 : 0;
+    const subH = subtitleText && !hookT.hidden ? 36 : 0;
+    const quoteH = quoteData && !quoteT.hidden ? 84 : 0;
+    const showInlineReciter =
+      config.showReciterBadge !== false &&
+      !(config.showChannelLogo && (config.channelLogoPosition || 'top-left') === 'bottom-center');
+    const reciterH = showInlineReciter ? 34 : 0;
+
+    const totalH =
+      (eyebrowH ? eyebrowH + 14 : 0) +
+      (calligH ? calligH + 8 : 0) +
+      titleLayout.height +
+      (subH ? subH + 10 : 0) +
+      (quoteH ? quoteH + 18 : 0) +
+      (reciterH ? reciterH + 14 : 0);
+
+    const safeBottomReserve =
+      config.showChannelLogo && (config.channelLogoPosition || 'top-left') === 'bottom-center' ? 102 : 44;
+    const availH = h - 48 - safeBottomReserve;
+    let cy = Math.max(46, 48 + (availH - totalH) * 0.44);
+
+    // Optional Glass Hero Container wrapping the centerpiece typography stack
+    if (config.glassHeroFrame && config.glassStyle && config.glassStyle !== 'none') {
+      const cardW = Math.min(w - 64, Math.max(titleLayout.width + 130, 620));
+      const cardH = totalH + 56;
+      const cardX = centerX - cardW / 2;
+      const cardY = cy - 28;
+      drawGlassPanel(
+        ctx,
+        {
+          kind: 'rect',
+          x: cardX,
+          y: cardY,
+          width: cardW,
+          height: cardH,
+          radius: config.glassCornerRadius ?? 24,
+        },
+        resolveGlassOptions(config, themeColor, { dropShadow: true })
+      );
+    }
+
+    if (hasEyebrow && eyebrowText) {
+      const b = drawEyebrowBadge(
+        ctx,
+        eyebrowText,
+        centerX + badgeT.offsetX,
+        cy + badgeT.offsetY,
+        'center',
+        14,
+        bnFont,
+        eyebrowColor,
+        config.activeBadge,
+        config
+      );
+      boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', ...b, locked: badgeT.locked });
+      cy += b.height + 24;
+    }
+
+    if (hasCallig) {
+      await drawCalligraphyCrest(
+        ctx,
+        config,
+        surahLigatureCode,
+        calligArabicTitle,
+        arFont,
+        centerX + calligT.offsetX,
+        cy + calligH * 0.54 + calligT.offsetY,
+        calligGlyphSize,
+        'center',
+        resolvedMaterialFinish,
+        themeColor,
+        effectiveCalligraphyStyle,
+        boundsOut,
+        calligT
+      );
+      cy += calligH + 8;
+    }
+
+    const tTop = cy;
+    ctx.save();
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 2.5);
+    ctx.font = `800 ${titleLayout.fontSize}px ${heroFont}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    titleLayout.lines.forEach((line, idx) => {
+      drawHeroTextLine(
+        ctx,
+        line,
+        centerX + titleT.offsetX,
+        cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48 + titleT.offsetY,
+        titleLayout.fontSize,
+        resolvedMaterialFinish,
+        config.englishSurahNameColor || '#FFFFFF',
+        themeColor,
+        effectiveTitleStyle
+      );
+    });
+    ctx.restore();
+    cy += titleLayout.height;
+
+    if (subtitleText && !hookT.hidden) {
+      const subFont =
+        config.titleFontFamily === 'Barlow Condensed'
+          ? `'Cinzel', 'Playfair Display', serif`
+          : `'Inter', 'Oswald', sans-serif`;
+      const subSize = Math.round((config.hookTitleFontSize || (isPortrait ? 24 : 26)));
+      ctx.save();
+      applyLetterSpacing(ctx, 4.5);
+      ctx.font = `600 ${subSize}px ${subFont}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 2;
+      if (config.hookTitleBgStyle === 'glass-card' || config.hookTitleBgStyle === 'solid-banner') {
+        const subW = Math.min(maxW, ctx.measureText(subtitleText).width + 44);
+        const subPillH = Math.round(subSize * 1.75);
+        const subX = centerX - subW / 2 + hookT.offsetX;
+        const subY = cy + 6 + hookT.offsetY;
+        if (config.hookTitleBgStyle === 'glass-card' && config.glassStyle !== 'none') {
+          drawGlassPanel(ctx, { kind: 'rect', x: subX, y: subY, width: subW, height: subPillH, radius: subPillH / 2 }, resolveGlassOptions(config, themeColor, { dropShadow: true }));
+        } else {
+          roundRect(ctx, subX, subY, subW, subPillH, subPillH / 2);
+          ctx.fillStyle = config.hookTitleBgColor || 'rgba(10, 14, 22, 0.82)';
+          ctx.fill();
+        }
+        ctx.fillStyle = config.hookTitleColor || 'rgba(248, 250, 252, 0.94)';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(subtitleText, centerX + hookT.offsetX, subY + subPillH / 2, subW - 28);
+        cy += subPillH + 14;
+      } else {
+        ctx.fillStyle = config.hookTitleColor || 'rgba(248, 250, 252, 0.94)';
+        ctx.fillText(subtitleText, centerX + titleT.offsetX, cy + 8 + titleT.offsetY, maxW);
+        cy += subH + 10;
+      }
+      ctx.restore();
+    }
+
+    boundsOut.push({
+      id: 'title-block',
+      label: 'Hero Title',
+      kind: 'builtin',
+      x: centerX - titleLayout.width / 2 + titleT.offsetX,
+      y: tTop + titleT.offsetY,
+      width: titleLayout.width,
+      height: cy - tTop,
+      locked: titleT.locked,
+    });
+
+    if (quoteData && !quoteT.hidden) {
+      const qb = measureAndDrawColumnAyahQuote(
+        ctx,
+        quoteData.arabic,
+        quoteData.translation,
+        centerX + quoteT.offsetX,
+        cy + 6 + quoteT.offsetY,
+        maxW * 0.84,
+        'center',
+        config,
+        themeColor
+      );
+      boundsOut.push({ id: 'ayah-quote', label: 'Ayah Quote', kind: 'builtin', ...qb, locked: quoteT.locked });
+      cy += qb.height + 16;
+    }
+
+    if (showInlineReciter) {
+      drawReciterCreditLine(
+        ctx,
+        resolvedReciter,
+        centerX,
+        cy + 14,
+        'center',
+        22,
+        reciterFontSpec,
+        '#FFFFFF',
+        themeColor,
+        config.showMicIcon !== false
+      );
+    }
+  } else if (layoutMode === 'glass-hero-card') {
+    // -----------------------------------------------------------------------
+    // GLASS-HERO-CARD: Modern SaaS / Apple Floating Glass Hero Card
+    // -----------------------------------------------------------------------
+    const calligT = getLayerTransform(config, 'calligraphy');
+    const titleT = getLayerTransform(config, 'title-block');
+    const quoteT = getLayerTransform(config, 'ayah-quote');
+    const badgeT = getLayerTransform(config, 'badge');
+    const centerX = w * 0.5;
+
+    // Subtle ambient accent orb behind glass card for vivid optical refraction
+    ctx.save();
+    const orb = ctx.createRadialGradient(w * 0.5, h * 0.45, 20, w * 0.5, h * 0.45, Math.max(w, h) * 0.48);
+    orb.addColorStop(0, `${themeColor}44`);
+    orb.addColorStop(0.55, `${themeColor}14`);
+    orb.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = orb;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    const cardW = isPortrait ? w * 0.88 : isSquare ? w * 0.84 : w * 0.74;
+    const innerMaxW = cardW - (isPortrait ? 64 : 96);
+    const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
+    const titleLayout = layoutAutoFitText(
+      ctx,
+      resolvedTitle,
+      Math.round((isPortrait ? 84 : 78) * fontScale),
+      800,
+      titleFontSpec,
+      innerMaxW,
+      2,
+      34
+    );
+
+    const hasEyebrow = !badgeT.hidden && Boolean(eyebrowText);
+    const hasCallig = Boolean(config.showSurahCalligraphy && !calligT.hidden);
+    const cSize = Math.round((isPortrait ? 88 : 82) * (config.surahCalligraphyScale || 1.0) * calligT.scale);
+    const calligH = hasCallig ? Math.round(cSize * 1.12) : 0;
+    const meaningStr =
+      config.showHookTitle && config.hookTitleSubtitle
+        ? config.hookTitleSubtitle
+        : config.showEnglishMeaning && surahEnglishMeaning
+        ? surahEnglishMeaning
+        : '';
+    const meaningH = meaningStr ? 32 : 0;
+    const quoteH = quoteData && !quoteT.hidden ? 84 : 0;
+    const reciterH = config.showReciterBadge !== false ? 34 : 0;
+
+    const stackH =
+      (hasEyebrow ? 56 : 0) +
+      (calligH ? calligH + 12 : 0) +
+      titleLayout.height +
+      meaningH +
+      26 +
+      (quoteH ? quoteH + 16 : 0) +
+      reciterH;
+
+    const padY = isPortrait ? 44 : 38;
+    const cardH = Math.min(h - 72, stackH + padY * 2);
+    const cardX = centerX - cardW / 2;
+    const cardY = (h - cardH) / 2;
+
+    drawGlassPanel(
+      ctx,
+      {
+        kind: 'rect',
+        x: cardX,
+        y: cardY,
+        width: cardW,
+        height: cardH,
+        radius: config.glassCornerRadius ?? 26,
+      },
+      resolveGlassOptions(config, themeColor, {
+        style: config.glassStyle && config.glassStyle !== 'none' ? config.glassStyle : 'liquid-glass',
+        dropShadow: true,
+      })
+    );
+
+    let cy = cardY + Math.max(24, (cardH - stackH) / 2);
+
+    if (hasEyebrow) {
+      const b = drawEyebrowBadge(
+        ctx,
+        eyebrowText,
+        centerX + badgeT.offsetX,
+        cy + badgeT.offsetY,
+        'center',
+        14,
+        bnFont,
+        eyebrowColor,
+        config.activeBadge,
+        config
+      );
+      boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', ...b, locked: badgeT.locked });
+      cy += b.height + 24;
+    }
+
+    if (hasCallig) {
+      await drawCalligraphyCrest(
+        ctx,
+        config,
+        surahLigatureCode,
+        calligArabicTitle,
+        arFont,
+        centerX + calligT.offsetX,
+        cy + calligH * 0.54 + calligT.offsetY,
+        cSize,
+        'center',
+        resolvedMaterialFinish,
+        themeColor,
+        effectiveCalligraphyStyle,
+        boundsOut,
+        calligT
+      );
+      cy += calligH + 10;
+    }
+
+    const tTop = cy;
+    ctx.save();
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 1);
+    ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    titleLayout.lines.forEach((line, idx) => {
+      drawHeroTextLine(
+        ctx,
+        line,
+        centerX + titleT.offsetX,
+        cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48 + titleT.offsetY,
+        titleLayout.fontSize,
+        resolvedMaterialFinish,
+        config.englishSurahNameColor,
+        themeColor,
+        effectiveTitleStyle
+      );
+    });
+    ctx.restore();
+    cy += titleLayout.height;
+
+    if (meaningStr) {
+      ctx.save();
+      ctx.font = '600 20px Inter, sans-serif';
+      ctx.fillStyle = subtitleColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(meaningStr, centerX + titleT.offsetX, cy + 4 + titleT.offsetY, innerMaxW);
+      ctx.restore();
+      cy += meaningH;
+    }
+
+    boundsOut.push({
+      id: 'title-block',
+      label: 'Hero Title',
+      kind: 'builtin',
+      x: centerX - titleLayout.width / 2 + titleT.offsetX,
+      y: tTop + titleT.offsetY,
+      width: titleLayout.width,
+      height: cy - tTop,
+      locked: titleT.locked,
+    });
+
+    if (showDivider) {
+      drawGoldDivider(ctx, centerX, cy + 12, Math.min(220, innerMaxW * 0.45), themeColor);
+      cy += 26;
+    } else {
+      cy += 10;
+    }
+
+    if (quoteData && !quoteT.hidden) {
+      const qb = measureAndDrawColumnAyahQuote(
+        ctx,
+        quoteData.arabic,
+        quoteData.translation,
+        centerX + quoteT.offsetX,
+        cy + quoteT.offsetY,
+        innerMaxW * 0.92,
+        'center',
+        config,
+        themeColor
+      );
+      boundsOut.push({ id: 'ayah-quote', label: 'Ayah Quote', kind: 'builtin', ...qb, locked: quoteT.locked });
+      cy += qb.height + 14;
+    }
+
+    if (config.showReciterBadge !== false) {
+      drawReciterCreditLine(
+        ctx,
+        resolvedReciter,
+        centerX,
+        cy + 14,
+        'center',
+        Math.round(21 * reciterScale),
+        reciterFontSpec,
+        reciterTextColor,
+        themeColor,
+        config.showMicIcon !== false,
+        innerMaxW
+      );
+    }
+  } else if (layoutMode === 'bento-grid-hero') {
+    // -----------------------------------------------------------------------
+    // BENTO-GRID-HERO: Modern Linear / Vercel / Apple Modular Bento Tiles
+    // -----------------------------------------------------------------------
+    const titleT = getLayerTransform(config, 'title-block');
+    const badgeT = getLayerTransform(config, 'badge');
+    const calligT = getLayerTransform(config, 'calligraphy');
+    const quoteT = getLayerTransform(config, 'ayah-quote');
+
+    const pad = isPortrait ? 38 : 44;
+    const gap = 18;
+    const radius = config.glassCornerRadius ?? 20;
+    const glassBase = resolveGlassOptions(config, themeColor, {
+      style: config.glassStyle && config.glassStyle !== 'none' ? config.glassStyle : 'deep-glass',
+      cornerRadius: radius,
+      dropShadow: true,
+    });
+
+    const pImg = config.showReciterPortrait !== false ? await resolveAndLoadPortraitImage(config, reciterInfo) : null;
+
+    if (!isPortrait) {
+      // Landscape / Square 2-column Bento Grid (reserve top clearance if top corner logo is enabled)
+      const hasTopLogo =
+        Boolean(config.showChannelLogo && videoConfig.logoPath) &&
+        (config.channelLogoPosition || 'top-left') !== 'bottom-center' &&
+        (config.channelLogoPosition || 'top-left') !== 'bottom-left';
+      const topY = hasTopLogo ? 84 : pad;
+      const mainX = pad;
+      const mainY = topY;
+      const mainW = Math.round((w - pad * 2 - gap) * 0.58);
+      const mainH = h - topY - pad;
+
+      const sideX = mainX + mainW + gap;
+      const sideW = w - pad - sideX;
+      const topTileH = Math.round((mainH - gap) * 0.54);
+      const botTileY = mainY + topTileH + gap;
+      const botTileH = mainH - topTileH - gap;
+
+      // 1. Main Hero Bento Tile (Left)
+      drawGlassPanel(ctx, { kind: 'rect', x: mainX, y: mainY, width: mainW, height: mainH, radius }, glassBase);
+
+      const innerX = mainX + 36 + titleT.offsetX;
+      const innerMaxW = mainW - 72;
+      const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
+      const titleLayout = layoutAutoFitText(
+        ctx,
+        resolvedTitle,
+        Math.round(74 * fontScale),
+        800,
+        titleFontSpec,
+        innerMaxW,
+        2,
+        32
+      );
+
+      const hasEyebrow = !badgeT.hidden && Boolean(eyebrowText);
+      const hasCallig = Boolean(config.showSurahCalligraphy && !calligT.hidden);
+      const cSize = Math.round(74 * (config.surahCalligraphyScale || 1.0) * calligT.scale);
+      const calligH = hasCallig ? Math.round(cSize * 1.12) : 0;
+      const meaningStr = config.showEnglishMeaning && surahEnglishMeaning ? surahEnglishMeaning : '';
+      const totalMainH =
+        (hasEyebrow ? 54 : 0) +
+        (calligH ? calligH + 10 : 0) +
+        titleLayout.height +
+        (meaningStr ? 32 : 8) +
+        24 +
+        34;
+      let cy = mainY + Math.max(24, (mainH - totalMainH) / 2) + titleT.offsetY;
+
+      if (hasEyebrow) {
+        const b = drawEyebrowBadge(
+          ctx,
+          eyebrowText,
+          innerX + badgeT.offsetX,
+          cy + badgeT.offsetY,
+          'left',
+          14,
+          bnFont,
+          eyebrowColor,
+          config.activeBadge,
+          config
+        );
+        boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', ...b, locked: badgeT.locked });
+        cy += b.height + 24;
+      }
+
+      if (hasCallig) {
+        await drawCalligraphyCrest(
+          ctx,
+          config,
+          surahLigatureCode,
+          calligArabicTitle,
+          arFont,
+          innerX + calligT.offsetX,
+          cy + calligH * 0.54 + calligT.offsetY,
+          cSize,
+          'left',
+          resolvedMaterialFinish,
+          themeColor,
+          effectiveCalligraphyStyle,
+          boundsOut,
+          calligT
+        );
+        cy += calligH + 10;
+      }
+
+      const tTop = cy;
+      ctx.save();
+      applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+      ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      titleLayout.lines.forEach((line, idx) => {
+        drawHeroTextLine(
+          ctx,
+          line,
+          innerX,
+          cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48,
+          titleLayout.fontSize,
+          resolvedMaterialFinish,
+          config.englishSurahNameColor,
+          themeColor,
+          effectiveTitleStyle
+        );
+      });
+      ctx.restore();
+      cy += titleLayout.height;
+
+      if (meaningStr) {
+        ctx.save();
+        ctx.font = '600 19px Inter, sans-serif';
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(meaningStr, innerX, cy + 4, innerMaxW);
+        ctx.restore();
+        cy += 32;
+      } else {
+        cy += 8;
+      }
+
+      boundsOut.push({
+        id: 'title-block',
+        label: 'Hero Tile',
+        kind: 'builtin',
+        x: innerX,
+        y: tTop,
+        width: titleLayout.width,
+        height: cy - tTop,
+        locked: titleT.locked,
+      });
+
+      // Accent rule + reciter credit
+      if (showDivider) {
+        ctx.save();
+        ctx.fillStyle = themeColor;
+        roundRect(ctx, innerX, cy + 8, 72, 3, 1.5);
+        ctx.fill();
+        ctx.restore();
+        cy += 24;
+      } else {
+        cy += 10;
+      }
+
+      if (config.showReciterBadge !== false) {
+        drawReciterCreditLine(
+          ctx,
+          resolvedReciter,
+          innerX,
+          cy + 14,
+          'left',
+          Math.round(22 * reciterScale),
+          reciterFontSpec,
+          reciterTextColor,
+          themeColor,
+          config.showMicIcon !== false,
+          innerMaxW
+        );
+      }
+
+      // 2. Top Right Bento Tile (Portrait OR Medallion Spec Card)
+      drawGlassPanel(ctx, { kind: 'rect', x: sideX, y: mainY, width: sideW, height: topTileH, radius }, glassBase);
+      if (pImg) {
+        ctx.save();
+        roundRect(ctx, sideX + 6, mainY + 6, sideW - 12, topTileH - 12, Math.max(8, radius - 6));
+        ctx.clip();
+        const crop = computeFaceSafeCoverCrop(pImg.naturalWidth, pImg.naturalHeight, sideW - 12, topTileH - 12);
+        applyPortraitLightingAndWarmth(
+          ctx,
+          pImg,
+          crop.sx,
+          crop.sy,
+          crop.sw,
+          crop.sh,
+          sideX + 6,
+          mainY + 6,
+          sideW - 12,
+          topTileH - 12,
+          config
+        );
+        const botFade = ctx.createLinearGradient(0, mainY + topTileH * 0.62, 0, mainY + topTileH);
+        botFade.addColorStop(0, 'rgba(0,0,0,0)');
+        botFade.addColorStop(1, 'rgba(5, 8, 16, 0.78)');
+        ctx.fillStyle = botFade;
+        ctx.fillRect(sideX + 6, mainY + topTileH * 0.62, sideW - 12, topTileH * 0.38);
+
+        ctx.font = '700 13px Inter, sans-serif';
+        ctx.fillStyle = '#F8FAFC';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(surahArabicTitle, sideX + 18, mainY + topTileH - 16, sideW - 36);
+        ctx.restore();
+      } else {
+        const mCx = sideX + sideW / 2;
+        const mCy = mainY + topTileH * 0.45;
+        await drawCalligraphyCrest(
+          ctx,
+          config,
+          surahLigatureCode,
+          calligArabicTitle,
+          arFont,
+          mCx,
+          mCy,
+          104,
+          'center',
+          resolvedMaterialFinish,
+          themeColor,
+          effectiveCalligraphyStyle,
+          boundsOut,
+          calligT,
+          true
+        );
+        ctx.save();
+        ctx.font = '700 14px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+        ctx.fillText(ayahRangeText.toUpperCase(), mCx, mainY + topTileH - 28, sideW - 28);
+        ctx.restore();
+      }
+
+      // 3. Bottom Right Bento Tile (Featured Ayah Quote OR Hook / Spec Tile)
+      drawGlassPanel(ctx, { kind: 'rect', x: sideX, y: botTileY, width: sideW, height: botTileH, radius }, glassBase);
+      if (quoteData && !quoteT.hidden) {
+        const qLayout = layoutAutoFitText(
+          ctx,
+          `﴿ ${quoteData.arabic} ﴾`,
+          24,
+          700,
+          arFont,
+          sideW - 36,
+          2,
+          15
+        );
+        const trLayout =
+          quoteData.translation && config.ayahQuoteShowTranslation !== false
+            ? layoutAutoFitText(
+                ctx,
+                `“${quoteData.translation}”`,
+                14,
+                500,
+                `'Hind Siliguri', 'Inter', sans-serif`,
+                sideW - 36,
+                2,
+                11
+              )
+            : null;
+        const qTotalH = qLayout.height + (trLayout ? trLayout.height + 8 : 0);
+        let qy = botTileY + (botTileH - qTotalH) / 2;
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `700 ${qLayout.fontSize}px ${arFont}`;
+        ctx.fillStyle = '#FEF3C7';
+        qLayout.lines.forEach((line, idx) => {
+          ctx.fillText(line, sideX + sideW / 2, qy + qLayout.lineHeight * (idx + 0.5));
+        });
+        if (trLayout) {
+          qy += qLayout.height + 8;
+          ctx.font = `500 ${trLayout.fontSize}px 'Hind Siliguri', 'Inter', sans-serif`;
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
+          trLayout.lines.forEach((line, idx) => {
+            ctx.fillText(line, sideX + sideW / 2, qy + trLayout.lineHeight * (idx + 0.5));
+          });
+        }
+        ctx.restore();
+      } else {
+        const hText = config.hookTitleText || 'HEART SOOTHING RECITATION';
+        const hSub = config.hookTitleSubtitle || ayahRangeText;
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const hl = layoutAutoFitText(ctx, hText, 22, 700, bnFont, sideW - 36, 2, 14);
+        ctx.font = `700 ${hl.fontSize}px ${bnFont}`;
+        ctx.fillStyle = config.hookTitleColor || '#FDE68A';
+        const startY = botTileY + botTileH / 2 - (hSub ? 14 : 0);
+        hl.lines.forEach((line, idx) => {
+          ctx.fillText(line, sideX + sideW / 2, startY + (idx - (hl.lines.length - 1) / 2) * hl.lineHeight);
+        });
+        if (hSub) {
+          ctx.font = '500 14px Inter, sans-serif';
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+          ctx.fillText(hSub, sideX + sideW / 2, botTileY + botTileH / 2 + hl.height * 0.5 + 10, sideW - 36);
+        }
+        ctx.restore();
+      }
+    } else {
+      // 9:16 Vertical Bento Stack
+      const tileW = w - pad * 2;
+      const topH = Math.round(h * 0.32);
+      const midY = pad + topH + gap;
+      const midH = Math.round(h * 0.36);
+      const botY = midY + midH + gap;
+      const botH = h - pad - botY;
+
+      drawGlassPanel(ctx, { kind: 'rect', x: pad, y: pad, width: tileW, height: topH, radius }, glassBase);
+      if (pImg) {
+        ctx.save();
+        roundRect(ctx, pad + 6, pad + 6, tileW - 12, topH - 12, Math.max(8, radius - 6));
+        ctx.clip();
+        const crop = computeFaceSafeCoverCrop(pImg.naturalWidth, pImg.naturalHeight, tileW - 12, topH - 12);
+        applyPortraitLightingAndWarmth(ctx, pImg, crop.sx, crop.sy, crop.sw, crop.sh, pad + 6, pad + 6, tileW - 12, topH - 12, config);
+        ctx.restore();
+      } else {
+        await drawCalligraphyCrest(
+          ctx,
+          config,
+          surahLigatureCode,
+          calligArabicTitle,
+          arFont,
+          w / 2,
+          pad + topH / 2,
+          140,
+          'center',
+          resolvedMaterialFinish,
+          themeColor,
+          effectiveCalligraphyStyle,
+          boundsOut,
+          calligT,
+          true
+        );
+      }
+
+      drawGlassPanel(ctx, { kind: 'rect', x: pad, y: midY, width: tileW, height: midH, radius }, glassBase);
+      const tLayout = layoutAutoFitText(ctx, resolvedTitle, 86, 800, titleFontSpec, tileW - 64, 2, 36);
+      ctx.save();
+      ctx.font = `800 ${tLayout.fontSize}px ${titleFontSpec}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      tLayout.lines.forEach((line, idx) => {
+        drawHeroTextLine(ctx, line, w / 2, midY + midH * 0.42 + (idx - (tLayout.lines.length - 1) / 2) * tLayout.lineHeight, tLayout.fontSize, resolvedMaterialFinish, config.englishSurahNameColor, themeColor, effectiveTitleStyle);
+      });
+      ctx.restore();
+      if (config.showReciterBadge !== false) {
+        drawReciterCreditLine(ctx, resolvedReciter, w / 2, midY + midH - 54, 'center', Math.round(28 * reciterScale), reciterFontSpec, reciterTextColor, themeColor, config.showMicIcon !== false, tileW - 64);
+      }
+
+      drawGlassPanel(ctx, { kind: 'rect', x: pad, y: botY, width: tileW, height: botH, radius }, glassBase);
+      if (quoteData && !quoteT.hidden) {
+        measureAndDrawColumnAyahQuote(ctx, quoteData.arabic, quoteData.translation, w / 2, botY + 34, tileW - 48, 'center', config, themeColor);
+      }
+    }
+  } else if (layoutMode === 'split-glass-hero') {
+    // -----------------------------------------------------------------------
+    // SPLIT-GLASS-HERO: Asymmetric Web Split Hero (Glass Sidebar Panel + Open Showcase)
+    // -----------------------------------------------------------------------
+    const titleT = getLayerTransform(config, 'title-block');
+    const badgeT = getLayerTransform(config, 'badge');
+    const calligT = getLayerTransform(config, 'calligraphy');
+    const quoteT = getLayerTransform(config, 'ayah-quote');
+
+    const portraitRight = (config.reciterPortraitPosition || 'right') === 'right';
+    await renderReciterPortraitLayer(ctx, w, h, config, reciterInfo, themeColor, boundsOut);
+
+    const hasTopLogo =
+      !isPortrait &&
+      Boolean(config.showChannelLogo && videoConfig.logoPath) &&
+      (config.channelLogoPosition || 'top-left') !== 'bottom-center' &&
+      (config.channelLogoPosition || 'top-left') !== 'bottom-left';
+    const panelPad = isPortrait ? 32 : 34;
+    const panelTopY = hasTopLogo ? 86 : panelPad;
+    const panelW = isPortrait ? w - panelPad * 2 : Math.round(w * 0.47);
+    const panelH = isPortrait ? Math.round(h * 0.48) : h - panelTopY - panelPad;
+    const panelX = isPortrait ? panelPad : portraitRight ? panelPad : w - panelPad - panelW;
+    const panelY = isPortrait ? h - panelPad - panelH : panelTopY;
+
+    drawGlassPanel(
+      ctx,
+      {
+        kind: 'rect',
+        x: panelX,
+        y: panelY,
+        width: panelW,
+        height: panelH,
+        radius: config.glassCornerRadius ?? 22,
+      },
+      resolveGlassOptions(config, themeColor, {
+        style: config.glassStyle && config.glassStyle !== 'none' ? config.glassStyle : 'frosted-glass',
+        dropShadow: true,
+      })
+    );
+
+    const innerX = panelX + 34 + titleT.offsetX;
+    const innerMaxW = panelW - 68;
+    const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
+    const titleLayout = layoutAutoFitText(ctx, resolvedTitle, Math.round(72 * fontScale), 800, titleFontSpec, innerMaxW, 2, 32);
+
+    const hasEyebrow = !badgeT.hidden && Boolean(eyebrowText);
+    const hasCallig = Boolean(config.showSurahCalligraphy && !calligT.hidden);
+    const cSize = Math.round(72 * (config.surahCalligraphyScale || 1.0) * calligT.scale);
+    const calligH = hasCallig ? Math.round(cSize * 1.10) : 0;
+    const meaningStr = config.showEnglishMeaning && surahEnglishMeaning ? surahEnglishMeaning : '';
+    const quoteH = quoteData && !quoteT.hidden ? 84 : 0;
+    const totalH =
+      (hasEyebrow ? 54 : 0) +
+      (calligH ? calligH + 8 : 0) +
+      titleLayout.height +
+      (meaningStr ? 30 : 8) +
+      24 +
+      32 +
+      (quoteH ? quoteH + 14 : 0);
+
+    let cy = panelY + Math.max(20, (panelH - totalH) / 2) + titleT.offsetY;
+
+    if (hasEyebrow) {
+      const b = drawEyebrowBadge(ctx, eyebrowText, innerX + badgeT.offsetX, cy + badgeT.offsetY, 'left', 14, bnFont, eyebrowColor, config.activeBadge, config);
+      boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', ...b, locked: badgeT.locked });
+      cy += b.height + 24;
+    }
+
+    if (hasCallig) {
+      await drawCalligraphyCrest(
+        ctx,
+        config,
+        surahLigatureCode,
+        calligArabicTitle,
+        arFont,
+        innerX + calligT.offsetX,
+        cy + calligH * 0.54 + calligT.offsetY,
+        cSize,
+        'left',
+        resolvedMaterialFinish,
+        themeColor,
+        effectiveCalligraphyStyle,
+        boundsOut,
+        calligT
+      );
+      cy += calligH + 8;
+    }
+
+    const tTop = cy;
+    ctx.save();
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+    ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    titleLayout.lines.forEach((line, idx) => {
+      drawHeroTextLine(ctx, line, innerX, cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48, titleLayout.fontSize, resolvedMaterialFinish, config.englishSurahNameColor, themeColor, effectiveTitleStyle);
+    });
+    ctx.restore();
+    cy += titleLayout.height;
+
+    if (meaningStr) {
+      ctx.save();
+      ctx.font = '600 19px Inter, sans-serif';
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(meaningStr, innerX, cy + 4, innerMaxW);
+      ctx.restore();
+      cy += 30;
+    } else {
+      cy += 8;
+    }
+
+    boundsOut.push({ id: 'title-block', label: 'Hero Panel', kind: 'builtin', x: innerX, y: tTop, width: titleLayout.width, height: cy - tTop, locked: titleT.locked });
+
+    if (showDivider) {
+      ctx.save();
+      ctx.fillStyle = themeColor;
+      roundRect(ctx, innerX, cy + 8, 68, 3, 1.5);
+      ctx.fill();
+      ctx.restore();
+      cy += 24;
+    } else {
+      cy += 10;
+    }
+
+    if (config.showReciterBadge !== false) {
+      drawReciterCreditLine(ctx, resolvedReciter, innerX, cy + 12, 'left', Math.round(21 * reciterScale), reciterFontSpec, reciterTextColor, themeColor, config.showMicIcon !== false, innerMaxW);
+      cy += 36;
+    }
+
+    if (quoteData && !quoteT.hidden) {
+      const qb = measureAndDrawColumnAyahQuote(ctx, quoteData.arabic, quoteData.translation, innerX + quoteT.offsetX, cy + 8 + quoteT.offsetY, innerMaxW, 'left', config, themeColor);
+      boundsOut.push({ id: 'ayah-quote', label: 'Ayah Quote', kind: 'builtin', ...qb, locked: quoteT.locked });
+    }
+  } else if (layoutMode === 'spotlight-aurora') {
+    // -----------------------------------------------------------------------
+    // SPOTLIGHT-AURORA: Raycast / Vercel Dark Aurora Spotlight + Floating Glass Dock
+    // -----------------------------------------------------------------------
+    const calligT = getLayerTransform(config, 'calligraphy');
+    const titleT = getLayerTransform(config, 'title-block');
+    const badgeT = getLayerTransform(config, 'badge');
+    const centerX = w * 0.5;
+    const maxW = w * 0.84;
+
+    // Overhead spotlight beam
+    ctx.save();
+    const beam = ctx.createRadialGradient(centerX, -h * 0.08, 10, centerX, h * 0.25, Math.max(w, h) * 0.72);
+    beam.addColorStop(0, `${themeColor}38`);
+    beam.addColorStop(0.45, `${themeColor}12`);
+    beam.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = beam;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
+    const titleLayout = layoutAutoFitText(ctx, resolvedTitle, Math.round((isPortrait ? 94 : 92) * fontScale), 800, titleFontSpec, maxW, 2, 36);
+    const hasEyebrow = !badgeT.hidden && Boolean(eyebrowText);
+    const hasCallig = Boolean(config.showSurahCalligraphy && !calligT.hidden);
+    const cSize = Math.round(90 * (config.surahCalligraphyScale || 1.0) * calligT.scale);
+    const calligH = hasCallig ? Math.round(cSize * 1.12) : 0;
+    const subStr = config.showHookTitle && config.hookTitleSubtitle ? config.hookTitleSubtitle : surahEnglishMeaning;
+    const subH = subStr ? 32 : 0;
+    const dockH = 62;
+
+    const totalH =
+      (hasEyebrow ? 56 : 0) +
+      (calligH ? calligH + 10 : 0) +
+      titleLayout.height +
+      subH +
+      32 +
+      dockH;
+
+    let cy = Math.max(44, (h - totalH) * 0.40);
+
+    if (hasEyebrow) {
+      const b = drawEyebrowBadge(ctx, eyebrowText, centerX + badgeT.offsetX, cy + badgeT.offsetY, 'center', 14, bnFont, eyebrowColor, config.activeBadge, config);
+      boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', ...b, locked: badgeT.locked });
+      cy += b.height + 24;
+    }
+
+    if (hasCallig) {
+      await drawCalligraphyCrest(
+        ctx,
+        config,
+        surahLigatureCode,
+        calligArabicTitle,
+        arFont,
+        centerX + calligT.offsetX,
+        cy + calligH * 0.54 + calligT.offsetY,
+        cSize,
+        'center',
+        resolvedMaterialFinish,
+        themeColor,
+        effectiveCalligraphyStyle,
+        boundsOut,
+        calligT
+      );
+      cy += calligH + 10;
+    }
+
+    const tTop = cy;
+    ctx.save();
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 1.5);
+    ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    titleLayout.lines.forEach((line, idx) => {
+      drawHeroTextLine(ctx, line, centerX + titleT.offsetX, cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48 + titleT.offsetY, titleLayout.fontSize, resolvedMaterialFinish, config.englishSurahNameColor, themeColor, effectiveTitleStyle);
+    });
+    ctx.restore();
+    cy += titleLayout.height;
+
+    if (subStr) {
+      ctx.save();
+      ctx.font = '500 21px Inter, sans-serif';
+      ctx.fillStyle = subtitleColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(subStr, centerX + titleT.offsetX, cy + 4 + titleT.offsetY, maxW);
+      ctx.restore();
+      cy += subH;
+    }
+
+    boundsOut.push({ id: 'title-block', label: 'Aurora Hero Title', kind: 'builtin', x: centerX - titleLayout.width / 2 + titleT.offsetX, y: tTop + titleT.offsetY, width: titleLayout.width, height: cy - tTop, locked: titleT.locked });
+
+    // Bottom floating Glass Dock
+    cy += 24;
+    const dockText =
+      config.showAyahRangeBadge && ayahRangeText
+        ? `${resolvedReciter}   •   ${ayahRangeText}`
+        : resolvedReciter;
+    ctx.save();
+    ctx.font = `600 20px ${reciterFontSpec}`;
+    const dockW = Math.min(maxW, Math.max(320, ctx.measureText(dockText).width + 92));
+    const dockX = centerX - dockW / 2;
+    ctx.restore();
+
+    drawGlassPanel(
+      ctx,
+      { kind: 'rect', x: dockX, y: cy, width: dockW, height: dockH, radius: dockH / 2 },
+      resolveGlassOptions(config, themeColor, {
+        style: config.glassStyle && config.glassStyle !== 'none' ? config.glassStyle : 'tinted-glass',
+        dropShadow: true,
+      })
+    );
+    drawReciterCreditLine(ctx, dockText, centerX, cy + dockH / 2, 'center', Math.round(20 * reciterScale), reciterFontSpec, reciterTextColor, themeColor, config.showMicIcon !== false, dockW - 36);
+  } else if (layoutMode === 'high-impact-focus') {
+    // -----------------------------------------------------------------------
+    // HIGH-IMPACT-FOCUS: Mobile Editorial Contrast with Vertical Gold Pillar
+    // -----------------------------------------------------------------------
+    const titleT = getLayerTransform(config, 'title-block');
+    const badgeT = getLayerTransform(config, 'badge');
+    const hookT = getLayerTransform(config, 'hook-card');
+    await renderReciterPortraitLayer(ctx, w, h, config, reciterInfo, themeColor, boundsOut);
+
+    const anchorX = (isPortrait ? w * 0.08 : w * 0.065) + titleT.offsetX;
+    const maxW = isPortrait ? w * 0.82 : w * 0.50;
+    const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
+    const titleLayout = layoutAutoFitText(ctx, resolvedTitle, Math.round((isPortrait ? 98 : 96) * fontScale), 800, titleFontSpec, maxW, 2, 38);
+
+    const hasHook = Boolean(config.showHookTitle && config.hookTitleText && !hookT.hidden);
+    const hasEyebrow = !badgeT.hidden && Boolean(eyebrowText);
+    const stackH = (hasEyebrow ? 46 : 0) + titleLayout.height + 18 + (hasHook ? 54 : 0) + 38;
+    let cy = Math.max(54, (isPortrait ? h * 0.50 : (h - stackH) / 2)) + titleT.offsetY;
+
+    // Glowing vertical pillar alongside text stack
+    ctx.save();
+    const pillarGrad = createVerticalLiquidGold(ctx, cy, cy + stackH);
+    ctx.fillStyle = pillarGrad;
+    ctx.shadowColor = themeColor;
+    ctx.shadowBlur = 16;
+    roundRect(ctx, anchorX - 22, cy + 4, 7, Math.min(stackH - 8, h * 0.55), 3.5);
+    ctx.fill();
+    ctx.restore();
+
+    if (hasEyebrow) {
+      const b = drawEyebrowBadge(ctx, eyebrowText, anchorX + badgeT.offsetX, cy + badgeT.offsetY, 'left', 15, bnFont, eyebrowColor, config.activeBadge, config);
+      boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', ...b, locked: badgeT.locked });
+      cy += b.height + 14;
+    }
+
+    const tTop = cy;
+    ctx.save();
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+    ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    titleLayout.lines.forEach((line, idx) => {
+      drawHeroTextLine(ctx, line, anchorX, cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48, titleLayout.fontSize, resolvedMaterialFinish, config.englishSurahNameColor, themeColor, effectiveTitleStyle);
+    });
+    ctx.restore();
+    cy += titleLayout.height + 14;
+
+    boundsOut.push({ id: 'title-block', label: 'High-Contrast Title', kind: 'builtin', x: anchorX, y: tTop, width: titleLayout.width, height: cy - tTop, locked: titleT.locked });
+
+    if (hasHook) {
+      const hookFs = Math.round(Math.max(15, Math.min(30, config.hookTitleFontSize || 20)));
+      ctx.save();
+      ctx.font = `700 ${hookFs}px ${bnFont}`;
+      const pillW = Math.min(maxW, ctx.measureText(config.hookTitleText).width + 38);
+      const pillH = Math.round(hookFs * 2.15);
+      ctx.restore();
+      drawGlassPanel(
+        ctx,
+        { kind: 'rect', x: anchorX + hookT.offsetX, y: cy + hookT.offsetY, width: pillW, height: pillH, radius: 12 },
+        resolveGlassOptions(config, themeColor, { dropShadow: true })
+      );
+      ctx.save();
+      ctx.font = `700 ${hookFs}px ${bnFont}`;
+      ctx.fillStyle = config.hookTitleColor || '#FDE68A';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(config.hookTitleText, anchorX + 18 + hookT.offsetX, cy + pillH / 2 + hookT.offsetY, pillW - 32);
+      ctx.restore();
+      cy += pillH + 14;
+    }
+
+    if (config.showReciterBadge !== false) {
+      drawReciterCreditLine(ctx, resolvedReciter, anchorX, cy + 14, 'left', Math.round(24 * reciterScale), reciterFontSpec, reciterTextColor, themeColor, config.showMicIcon !== false);
+    }
   } else {
     // -----------------------------------------------------------------------
-    // CINEMATIC-HERO & HIGH-IMPACT-FOCUS: Monumental Centered Editorial Stage
+    // CINEMATIC-HERO: Monumental Centered Editorial Stage
     // -----------------------------------------------------------------------
     const calligT = getLayerTransform(config, 'calligraphy');
     const titleT = getLayerTransform(config, 'title-block');
@@ -2362,14 +4032,40 @@ export async function renderThumbnailToCanvas(
     const totalH = (calligH ? calligH + 14 : 0) + titleLayout.height + meaningH + 28 + (quoteH ? quoteH + 18 : 0) + 34;
     let cy = Math.max(48, (h - totalH) / 2);
 
+    if (config.glassHeroFrame && config.glassStyle && config.glassStyle !== 'none') {
+      const cardW = Math.min(w - 80, Math.max(titleLayout.width + 130, 620));
+      drawGlassPanel(
+        ctx,
+        {
+          kind: 'rect',
+          x: centerX - cardW / 2,
+          y: cy - 28,
+          width: cardW,
+          height: totalH + 56,
+          radius: config.glassCornerRadius ?? 24,
+        },
+        resolveGlassOptions(config, themeColor, { dropShadow: true })
+      );
+    }
+
     if (hasCallig) {
       const cSize = Math.round(92 * (config.surahCalligraphyScale || 1.0) * calligT.scale);
-      ctx.save();
-      ctx.font = `${cSize}px 'surah-name-v1', sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      drawHeroTextLine(ctx, surahLigatureCode, centerX + calligT.offsetX, cy + calligH * 0.45 + calligT.offsetY, cSize, resolvedMaterialFinish, config.surahCalligraphyColor || themeColor, themeColor);
-      ctx.restore();
+      await drawCalligraphyCrest(
+        ctx,
+        config,
+        surahLigatureCode,
+        calligArabicTitle,
+        arFont,
+        centerX + calligT.offsetX,
+        cy + calligH * 0.50 + calligT.offsetY,
+        cSize,
+        'center',
+        resolvedMaterialFinish,
+        themeColor,
+        effectiveCalligraphyStyle,
+        boundsOut,
+        calligT
+      );
       cy += calligH + 10;
     }
 
@@ -2388,7 +4084,8 @@ export async function renderThumbnailToCanvas(
         titleLayout.fontSize,
         resolvedMaterialFinish,
         config.englishSurahNameColor,
-        themeColor
+        themeColor,
+        effectiveTitleStyle
       );
     });
     ctx.restore();
@@ -2397,7 +4094,7 @@ export async function renderThumbnailToCanvas(
     if (config.showEnglishMeaning && surahEnglishMeaning) {
       ctx.save();
       ctx.font = '600 22px Inter, sans-serif';
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+      ctx.fillStyle = subtitleColor;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.fillText(surahEnglishMeaning, centerX + titleT.offsetX, cy + 4 + titleT.offsetY, maxW);
@@ -2416,8 +4113,12 @@ export async function renderThumbnailToCanvas(
       locked: titleT.locked,
     });
 
-    drawGoldDivider(ctx, centerX, cy + 12, 200, themeColor);
-    cy += 28;
+    if (showDivider) {
+      drawGoldDivider(ctx, centerX, cy + 12, 200, themeColor);
+      cy += 28;
+    } else {
+      cy += 12;
+    }
 
     if (quoteData && !quoteT.hidden) {
       const qb = measureAndDrawColumnAyahQuote(
@@ -2435,31 +4136,112 @@ export async function renderThumbnailToCanvas(
       cy += qb.height + 16;
     }
 
-    drawReciterCreditLine(
-      ctx,
-      resolvedReciter,
-      centerX,
-      cy + 12,
-      'center',
-      23,
-      reciterFontSpec,
-      '#FFFFFF',
-      themeColor,
-      config.showMicIcon !== false
-    );
+    if (config.showReciterBadge !== false) {
+      drawReciterCreditLine(
+        ctx,
+        resolvedReciter,
+        centerX,
+        cy + 12,
+        'center',
+        Math.round(23 * reciterScale),
+        reciterFontSpec,
+        reciterTextColor,
+        themeColor,
+        config.showMicIcon !== false
+      );
+    }
   }
 
   // =========================================================================
-  // STEP 3: CHANNEL LOGO WATERMARK LAYER
+  // STEP 3: CHANNEL LOGO WATERMARK LAYER (Supports top-left, top-right, bottom-left, bottom-center)
   // =========================================================================
   const logoT = getLayerTransform(config, 'channel-logo');
-  if (config.showChannelLogo && videoConfig.logoPath && !logoT.hidden) {
+  const pos = config.channelLogoPosition || 'top-left';
+  const channelLabelText = videoConfig.channelHandle?.trim() || '';
+
+  if (config.showChannelLogo && !logoT.hidden && (videoConfig.logoPath || (pos === 'bottom-center' && channelLabelText))) {
     try {
-      const logoImg = await loadCachedImage(videoConfig.logoPath);
-      if (logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
+      let logoImg: HTMLImageElement | null = null;
+      if (videoConfig.logoPath) {
+        logoImg = await loadCachedImage(videoConfig.logoPath);
+        if (!logoImg.naturalWidth || !logoImg.naturalHeight) logoImg = null;
+      }
+
+      if (pos === 'bottom-center') {
+        // Nafee / Zikrullah Signature Bottom-Center Channel Identity Dock
+        const size = (config.channelLogoSize || 46) * logoT.scale;
+        const centerX = w * 0.5 + logoT.offsetX;
+        const hasLogo = Boolean(logoImg);
+        const dockCenterY = h - (hasLogo ? 46 : 38) + logoT.offsetY;
+
+        if (logoImg) {
+          const ly = dockCenterY - size - (channelLabelText ? 18 : 0);
+          const lx = centerX - size / 2;
+          ctx.save();
+          ctx.globalAlpha = config.channelLogoOpacity ?? 0.96;
+          roundRect(ctx, lx, ly, size, size, size * 0.24);
+          ctx.clip();
+          ctx.drawImage(logoImg, lx, ly, size, size);
+          ctx.restore();
+
+          if (config.channelLogoGoldRing !== false) {
+            ctx.save();
+            ctx.strokeStyle = createVerticalLiquidGold(ctx, ly, ly + size);
+            ctx.lineWidth = 1.8;
+            roundRect(ctx, lx, ly, size, size, size * 0.24);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        const displayChannel = (channelLabelText || resolvedReciter).toUpperCase();
+        ctx.save();
+        ctx.font = '700 16px Inter, sans-serif';
+        applyLetterSpacing(ctx, 2.2);
+        const textW = ctx.measureText(displayChannel).width;
+        const micW = config.showMicIcon !== false ? 22 : 0;
+        const pillW = textW + micW + 34;
+        const pillH = 34;
+        const pillX = centerX - pillW / 2;
+        const pillY = dockCenterY - pillH / 2 + (logoImg ? 12 : 0);
+        ctx.restore();
+
+        if (config.glassStyle && config.glassStyle !== 'none') {
+          drawGlassPanel(
+            ctx,
+            { kind: 'rect', x: pillX, y: pillY, width: pillW, height: pillH, radius: pillH / 2 },
+            resolveGlassOptions(config, themeColor, { blur: 16, dropShadow: true })
+          );
+        }
+
+        ctx.save();
+        ctx.font = '700 16px Inter, sans-serif';
+        applyLetterSpacing(ctx, 2.2);
+        const startX = centerX - (textW + micW) / 2;
+        if (config.showMicIcon !== false) {
+          drawVectorMicIcon(ctx, startX + 8, pillY + pillH / 2, 16, themeColor);
+        }
+        ctx.fillStyle = '#F8FAFC';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = 'rgba(0,0,0,0.8)';
+        ctx.shadowBlur = 8;
+        ctx.fillText(displayChannel, startX + micW, pillY + pillH / 2 + 0.5);
+        ctx.restore();
+
+        boundsOut.push({
+          id: 'channel-logo',
+          label: 'Channel Footer',
+          kind: 'builtin',
+          x: pillX,
+          y: logoImg ? dockCenterY - size - 18 : pillY,
+          width: pillW,
+          height: logoImg ? size + pillH + 18 : pillH,
+          locked: logoT.locked,
+        });
+      } else if (logoImg) {
         const size = (config.channelLogoSize || 50) * logoT.scale;
-        const pad = isPortrait ? 38 : 34;
-        const pos = config.channelLogoPosition || 'top-left';
+        const pad = isPortrait ? 38 : 22;
         const lx = (pos === 'top-right' ? w - pad - size : pad) + logoT.offsetX;
         const ly = (pos === 'bottom-left' ? h - pad - size : pad) + logoT.offsetY;
 
@@ -2489,12 +4271,27 @@ export async function renderThumbnailToCanvas(
           const hw = ctx.measureText(handleText).width + 20;
           const hx = pos === 'top-right' ? lx - hw - 10 : lx + size + 10;
           const hy = ly + size / 2 - 13;
-          roundRect(ctx, hx, hy, hw, 26, 13);
-          ctx.fillStyle = 'rgba(10, 14, 22, 0.80)';
-          ctx.fill();
-          ctx.strokeStyle = `${themeColor}55`;
-          ctx.lineWidth = 1;
-          ctx.stroke();
+          ctx.restore();
+
+          if (config.glassStyle && config.glassStyle !== 'none') {
+            drawGlassPanel(
+              ctx,
+              { kind: 'rect', x: hx, y: hy, width: hw, height: 26, radius: 13 },
+              resolveGlassOptions(config, themeColor, { blur: 14, dropShadow: false })
+            );
+          } else {
+            ctx.save();
+            roundRect(ctx, hx, hy, hw, 26, 13);
+            ctx.fillStyle = 'rgba(10, 14, 22, 0.80)';
+            ctx.fill();
+            ctx.strokeStyle = `${themeColor}55`;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.save();
+          ctx.font = '700 14px Inter, sans-serif';
           ctx.fillStyle = '#F8FAFC';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -2553,12 +4350,20 @@ export async function renderThumbnailToCanvas(
       const boxY = cy - boxH / 2;
 
       if (layer.bgPill) {
-        roundRect(ctx, boxX, boxY, boxW, boxH, 12);
-        ctx.fillStyle = layer.bgColor || 'rgba(10, 15, 26, 0.84)';
-        ctx.fill();
-        ctx.strokeStyle = `${themeColor}66`;
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
+        if (config.glassStyle && config.glassStyle !== 'none') {
+          drawGlassPanel(
+            ctx,
+            { kind: 'rect', x: boxX, y: boxY, width: boxW, height: boxH, radius: Math.min(18, config.glassCornerRadius ?? 14) },
+            resolveGlassOptions(config, themeColor, { dropShadow: true })
+          );
+        } else {
+          roundRect(ctx, boxX, boxY, boxW, boxH, 12);
+          ctx.fillStyle = layer.bgColor || 'rgba(10, 15, 26, 0.84)';
+          ctx.fill();
+          ctx.strokeStyle = `${themeColor}66`;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
       }
 
       const firstY = cy - ((layout.lines.length - 1) * layout.lineHeight) / 2;
@@ -2571,7 +4376,9 @@ export async function renderThumbnailToCanvas(
           ly,
           layout.fontSize,
           layer.materialFinish || 'custom',
-          layer.color || '#FFFFFF'
+          layer.color || '#FFFFFF',
+          themeColor,
+          layer.textStyle
         );
       });
       ctx.restore();

@@ -322,7 +322,7 @@ export interface AyahFontOverride {
   primaryFontSize?: number;
   secondaryFontSize?: number;
   verticalAlignment?: VerticalAlignmentType;
-  verticalOffset?: number; // In pixels (-150 to +150)
+  verticalOffset?: number; // In pixels (-650 to +650)
   contentWidthPercent?: number; // In percent (50 to 98)
   animationIn?: TextAnimationIn | 'inherit';
   animationOut?: TextAnimationOut | 'inherit';
@@ -456,7 +456,8 @@ export interface VideoTemplateConfig {
   showTranslationContainer?: boolean;
   textAlignment?: 'center' | 'left' | 'right';
   verticalAlignment?: VerticalAlignmentType;
-  verticalCustomOffset?: number; // In pixels (-150 to +150, default 0)
+  verticalCustomOffset?: number; // In pixels (-650 to +650, default 0)
+  shortsSafePadding?: boolean; // Automatically clear Shorts / Reels UI overlays in 9:16 portrait mode (default: true)
   contentWidthPercent?: number; // Content container width percentage (50% to 98%, default 75)
   showSurahHeader?: boolean;
   headerLanguage?: string;

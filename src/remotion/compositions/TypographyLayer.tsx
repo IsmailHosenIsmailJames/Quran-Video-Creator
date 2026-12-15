@@ -1001,27 +1001,36 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
   const arabicFirst = arabicIndex <= transIndex;
 
   // Vertical Alignment Justification & Padding
+  const useShortsSafe = isPortrait && config.shortsSafePadding !== false;
   let contentJustify: 'center' | 'flex-start' | 'flex-end' | 'space-between' = 'center';
   let contentPaddingTop = '110px';
   let contentPaddingBottom = '44px';
 
   if (verticalAlignment === 'top') {
     contentJustify = 'flex-start';
-    contentPaddingTop = config.showSurahHeader !== false ? '130px' : '48px';
-    contentPaddingBottom = '44px';
+    contentPaddingTop = useShortsSafe
+      ? (config.showSurahHeader !== false ? '210px' : '150px')
+      : (config.showSurahHeader !== false ? '130px' : '48px');
+    contentPaddingBottom = useShortsSafe ? '260px' : '44px';
   } else if (verticalAlignment === 'bottom') {
     contentJustify = 'flex-end';
-    contentPaddingTop = '110px';
-    contentPaddingBottom = '56px';
+    contentPaddingTop = useShortsSafe
+      ? (config.showSurahHeader !== false ? '190px' : '130px')
+      : '110px';
+    contentPaddingBottom = useShortsSafe ? '430px' : '56px';
   } else if (verticalAlignment === 'split') {
     contentJustify = 'space-between';
-    contentPaddingTop = '110px';
-    contentPaddingBottom = '44px';
+    contentPaddingTop = useShortsSafe
+      ? (config.showSurahHeader !== false ? '200px' : '140px')
+      : '110px';
+    contentPaddingBottom = useShortsSafe ? '420px' : '44px';
   } else {
     // 'middle'
     contentJustify = 'center';
-    contentPaddingTop = config.showSurahHeader !== false ? '110px' : '44px';
-    contentPaddingBottom = '44px';
+    contentPaddingTop = useShortsSafe
+      ? (config.showSurahHeader !== false ? '190px' : '130px')
+      : (config.showSurahHeader !== false ? '110px' : '44px');
+    contentPaddingBottom = useShortsSafe ? '300px' : '44px';
   }
 
   const mushafDivider =

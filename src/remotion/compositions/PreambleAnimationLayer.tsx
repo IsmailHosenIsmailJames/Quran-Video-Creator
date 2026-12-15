@@ -232,7 +232,9 @@ export const PreambleAnimationLayer: React.FC<PreambleAnimationLayerProps> = ({
   const topPillAr = isTaawwudh ? 'الاستعاذة' : 'البسملة';
 
   const archHalfLength = 660;
-  const verticalLift = config.showWaveform ? (isPortrait ? -54 : -30) : 0;
+  const verticalLift =
+    (config.showWaveform ? (isPortrait ? -54 : -30) : 0) +
+    Math.round((config.verticalCustomOffset ?? 0) * 0.5);
 
   return (
     <AbsoluteFill

@@ -7,18 +7,22 @@ import {
   THUMBNAIL_BADGE_PRESETS,
   CALLIGRAPHY_SVG_ASSETS,
   THUMBNAIL_FONT_OPTIONS,
-  TEXT_MATERIAL_FINISH_OPTIONS,
+  TEXT_STYLE_PRESETS,
+  resolveLegacyFinishToTextStyle,
   THUMBNAIL_SCENE_OPTIONS,
+  GLASS_EFFECT_OPTIONS,
+  GlassEffectStyle,
   ThumbnailLayoutMode,
   ThumbnailPresetCategory,
   ThumbnailPresetOption,
   MushafThumbnailBorder,
-  TextMaterialFinish,
+  TextStyleConfig,
   CalligraphySvgId,
 } from '../../../shared/thumbnail-types';
+import { TextStyleStudioPanel } from './TextStyleStudioPanel';
 import { BACKGROUND_PRESETS } from '../../../shared/constants';
 import { COLOR_GRADE_PRESETS } from '../../../shared/visual-effects-utils';
-import { getSurahByNumber } from '../../../shared/surahs';
+import { getSurahByNumber, SURAHS_LIST } from '../../../shared/surahs';
 import {
   resolveActiveReciterInfo,
   getResolvedReciterDisplayName,
@@ -39,7 +43,6 @@ import {
   Zap,
   UserCheck,
   User,
-  Mic,
   RotateCcw,
   Award,
   Loader2,
@@ -56,6 +59,14 @@ import {
   Wand2,
   Bookmark,
   Plus,
+  Droplets,
+  LayoutGrid,
+  Mountain,
+  Square,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  Move,
 } from 'lucide-react';
 import { getBengaliSurahTitle, getBengaliReciterName } from '../../../shared/surah-localization';
 import { isSalatJammatManifest, ColorGradePresetId } from '../../../shared/types';
@@ -184,28 +195,65 @@ const PresetMiniPreview: React.FC<{ preset: ThumbnailPresetOption }> = ({ preset
           </div>
         )}
 
-        {/* Centerpiece Composition */}
-        {preset.layoutMode === 'centerpiece' && (
-          <div className="flex flex-col items-center justify-center gap-1 px-3 z-10">
-            <div
-              className="w-7 h-7 rounded-full flex items-center justify-center"
-              style={{ border: `1.5px solid ${accent}`, background: 'rgba(10,15,26,0.75)' }}
-            >
-              <div className="w-3.5 h-1.5 rounded-full" style={{ backgroundColor: accent }} />
-            </div>
+        {/* Centerpiece / Scenic / Glass-Card / Spotlight Compositions */}
+        {(preset.layoutMode === 'centerpiece' ||
+          preset.layoutMode === 'scenic-hero' ||
+          preset.layoutMode === 'glass-hero-card' ||
+          preset.layoutMode === 'spotlight-aurora') && (
+          <div
+            className={`flex flex-col items-center justify-center gap-1 px-3 z-10 ${
+              preset.layoutMode === 'glass-hero-card' || preset.glassHeroFrame
+                ? 'mx-3 py-2 rounded-lg border border-white/25 bg-white/10 backdrop-blur-sm'
+                : ''
+            }`}
+          >
+            {preset.layoutMode === 'centerpiece' && (
+              <div
+                className="w-7 h-7 rounded-full flex items-center justify-center"
+                style={{ border: `1.5px solid ${accent}`, background: 'rgba(10,15,26,0.75)' }}
+              >
+                <div className="w-3.5 h-1.5 rounded-full" style={{ backgroundColor: accent }} />
+              </div>
+            )}
+            {preset.layoutMode === 'scenic-hero' && (
+              <div className="w-8 h-1.5 rounded-full opacity-90" style={{ backgroundColor: '#FFFFFF' }} />
+            )}
             <div className="w-20 h-2 rounded-full" style={{ backgroundColor: titleColor }} />
-            <div className="w-12 h-1 rounded-full bg-white/55" />
+            <div className="w-12 h-1 rounded-full bg-white/60" />
             {preset.showAyahQuote && (
               <div
                 className="mt-0.5 w-24 h-2.5 rounded-sm border"
                 style={{ backgroundColor: 'rgba(18,13,6,0.85)', borderColor: `${accent}88` }}
               />
             )}
+            {preset.channelLogoPosition === 'bottom-center' && (
+              <div className="mt-1 w-10 h-1 rounded-full bg-white/45" />
+            )}
           </div>
         )}
 
-        {/* Typography Stack (Reciter / Split / Cinematic) */}
-        {preset.layoutMode !== 'centerpiece' && (
+        {/* Bento Grid Preview */}
+        {preset.layoutMode === 'bento-grid-hero' && (
+          <div className="absolute inset-1.5 grid grid-cols-3 gap-1 z-10 pointer-events-none">
+            <div className="col-span-2 rounded border border-white/20 bg-white/10 p-1.5 flex flex-col justify-center gap-1">
+              <div className="w-14 h-2 rounded-full" style={{ backgroundColor: titleColor }} />
+              <div className="w-10 h-1 rounded-full" style={{ backgroundColor: accent }} />
+            </div>
+            <div className="flex flex-col gap-1">
+              <div className="flex-1 rounded border border-white/20 bg-white/10 flex items-center justify-center">
+                <div className="w-4 h-4 rounded-full bg-white/30" />
+              </div>
+              <div className="flex-1 rounded border border-white/20 bg-white/10" />
+            </div>
+          </div>
+        )}
+
+        {/* Typography Stack (Reciter / Split / Cinematic / Split-Glass) */}
+        {preset.layoutMode !== 'centerpiece' &&
+          preset.layoutMode !== 'scenic-hero' &&
+          preset.layoutMode !== 'glass-hero-card' &&
+          preset.layoutMode !== 'spotlight-aurora' &&
+          preset.layoutMode !== 'bento-grid-hero' && (
           <div
             className={`relative z-10 flex flex-col gap-1 ${
               isShorts
@@ -418,7 +466,7 @@ export const ThumbnailTab: React.FC = () => {
           </span>
         </div>
 
-        {/* Quick Actions: Capture Video Frame & Sync Video Style */}
+        {/* Quick Actions: Capture Video Frame & Sync All from Video */}
         <div className="grid grid-cols-2 gap-1.5 mt-2">
           <button
             type="button"
@@ -437,13 +485,36 @@ export const ThumbnailTab: React.FC = () => {
 
           <button
             type="button"
-            onClick={syncThumbnailFromVideo}
+            onClick={() => syncThumbnailFromVideo('all')}
             className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 font-semibold text-[11px] shadow-sm transition active:scale-[0.98]"
-            title="Sync color grade, blur, film grain, lattice, border & logo from your video settings"
+            title="Sync Surah, custom reciter names, portrait, aspect ratio, color grade, blur, border & logo from Video Editor"
           >
-            <Wand2 className="w-3.5 h-3.5 text-amber-400" />
-            <span className="truncate">Sync Video Look</span>
+            <RefreshCw className="w-3.5 h-3.5 text-amber-400" />
+            <span className="truncate">Sync All from Video</span>
           </button>
+        </div>
+
+        {/* Live Video Sync Status & Auto-Sync Toggle */}
+        <div className="mt-2 pt-2 border-t border-amber-500/20 flex items-center justify-between gap-2 text-[10px]">
+          <div className="min-w-0 text-gray-300 truncate">
+            <span className="text-amber-300 font-semibold">Video:</span>{' '}
+            <span>S{config.surahNumber}</span> •{' '}
+            <span className="text-white font-medium">
+              {resolveActiveReciterInfo(config, reciters)?.name || 'Reciter'}
+            </span>
+          </div>
+          <label
+            className="flex items-center gap-1.5 cursor-pointer flex-shrink-0 text-gray-300 hover:text-white"
+            title="Automatically sync thumbnail when Surah or Custom Reciter Name changes in Video Editor"
+          >
+            <input
+              type="checkbox"
+              checked={thumbnailConfig.autoSyncWithVideo !== false}
+              onChange={(e) => updateThumbnailConfig({ autoSyncWithVideo: e.target.checked })}
+              className="w-3.5 h-3.5 accent-amber-500 rounded cursor-pointer"
+            />
+            <span className="font-semibold text-[10px]">Auto-Sync</span>
+          </label>
         </div>
       </div>
 
@@ -491,14 +562,14 @@ export const ThumbnailTab: React.FC = () => {
       {/* Sub-Section Navigation Pills (4x2 Grid) */}
       <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-gray-950 border border-gray-800 text-[10px] font-medium">
         {[
-          { id: 'presets', label: 'Presets', icon: Star },
-          { id: 'layers', label: 'Layers', icon: Layers },
-          { id: 'reciter', label: 'Reciter', icon: UserCheck },
-          { id: 'scripture', label: 'Title & Font', icon: Type },
-          { id: 'background', label: 'Grade & BG', icon: ImageIcon },
-          { id: 'layout', label: 'Layouts', icon: Columns },
-          { id: 'hook', label: 'Hooks', icon: Sliders },
-          { id: 'badges', label: 'Badges/Art', icon: Award },
+          { id: 'presets', label: 'Templates', title: '1-click full thumbnail designs & saved looks', icon: Star },
+          { id: 'reciter', label: 'Reciter', title: 'Edit Reciter Name, Subtitle & Portrait Photo', icon: UserCheck },
+          { id: 'scripture', label: 'Title & Text', title: 'Edit Surah Title, Subtitle, Font & 3D Gold Style', icon: Type },
+          { id: 'hook', label: 'Banner', title: 'Optional reflection banner & subtitle card', icon: Sliders },
+          { id: 'background', label: 'Backdrop', title: 'Background photo, procedural scene & color grade', icon: ImageIcon },
+          { id: 'layout', label: 'Layout', title: 'Hero arrangement & Glass Blur effects', icon: LayoutGrid },
+          { id: 'badges', label: 'Decor', title: 'Status chips, Arch frames & light overlays', icon: Award },
+          { id: 'layers', label: 'Layers', title: 'Drag/arrange layers & add custom text or images', icon: Layers },
         ].map((item) => {
           const Icon = item.icon;
           const isActive = activeSection === item.id;
@@ -507,6 +578,7 @@ export const ThumbnailTab: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => setActiveSection(item.id as typeof activeSection)}
+              title={item.title}
               className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-lg transition ${
                 isActive
                   ? 'bg-amber-500 text-black font-bold shadow-sm'
@@ -812,11 +884,10 @@ export const ThumbnailTab: React.FC = () => {
                         onChange={(e) => updateThumbnailCustomLayer(custom.id, { text: e.target.value })}
                         className="w-full bg-gray-900 border border-gray-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
                       />
-                      <div className="grid grid-cols-2 gap-1.5">
                         <select
                           value={custom.fontFamily || 'Hind Siliguri'}
                           onChange={(e) => updateThumbnailCustomLayer(custom.id, { fontFamily: e.target.value })}
-                          className="bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-[11px] text-white"
+                          className="w-full bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-[11px] text-white"
                         >
                           {THUMBNAIL_FONT_OPTIONS.map((f) => (
                             <option key={f.id} value={f.id}>
@@ -824,19 +895,30 @@ export const ThumbnailTab: React.FC = () => {
                             </option>
                           ))}
                         </select>
-                        <select
-                          value={custom.materialFinish || 'liquid-gold'}
-                          onChange={(e) =>
-                            updateThumbnailCustomLayer(custom.id, { materialFinish: e.target.value as TextMaterialFinish })
+                      <div className="pt-1 border-t border-gray-800/80">
+                        <TextStyleStudioPanel
+                          compact
+                          sampleText={custom.text?.slice(0, 6) || 'সূরা'}
+                          value={
+                            custom.textStyle ||
+                            resolveLegacyFinishToTextStyle(
+                              custom.materialFinish || 'custom',
+                              custom.color || '#FFFFFF'
+                            )
                           }
-                          className="bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-[11px] text-white"
-                        >
-                          {TEXT_MATERIAL_FINISH_OPTIONS.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(nextStyle: TextStyleConfig) =>
+                            updateThumbnailCustomLayer(custom.id, {
+                              textStyle: nextStyle,
+                              materialFinish:
+                                nextStyle.fillMode === 'solid'
+                                  ? 'custom'
+                                  : nextStyle.metallicKind === 'emerald-foil'
+                                  ? 'emerald-jade'
+                                  : 'liquid-gold',
+                              color: nextStyle.solidColor || custom.color,
+                            })
+                          }
+                        />
                       </div>
                       <div className="flex items-center justify-between text-[11px]">
                         <label className="flex items-center gap-1.5 cursor-pointer">
@@ -848,14 +930,6 @@ export const ThumbnailTab: React.FC = () => {
                           />
                           <span>Backdrop Pill</span>
                         </label>
-                        {custom.materialFinish === 'custom' && (
-                          <input
-                            type="color"
-                            value={custom.color || '#FFFFFF'}
-                            onChange={(e) => updateThumbnailCustomLayer(custom.id, { color: e.target.value })}
-                            className="w-7 h-6 bg-transparent cursor-pointer"
-                          />
-                        )}
                       </div>
                     </div>
                   )}
@@ -1009,19 +1083,19 @@ export const ThumbnailTab: React.FC = () => {
                       Set your channel logo in the Branding tab to display it here.
                     </p>
                   )}
-                  <div className="grid grid-cols-3 gap-1 text-[10px]">
-                    {(['top-left', 'top-right', 'bottom-left'] as const).map((pos) => (
+                  <div className="grid grid-cols-4 gap-1 text-[10px]">
+                    {(['top-left', 'top-right', 'bottom-left', 'bottom-center'] as const).map((pos) => (
                       <button
                         key={pos}
                         type="button"
                         onClick={() => updateThumbnailConfig({ channelLogoPosition: pos })}
-                        className={`py-1 rounded border font-semibold ${
+                        className={`py-1 rounded border font-semibold truncate px-1 ${
                           (thumbnailConfig.channelLogoPosition || 'top-left') === pos
                             ? 'bg-amber-500 text-black border-amber-400'
                             : 'bg-gray-900 border-gray-800 text-gray-300'
                         }`}
                       >
-                        {pos}
+                        {pos === 'bottom-center' ? 'bottom' : pos}
                       </button>
                     ))}
                   </div>
@@ -1042,6 +1116,212 @@ export const ThumbnailTab: React.FC = () => {
                       onChange={(e) => updateThumbnailConfig({ channelLogoShowHandle: e.target.checked })}
                       className="accent-amber-500"
                     />
+                  </div>
+                </div>
+              );
+            }
+
+            if (
+              ['title-block', 'calligraphy', 'badge', 'hook-card', 'reciter-portrait', 'ayah-quote', 'channel-logo'].includes(
+                selectedThumbnailLayerId
+              )
+            ) {
+              const t = thumbnailConfig.layerTransforms?.[selectedThumbnailLayerId] || {
+                offsetX: 0,
+                offsetY: 0,
+                scale: 1,
+              };
+              const labelMap: Record<string, string> = {
+                'title-block': 'Surah Title & Reciter Block',
+                calligraphy: 'Arabic Surah Calligraphy',
+                badge: 'Status Eyebrow Badge',
+                'hook-card': 'Hook / Subtitle Banner',
+                'reciter-portrait': 'Reciter Portrait',
+                'ayah-quote': 'Featured Ayah Quote',
+                'channel-logo': 'Channel Logo & Dock',
+              };
+              const updateBuiltinTransform = (patch: Partial<typeof t>) => {
+                updateThumbnailConfig({
+                  layerTransforms: {
+                    ...(thumbnailConfig.layerTransforms || {}),
+                    [selectedThumbnailLayerId]: { ...t, ...patch },
+                  },
+                });
+              };
+              const calligNum = Math.max(
+                1,
+                Math.min(114, thumbnailConfig.surahCalligraphySurahNumber || config.surahNumber)
+              );
+
+              return (
+                <div className="space-y-2.5">
+                  {/* Universal Transform Sliders for Any Built-In Component */}
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-amber-300 flex items-center gap-1.5 truncate">
+                        <Move className="w-3.5 h-3.5 flex-shrink-0" />
+                        <span className="truncate">{labelMap[selectedThumbnailLayerId] || selectedThumbnailLayerId}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateBuiltinTransform({ offsetX: 0, offsetY: 0, scale: 1 })}
+                        className="text-[10px] text-amber-300 hover:underline flex-shrink-0"
+                      >
+                        Reset
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-[10px]">
+                      <div>
+                        <span className="text-gray-400 block">X ({t.offsetX}px)</span>
+                        <input
+                          type="range"
+                          min={-300}
+                          max={300}
+                          step={4}
+                          value={t.offsetX}
+                          onChange={(e) => updateBuiltinTransform({ offsetX: parseInt(e.target.value, 10) })}
+                          className="w-full accent-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block">Y ({t.offsetY}px)</span>
+                        <input
+                          type="range"
+                          min={-250}
+                          max={250}
+                          step={4}
+                          value={t.offsetY}
+                          onChange={(e) => updateBuiltinTransform({ offsetY: parseInt(e.target.value, 10) })}
+                          className="w-full accent-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block">Scale ({Math.round((t.scale ?? 1) * 100)}%)</span>
+                        <input
+                          type="range"
+                          min={0.45}
+                          max={2.2}
+                          step={0.05}
+                          value={t.scale ?? 1}
+                          onChange={(e) => updateBuiltinTransform({ scale: parseFloat(e.target.value) })}
+                          className="w-full accent-amber-500"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Layer-specific quick actions */}
+                    {selectedThumbnailLayerId === 'calligraphy' && (
+                      <div className="pt-2 border-t border-amber-500/20 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] text-gray-200 font-semibold">Calligraphy Surah (1–114)</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateThumbnailConfig({
+                                surahCalligraphyMode: 'ligature',
+                                surahCalligraphySurahNumber: undefined,
+                              })
+                            }
+                            className="text-[10px] text-amber-300 hover:underline"
+                          >
+                            Match Video (S{config.surahNumber})
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateThumbnailConfig({
+                                surahCalligraphyMode: 'ligature',
+                                surahCalligraphySurahNumber: calligNum <= 1 ? 114 : calligNum - 1,
+                              })
+                            }
+                            className="p-1.5 rounded bg-gray-900 border border-gray-800 text-gray-300 hover:text-white"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <select
+                            value={calligNum}
+                            onChange={(e) =>
+                              updateThumbnailConfig({
+                                surahCalligraphyMode: 'ligature',
+                                surahCalligraphySurahNumber: Number(e.target.value),
+                              })
+                            }
+                            className="flex-1 min-w-0 bg-gray-900 border border-gray-800 rounded px-2 py-1 text-[11px] text-white"
+                          >
+                            {SURAHS_LIST.map((s) => (
+                              <option key={s.number} value={s.number}>
+                                {s.number}. {s.nameTransliterated} ({s.nameArabic})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateThumbnailConfig({
+                                surahCalligraphyMode: 'ligature',
+                                surahCalligraphySurahNumber: calligNum >= 114 ? 1 : calligNum + 1,
+                              })
+                            }
+                            className="p-1.5 rounded bg-gray-900 border border-gray-800 text-gray-300 hover:text-white"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {selectedThumbnailLayerId === 'title-block' && (
+                      <div className="pt-2 border-t border-amber-500/20 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-gray-300">
+                          Title Size ({(thumbnailConfig.titleFontSizeMultiplier || 1).toFixed(2)}x)
+                        </span>
+                        <input
+                          type="range"
+                          min={0.65}
+                          max={1.5}
+                          step={0.05}
+                          value={thumbnailConfig.titleFontSizeMultiplier ?? 1.0}
+                          onChange={(e) =>
+                            updateThumbnailConfig({ titleFontSizeMultiplier: parseFloat(e.target.value) })
+                          }
+                          className="w-32 accent-amber-500"
+                        />
+                      </div>
+                    )}
+
+                    {selectedThumbnailLayerId === 'badge' && (
+                      <div className="pt-2 border-t border-amber-500/20 space-y-1.5">
+                        <input
+                          type="text"
+                          value={thumbnailConfig.badgeCustomText ?? ''}
+                          onChange={(e) => updateThumbnailConfig({ badgeCustomText: e.target.value })}
+                          placeholder="Custom badge text..."
+                          className="w-full bg-gray-900 border border-gray-800 rounded px-2 py-1 text-[11px] text-white"
+                        />
+                      </div>
+                    )}
+
+                    {selectedThumbnailLayerId === 'hook-card' && (
+                      <div className="pt-2 border-t border-amber-500/20 space-y-1.5">
+                        <input
+                          type="text"
+                          value={thumbnailConfig.hookTitleText ?? ''}
+                          onChange={(e) => updateThumbnailConfig({ hookTitleText: e.target.value })}
+                          placeholder="Hook title..."
+                          className="w-full bg-gray-900 border border-gray-800 rounded px-2 py-1 text-[11px] text-white"
+                        />
+                        <input
+                          type="text"
+                          value={thumbnailConfig.hookTitleSubtitle ?? ''}
+                          onChange={(e) => updateThumbnailConfig({ hookTitleSubtitle: e.target.value })}
+                          placeholder="Hook subtitle..."
+                          className="w-full bg-gray-900 border border-gray-800 rounded px-2 py-1 text-[11px] text-white"
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -1263,9 +1543,173 @@ export const ThumbnailTab: React.FC = () => {
       {/* ========================================================= */}
       {/* 2. RECITER PORTRAIT (YOUTUBE REFERENCE STANDARD)          */}
       {/* ========================================================= */}
-      {activeSection === 'reciter' && (
+      {activeSection === 'reciter' && (() => {
+        const langMode = thumbnailConfig.titleLanguageMode || 'bengali';
+        const activeReciter = resolveActiveReciterInfo(config, reciters);
+        const autoReciterBn = getResolvedReciterDisplayName(activeReciter, 'bn');
+        const autoReciterAr = getResolvedReciterDisplayName(activeReciter, 'ar');
+        const autoReciterEn = activeReciter?.name || 'Mishari Rashid Alafasy';
+
+        const activeReciterFieldValue =
+          langMode === 'bengali'
+            ? thumbnailConfig.bengaliReciterNameText ?? autoReciterBn
+            : langMode === 'arabic'
+            ? thumbnailConfig.arabicReciterNameText ?? autoReciterAr
+            : thumbnailConfig.reciterNameText ?? autoReciterEn;
+
+        const handleActiveReciterNameChange = (val: string) => {
+          if (langMode === 'bengali') {
+            updateThumbnailConfig({ bengaliReciterNameText: val });
+          } else if (langMode === 'arabic') {
+            updateThumbnailConfig({ arabicReciterNameText: val });
+          } else {
+            updateThumbnailConfig({ reciterNameText: val || undefined });
+          }
+        };
+
+        return (
         <div className="space-y-4">
-          {/* Main Toggle & Source Picker */}
+          {/* 1. Reciter Name & Subtitle Editor (Always visible, works in every language mode) */}
+          <div className="p-3.5 rounded-xl bg-gradient-to-br from-amber-500/10 via-gray-950/90 to-gray-950 border border-amber-500/35 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-xs font-bold text-white block">
+                  Reciter Name & Subtitle (রিসাইটারের নাম ও সাবটাইটেল)
+                </span>
+                <span className="text-[10px] text-gray-400">
+                  Directly edits the reciter text shown on your thumbnail
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateThumbnailConfig({
+                      reciterNameText: undefined,
+                      reciterStyleText: undefined,
+                      bengaliReciterNameText: undefined,
+                      arabicReciterNameText: undefined,
+                    })
+                  }
+                  className="text-[10px] text-amber-400 hover:text-amber-300 flex items-center gap-1 font-mono transition"
+                  title="Reset reciter name & subtitle back to Video Editor"
+                >
+                  <RotateCcw className="w-2.5 h-2.5" />
+                  <span>Auto</span>
+                </button>
+                <input
+                  type="checkbox"
+                  checked={thumbnailConfig.showReciterBadge !== false}
+                  onChange={(e) => updateThumbnailConfig({ showReciterBadge: e.target.checked })}
+                  className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                  title="Show/Hide reciter credit on thumbnail"
+                />
+              </div>
+            </div>
+
+            {thumbnailConfig.showReciterBadge !== false && (
+              <div className="space-y-2.5 pt-2 border-t border-gray-850">
+                <div className="space-y-1">
+                  <label className="text-[11px] text-gray-300 font-medium flex items-center justify-between">
+                    <span>
+                      Reciter Name ({langMode === 'bengali' ? 'বাংলা' : langMode === 'arabic' ? 'العربية' : 'English'})
+                    </span>
+                  </label>
+                  <input
+                    dir={langMode === 'arabic' ? 'rtl' : 'ltr'}
+                    type="text"
+                    value={activeReciterFieldValue}
+                    onChange={(e) => handleActiveReciterNameChange(e.target.value)}
+                    placeholder={langMode === 'bengali' ? 'যেমন: রাদ মুহাম্মদ আল কুরদি' : 'Reciter display name...'}
+                    className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-white font-medium focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                  />
+                </div>
+
+                {langMode === 'bilingual' && (
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-gray-300 font-medium block">
+                      Reciter Name (বাংলা — Bilingual Second Part)
+                    </label>
+                    <input
+                      type="text"
+                      value={thumbnailConfig.bengaliReciterNameText ?? autoReciterBn}
+                      onChange={(e) => updateThumbnailConfig({ bengaliReciterNameText: e.target.value })}
+                      placeholder="বাংলা নাম..."
+                      className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] text-gray-300 font-medium">
+                      Reciter Subtitle / Style (সাবটাইটেল)
+                    </label>
+                    <label className="flex items-center gap-1.5 text-[10px] text-gray-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={thumbnailConfig.showReciterStyle !== false}
+                        onChange={(e) => updateThumbnailConfig({ showReciterStyle: e.target.checked })}
+                        className="accent-amber-500"
+                      />
+                      <span>Show</span>
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    value={thumbnailConfig.reciterStyleText ?? ''}
+                    onChange={(e) =>
+                      updateThumbnailConfig({ reciterStyleText: e.target.value || undefined })
+                    }
+                    placeholder="e.g. Murattal / হৃদয় জুড়ানো তিলাওয়াত / Imam & Qari"
+                    className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 items-center pt-1 text-[11px]">
+                  <label className="flex items-center justify-between bg-gray-900/70 px-2 py-1.5 rounded-lg border border-gray-800 cursor-pointer">
+                    <span className="text-gray-300">Mic 🎤</span>
+                    <input
+                      type="checkbox"
+                      checked={thumbnailConfig.showMicIcon !== false}
+                      onChange={(e) => updateThumbnailConfig({ showMicIcon: e.target.checked })}
+                      className="accent-amber-500"
+                    />
+                  </label>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-gray-400">
+                      <span>Size</span>
+                      <span className="font-mono text-amber-400">
+                        {Math.round((thumbnailConfig.reciterFontSizeScale ?? 1.0) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.7}
+                      max={1.45}
+                      step={0.05}
+                      value={thumbnailConfig.reciterFontSizeScale ?? 1.0}
+                      onChange={(e) =>
+                        updateThumbnailConfig({ reciterFontSizeScale: parseFloat(e.target.value) })
+                      }
+                      className="w-full accent-amber-500"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between bg-gray-900/70 px-2 py-1 rounded-lg border border-gray-800">
+                    <span className="text-[10px] text-gray-400">Color</span>
+                    <input
+                      type="color"
+                      value={thumbnailConfig.reciterTextColor || '#F8FAFC'}
+                      onChange={(e) => updateThumbnailConfig({ reciterTextColor: e.target.value })}
+                      className="w-7 h-5 rounded border border-gray-700 bg-transparent cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2. Main Toggle & Portrait Source Picker */}
           <div className="p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 space-y-3">
             <div className="flex items-center justify-between">
               <div>
@@ -1780,22 +2224,222 @@ export const ThumbnailTab: React.FC = () => {
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* ========================================================= */}
-      {/* 3. LAYOUT ARCHETYPES                                      */}
+      {/* 3. HERO ARCHETYPES & GLASS BLUR STUDIO                    */}
       {/* ========================================================= */}
       {activeSection === 'layout' && (
         <div className="space-y-4">
+          {/* Glass Blur Effects Studio */}
+          <div className="p-3.5 rounded-xl bg-gray-950/90 border border-gray-800 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Droplets className="w-3.5 h-3.5 text-sky-400" />
+                <span>Glass Blur Effects Studio</span>
+              </span>
+              <span className="text-[10px] font-mono text-sky-300">
+                Backdrop Blur
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {GLASS_EFFECT_OPTIONS.map((glass) => {
+                const isSelected = (thumbnailConfig.glassStyle || 'deep-glass') === glass.id;
+                return (
+                  <button
+                    key={glass.id}
+                    type="button"
+                    onClick={() =>
+                      updateThumbnailConfig({
+                        glassStyle: glass.id as GlassEffectStyle,
+                        glassBlur: glass.defaultBlur,
+                        glassOpacity: glass.defaultOpacity,
+                        glassBorderOpacity: glass.defaultBorderOpacity,
+                        glassGrainIntensity: glass.defaultGrain,
+                      })
+                    }
+                    title={glass.description}
+                    className={`p-2 rounded-xl border text-left transition flex items-center gap-2 ${
+                      isSelected
+                        ? 'bg-sky-500/15 border-sky-400 text-white ring-1 ring-sky-400/30'
+                        : 'bg-gray-900/80 border-gray-800 text-gray-300 hover:border-gray-700'
+                    }`}
+                  >
+                    <span
+                      className="w-6 h-6 rounded-lg flex-shrink-0 border border-white/25 shadow-inner"
+                      style={{ background: glass.swatchGradient }}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold truncate">{glass.label}</div>
+                      <div className="text-[9px] text-gray-400 truncate">{glass.subtitle}</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {(thumbnailConfig.glassStyle || 'deep-glass') !== 'none' && (
+              <div className="space-y-2.5 pt-2 border-t border-gray-800/80 text-[11px]">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <div className="flex justify-between text-gray-400 mb-0.5">
+                      <span>Blur Radius</span>
+                      <span className="font-mono text-sky-300">{thumbnailConfig.glassBlur ?? 22}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={40}
+                      step={1}
+                      value={thumbnailConfig.glassBlur ?? 22}
+                      onChange={(e) => updateThumbnailConfig({ glassBlur: parseInt(e.target.value, 10) })}
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-gray-400 mb-0.5">
+                      <span>Glass Opacity</span>
+                      <span className="font-mono text-sky-300">
+                        {Math.round((thumbnailConfig.glassOpacity ?? 0.42) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={0.85}
+                      step={0.02}
+                      value={thumbnailConfig.glassOpacity ?? 0.42}
+                      onChange={(e) => updateThumbnailConfig({ glassOpacity: parseFloat(e.target.value) })}
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-gray-400 mb-0.5">
+                      <span>Rim Specular</span>
+                      <span className="font-mono text-sky-300">
+                        {Math.round((thumbnailConfig.glassBorderOpacity ?? 0.55) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={thumbnailConfig.glassBorderOpacity ?? 0.55}
+                      onChange={(e) => updateThumbnailConfig({ glassBorderOpacity: parseFloat(e.target.value) })}
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-gray-400 mb-0.5">
+                      <span>Corner Radius</span>
+                      <span className="font-mono text-sky-300">{thumbnailConfig.glassCornerRadius ?? 20}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={6}
+                      max={38}
+                      step={2}
+                      value={thumbnailConfig.glassCornerRadius ?? 20}
+                      onChange={(e) => updateThumbnailConfig({ glassCornerRadius: parseInt(e.target.value, 10) })}
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {(thumbnailConfig.glassStyle === 'grainy-glass' ||
+                  (thumbnailConfig.glassGrainIntensity ?? 0) > 0.1) && (
+                  <div>
+                    <div className="flex justify-between text-gray-400 mb-0.5">
+                      <span>Frosted Grain Texture</span>
+                      <span className="font-mono text-sky-300">
+                        {Math.round((thumbnailConfig.glassGrainIntensity ?? 0.35) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={thumbnailConfig.glassGrainIntensity ?? 0.35}
+                      onChange={(e) => updateThumbnailConfig({ glassGrainIntensity: parseFloat(e.target.value) })}
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(thumbnailConfig.glassHeroFrame)}
+                      onChange={(e) => updateThumbnailConfig({ glassHeroFrame: e.target.checked })}
+                      className="w-3.5 h-3.5 accent-sky-400 rounded cursor-pointer"
+                    />
+                    <span>Wrap Center Hero in Glass Panel</span>
+                  </label>
+
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-gray-400">Tint</span>
+                    <input
+                      type="color"
+                      value={thumbnailConfig.glassTintColor || thumbnailConfig.accentThemeColor || '#F59E0B'}
+                      onChange={(e) => updateThumbnailConfig({ glassTintColor: e.target.value })}
+                      className="w-7 h-5 rounded border border-gray-700 bg-transparent cursor-pointer"
+                      title="Tinted Glass Color"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-gray-200">
-              Modern Thumbnail Layout Archetype
+              Web & Scenic Hero Layout Archetype
             </label>
-            <span className="text-[10px] text-gray-400">Structure</span>
+            <span className="text-[10px] text-gray-400">10 Hero Styles</span>
           </div>
 
           <div className="grid grid-cols-1 gap-2.5">
             {[
+              {
+                id: 'scenic-hero' as ThumbnailLayoutMode,
+                name: 'Scenic Nature Hero',
+                badge: 'SCENIC HERO',
+                desc: 'Lush waterfall/nature backdrop with Arabic calligraphy crest, massive condensed display title, wide-tracked subtitle, and centered bottom channel dock.',
+                icon: Mountain,
+              },
+              {
+                id: 'glass-hero-card' as ThumbnailLayoutMode,
+                name: 'Floating Glass Hero Card',
+                badge: 'LIQUID GLASS HERO',
+                desc: 'Modern SaaS / Apple-inspired floating glassmorphic hero container over rich ambient light orbs with crisp typography and dividers.',
+                icon: Square,
+              },
+              {
+                id: 'bento-grid-hero' as ThumbnailLayoutMode,
+                name: 'Bento Grid Hero',
+                badge: 'BENTO GRID',
+                desc: 'Linear/Vercel modular Bento Grid combining a main glass hero tile with stacked Reciter Portrait / Medallion and Ayah Quote glass tiles.',
+                icon: LayoutGrid,
+              },
+              {
+                id: 'split-glass-hero' as ThumbnailLayoutMode,
+                name: 'Asymmetric Split Glass',
+                badge: 'WEB SPLIT HERO',
+                desc: 'Architectural frosted glass sidebar panel on one side paired with an open reciter portrait or scenic backdrop showcase.',
+                icon: Columns,
+              },
+              {
+                id: 'spotlight-aurora' as ThumbnailLayoutMode,
+                name: 'Aurora Spotlight Hero',
+                badge: 'AURORA HERO',
+                desc: 'Raycast/Vercel dark spotlight beam illuminating monumental centered typography with a floating glassmorphic attribution dock.',
+                icon: Sparkles,
+              },
               {
                 id: 'reciter-focus' as ThumbnailLayoutMode,
                 name: 'Reciter Portrait & Liquid Gold',
@@ -1807,7 +2451,7 @@ export const ThumbnailTab: React.FC = () => {
                 id: 'split-screen' as ThumbnailLayoutMode,
                 name: 'Split-Screen Masterclass',
                 badge: 'CALLIGRAPHY SPLIT',
-                desc: 'Left side features a grand glowing calligraphy medallion; right side features stacked typography with frosted glass badges.',
+                desc: 'Left side features a grand glowing glass calligraphy medallion; right side features stacked typography with glass badges.',
                 icon: Columns,
               },
               {
@@ -1821,14 +2465,14 @@ export const ThumbnailTab: React.FC = () => {
                 id: 'cinematic-hero' as ThumbnailLayoutMode,
                 name: 'Cinematic Widescreen',
                 badge: 'EDITORIAL LUXURY',
-                desc: 'Deep atmospheric lower band with wide letter-spacing, delicate 1px gold hairline divider, and minimalist typography.',
+                desc: 'Deep atmospheric stage with wide letter-spacing, delicate gold hairline divider, and minimalist editorial typography.',
                 icon: Compass,
               },
               {
                 id: 'high-impact-focus' as ThumbnailLayoutMode,
                 name: 'Mobile Editorial Contrast',
                 badge: 'MOBILE CLARITY',
-                desc: 'Left vertical gold pillar, oversized auto-fit title fonts, and high-contrast banners tuned for 5-inch smartphone screens.',
+                desc: 'Left vertical gold pillar, oversized auto-fit title fonts, and glass hook banners tuned for 5-inch smartphone screens.',
                 icon: Zap,
               },
             ].map((layout) => {
@@ -2041,7 +2685,7 @@ export const ThumbnailTab: React.FC = () => {
               </span>
               <button
                 type="button"
-                onClick={syncThumbnailFromVideo}
+                onClick={() => syncThumbnailFromVideo('look')}
                 className="text-[10px] text-amber-400 hover:underline flex items-center gap-1"
               >
                 <Wand2 className="w-2.5 h-2.5" />
@@ -2149,23 +2793,42 @@ export const ThumbnailTab: React.FC = () => {
       )}
 
       {/* ========================================================= */}
-      {/* 4. SCRIPTURE & CALLIGRAPHY                                */}
+      {/* 4. TITLE, TEXT & CALLIGRAPHY                              */}
       {/* ========================================================= */}
-      {activeSection === 'scripture' && (
+      {activeSection === 'scripture' && (() => {
+        const langMode = thumbnailConfig.titleLanguageMode || 'bengali';
+        const activeReciter = resolveActiveReciterInfo(config, reciters);
+        const autoReciterBn = getResolvedReciterDisplayName(activeReciter, 'bn');
+        const autoReciterAr = getResolvedReciterDisplayName(activeReciter, 'ar');
+        const autoReciterEn = activeReciter?.name || 'Mishari Rashid Alafasy';
+
+        const autoSurahBn =
+          isSalat && salatMeta
+            ? salatMeta.combinedSurahsBn
+            : getBengaliSurahTitle(config.surahNumber, thumbnailConfig.bengaliSurahPrefix ?? 'সূরা: ');
+        const autoSurahAr =
+          isSalat && salatMeta ? salatMeta.combinedSurahsAr : `سُورَةُ ${surahMeta?.nameArabic || ''}`;
+        const autoSurahEn =
+          isSalat && salatMeta
+            ? salatMeta.combinedSurahsEn
+            : `SURAH ${surahMeta?.nameTransliterated?.toUpperCase() || config.surahNumber}`;
+
+        return (
         <div className="space-y-4">
           {/* Title Language & Style Mode Segmented Picker */}
           <div className="p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 space-y-2.5">
             <label className="text-xs font-semibold text-gray-200 block">
-              Title Language & Typography Archetype
+              1. Title Language & Display Mode
             </label>
             <div className="grid grid-cols-2 gap-1.5">
               {[
                 { id: 'bengali', label: 'বাংলা (Bengali)', desc: 'Classic Bengali Title' },
+                { id: 'bilingual', label: 'বাংলা + English', desc: 'Dual Hero Stacked' },
                 { id: 'arabic', label: 'العربية (Arabic)', desc: 'RTL Uthmani Title' },
                 { id: 'calligraphy-english', label: 'Calligraphy + EN', desc: 'Arabic Crest + English' },
                 { id: 'english', label: 'English Only', desc: 'Clean Editorial' },
               ].map((m) => {
-                const isSelected = (thumbnailConfig.titleLanguageMode || 'bengali') === m.id;
+                const isSelected = langMode === m.id;
                 return (
                   <button
                     key={m.id}
@@ -2189,34 +2852,273 @@ export const ThumbnailTab: React.FC = () => {
             </div>
           </div>
 
-          {/* Bundled Font & Material Finish Controls */}
-          <div className="p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 space-y-3">
-            <span className="text-xs font-semibold text-white block">Material Finish & Font Family</span>
-            <div className="flex flex-wrap gap-1.5">
-              {TEXT_MATERIAL_FINISH_OPTIONS.map((mat) => {
-                const isSel = (thumbnailConfig.titleMaterialFinish || 'liquid-gold') === mat.id;
-                return (
-                  <button
-                    key={mat.id}
-                    type="button"
-                    onClick={() =>
-                      updateThumbnailConfig({
-                        titleMaterialFinish: mat.id,
-                        titleMetallicGold: mat.id === 'liquid-gold' || mat.id === 'champagne-ivory',
-                        goldGradientText: mat.id === 'liquid-gold' || mat.id === 'champagne-ivory',
-                      })
+          {/* 2. Quick Title, Subtitle & Reciter Text Editor (Top-level, zero hunting!) */}
+          <div className="p-3.5 rounded-xl bg-gradient-to-br from-amber-500/10 via-gray-950/90 to-gray-950 border border-amber-500/40 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-xs font-bold text-white block">
+                  2. Surah Title, Subtitle & Reciter Text
+                </span>
+                <span className="text-[10px] text-amber-300/90">
+                  Edit any text shown on the thumbnail directly here
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  updateThumbnailConfig({
+                    bengaliSurahTitleText: undefined,
+                    englishSurahNameText: undefined,
+                    englishMeaningText: undefined,
+                    arabicCustomTitleText: undefined,
+                    reciterNameText: undefined,
+                    bengaliReciterNameText: undefined,
+                    arabicReciterNameText: undefined,
+                    reciterStyleText: undefined,
+                    ayahRangeBadgeText: undefined,
+                  })
+                }
+                className="text-[10px] text-amber-400 hover:text-amber-300 flex items-center gap-1 font-mono transition"
+                title="Reset all text fields back to Video Editor values"
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+                <span>Reset Auto</span>
+              </button>
+            </div>
+
+            {/* Primary Surah Title for Active Language */}
+            {(langMode === 'bengali' || langMode === 'bilingual') && (
+              <div className="space-y-1">
+                <span className="text-[11px] text-gray-300 font-medium block">
+                  সূরা টাইটেল (Bengali Title)
+                </span>
+                <input
+                  type="text"
+                  value={thumbnailConfig.bengaliSurahTitleText ?? autoSurahBn}
+                  onChange={(e) => updateThumbnailConfig({ bengaliSurahTitleText: e.target.value })}
+                  placeholder={autoSurahBn}
+                  className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-sm text-white font-medium focus:outline-none focus:border-amber-500"
+                />
+              </div>
+            )}
+
+            {langMode === 'arabic' && (
+              <div className="space-y-1">
+                <span className="text-[11px] text-gray-300 font-medium block">
+                  العنوان العربي (Arabic Surah Title)
+                </span>
+                <input
+                  dir="rtl"
+                  value={thumbnailConfig.arabicCustomTitleText ?? autoSurahAr}
+                  onChange={(e) => updateThumbnailConfig({ arabicCustomTitleText: e.target.value })}
+                  className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-sm text-white font-amiri focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            )}
+
+            {(langMode === 'english' || langMode === 'calligraphy-english' || langMode === 'bilingual') && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-gray-300 font-medium">
+                    English Surah Title
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={thumbnailConfig.showEnglishSurahName !== false}
+                    onChange={(e) => updateThumbnailConfig({ showEnglishSurahName: e.target.checked })}
+                    className="w-3.5 h-3.5 accent-amber-500 rounded cursor-pointer"
+                    title="Show/Hide English Surah Title"
+                  />
+                </div>
+                {thumbnailConfig.showEnglishSurahName !== false && (
+                  <input
+                    type="text"
+                    value={thumbnailConfig.englishSurahNameText ?? ''}
+                    onChange={(e) =>
+                      updateThumbnailConfig({ englishSurahNameText: e.target.value || undefined })
                     }
-                    className={`px-2 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1.5 transition ${
-                      isSel
-                        ? 'bg-amber-500/20 border-amber-500 text-white'
-                        : 'bg-gray-900 border-gray-800 text-gray-400 hover:text-white'
-                    }`}
-                  >
-                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: mat.swatch }} />
-                    <span>{mat.label}</span>
-                  </button>
-                );
-              })}
+                    placeholder={`Auto: ${autoSurahEn}`}
+                    className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                  />
+                )}
+              </div>
+            )}
+
+            {/* Subtitle / Meaning Line (Works in all modes) */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-gray-300 font-medium">
+                  Title Subtitle / Meaning (সাবটাইটেল)
+                </span>
+                <label className="flex items-center gap-1.5 text-[10px] text-gray-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={thumbnailConfig.showEnglishMeaning !== false}
+                    onChange={(e) => updateThumbnailConfig({ showEnglishMeaning: e.target.checked })}
+                    className="accent-amber-500"
+                  />
+                  <span>Show</span>
+                </label>
+              </div>
+              {thumbnailConfig.showEnglishMeaning !== false && (
+                <input
+                  type="text"
+                  value={thumbnailConfig.englishMeaningText ?? ''}
+                  onChange={(e) =>
+                    updateThumbnailConfig({ englishMeaningText: e.target.value || undefined })
+                  }
+                  placeholder={
+                    langMode === 'bengali'
+                      ? 'Optional subtitle (e.g. সম্পূর্ণ তিলাওয়াত • অর্থসহ)'
+                      : `Auto: "${surahMeta?.nameEnglish || ''}"`
+                  }
+                  className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                />
+              )}
+            </div>
+
+            {/* Reciter Name & Reciter Subtitle (Synced with Reciter Tab) */}
+            <div className="pt-2 border-t border-gray-800/80 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-amber-200">
+                  Reciter Name & Subtitle (রিসাইটারের নাম ও সাবটাইটেল)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={thumbnailConfig.showReciterBadge !== false}
+                  onChange={(e) => updateThumbnailConfig({ showReciterBadge: e.target.checked })}
+                  className="w-3.5 h-3.5 accent-amber-500 rounded cursor-pointer"
+                  title="Show/Hide Reciter Line"
+                />
+              </div>
+              {thumbnailConfig.showReciterBadge !== false && (
+                <div className="grid grid-cols-1 gap-1.5">
+                  <input
+                    dir={langMode === 'arabic' ? 'rtl' : 'ltr'}
+                    type="text"
+                    value={
+                      langMode === 'bengali'
+                        ? thumbnailConfig.bengaliReciterNameText ?? autoReciterBn
+                        : langMode === 'arabic'
+                        ? thumbnailConfig.arabicReciterNameText ?? autoReciterAr
+                        : thumbnailConfig.reciterNameText ?? autoReciterEn
+                    }
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (langMode === 'bengali') {
+                        updateThumbnailConfig({ bengaliReciterNameText: v });
+                      } else if (langMode === 'arabic') {
+                        updateThumbnailConfig({ arabicReciterNameText: v });
+                      } else {
+                        updateThumbnailConfig({ reciterNameText: v || undefined });
+                      }
+                    }}
+                    placeholder="Reciter Name..."
+                    className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={thumbnailConfig.reciterStyleText ?? ''}
+                      onChange={(e) =>
+                        updateThumbnailConfig({ reciterStyleText: e.target.value || undefined })
+                      }
+                      placeholder="Reciter Subtitle (e.g. Murattal / হৃদয় জুড়ানো কণ্ঠ)"
+                      className="flex-1 min-w-0 bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                    />
+                    <label className="flex items-center gap-1 text-[10px] text-gray-300 cursor-pointer flex-shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={thumbnailConfig.showReciterStyle !== false}
+                        onChange={(e) => updateThumbnailConfig({ showReciterStyle: e.target.checked })}
+                        className="accent-amber-500"
+                      />
+                      <span>Show</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Ayah Range Badge */}
+            <div className="pt-2 border-t border-gray-800/80 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-gray-300 font-medium">Verse / Ayah Range Label</span>
+                <input
+                  type="checkbox"
+                  checked={thumbnailConfig.showAyahRangeBadge !== false}
+                  onChange={(e) => updateThumbnailConfig({ showAyahRangeBadge: e.target.checked })}
+                  className="w-3.5 h-3.5 accent-amber-500 rounded cursor-pointer"
+                />
+              </div>
+              {thumbnailConfig.showAyahRangeBadge !== false && (
+                <input
+                  type="text"
+                  value={thumbnailConfig.ayahRangeBadgeText ?? ''}
+                  onChange={(e) => updateThumbnailConfig({ ayahRangeBadgeText: e.target.value })}
+                  placeholder={`Auto: Ayah ${config.fromAyah} - ${config.toAyah}`}
+                  className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                />
+              )}
+            </div>
+          </div>
+
+          {/* 3. Bundled Font, Text Style, Gradients & Metallic Reflection Controls */}
+          <div className="p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 space-y-3">
+            <TextStyleStudioPanel
+              sampleText={langMode === 'english' || langMode === 'calligraphy-english' ? 'Surah' : 'সূরা'}
+              value={
+                thumbnailConfig.titleTextStyle ||
+                resolveLegacyFinishToTextStyle(
+                  thumbnailConfig.titleMaterialFinish || 'liquid-gold',
+                  thumbnailConfig.englishSurahNameColor
+                )
+              }
+              onChange={(nextStyle: TextStyleConfig) =>
+                updateThumbnailConfig({
+                  titleTextStyle: nextStyle,
+                  titleMaterialFinish:
+                    nextStyle.fillMode === 'solid'
+                      ? 'custom'
+                      : nextStyle.metallicKind === 'emerald-foil'
+                      ? 'emerald-jade'
+                      : 'liquid-gold',
+                  englishSurahNameColor: nextStyle.solidColor || thumbnailConfig.englishSurahNameColor,
+                  titleMetallicGold: nextStyle.fillMode === 'metallic',
+                  goldGradientText: nextStyle.fillMode !== 'solid',
+                })
+              }
+            />
+
+            {/* Optional Independent Style for Calligraphy Crest */}
+            <div className="pt-2 border-t border-gray-800/80 space-y-2">
+              <label className="flex items-center justify-between text-[11px] text-gray-300 cursor-pointer">
+                <span>Separate Style for Arabic Crest</span>
+                <input
+                  type="checkbox"
+                  checked={thumbnailConfig.calligraphyInheritTitleStyle === false}
+                  onChange={(e) =>
+                    updateThumbnailConfig({
+                      calligraphyInheritTitleStyle: !e.target.checked,
+                      calligraphyTextStyle:
+                        e.target.checked && !thumbnailConfig.calligraphyTextStyle
+                          ? TEXT_STYLE_PRESETS[1].style
+                          : thumbnailConfig.calligraphyTextStyle,
+                    })
+                  }
+                  className="accent-amber-500"
+                />
+              </label>
+              {thumbnailConfig.calligraphyInheritTitleStyle === false && (
+                <TextStyleStudioPanel
+                  compact
+                  sampleText="سورة"
+                  value={thumbnailConfig.calligraphyTextStyle || TEXT_STYLE_PRESETS[0].style}
+                  onChange={(nextCalligStyle: TextStyleConfig) =>
+                    updateThumbnailConfig({ calligraphyTextStyle: nextCalligStyle })
+                  }
+                />
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-[11px]">
@@ -2250,372 +3152,372 @@ export const ThumbnailTab: React.FC = () => {
               </div>
             </div>
 
-            <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-gray-300">
-                <span>Letter Spacing</span>
-                <span className="font-mono text-amber-400">{thumbnailConfig.titleLetterSpacing || 0}px</span>
-              </div>
-              <input
-                type="range"
-                min={-2}
-                max={8}
-                step={0.5}
-                value={thumbnailConfig.titleLetterSpacing ?? 0}
-                onChange={(e) => updateThumbnailConfig({ titleLetterSpacing: parseFloat(e.target.value) })}
-                className="w-full accent-amber-500"
-              />
-            </div>
-          </div>
-
-          {/* Native Arabic Title Controls */}
-          {thumbnailConfig.titleLanguageMode === 'arabic' && (
-            <div className="p-3.5 rounded-xl bg-gradient-to-br from-emerald-500/10 via-gray-950/90 to-gray-950 border border-emerald-500/40 space-y-2.5">
-              <span className="text-xs font-bold text-white block">العربية — Arabic Thumbnail Title</span>
-              <input
-                dir="rtl"
-                value={
-                  thumbnailConfig.arabicCustomTitleText ??
-                  (isSalat && salatMeta ? salatMeta.combinedSurahsAr : `سُورَةُ ${surahMeta?.nameArabic || ''}`)
-                }
-                onChange={(e) => updateThumbnailConfig({ arabicCustomTitleText: e.target.value })}
-                className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-2 text-sm text-white font-amiri focus:outline-none focus:border-emerald-500"
-              />
-              <input
-                dir="rtl"
-                value={
-                  thumbnailConfig.arabicReciterNameText ??
-                  getResolvedReciterDisplayName(resolveActiveReciterInfo(config, reciters), 'ar')
-                }
-                onChange={(e) => updateThumbnailConfig({ arabicReciterNameText: e.target.value })}
-                placeholder="اسم القارئ"
-                className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-white font-amiri focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-          )}
-
-          {/* Bengali Typography Controls (Active when Bengali or Reciter-Focus) */}
-          {(thumbnailConfig.titleLanguageMode === 'bengali' || !thumbnailConfig.titleLanguageMode) && (
-            <div className="p-3.5 rounded-xl bg-gradient-to-br from-amber-500/10 via-gray-950/90 to-gray-950 border border-amber-500/40 space-y-3.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="p-1 rounded-lg bg-amber-500 text-black">
-                    <Sparkles className="w-3.5 h-3.5" />
-                  </div>
-                  <div>
-                    <span className="text-xs font-bold text-white block">বাংলা ইউটিউব টাইটেল (Bengali Title)</span>
-                    <span className="text-[10px] text-amber-400/90">সূরা ও কারির গোল্ডেন টেক্সট</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Surah Title Input */}
-              <div className="space-y-1.5 pt-1 border-t border-gray-850">
-                <div className="flex justify-between items-center text-xs text-gray-300">
-                  <span>সূরা টাইটেল (Surah Title)</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const autoTitle =
-                        isSalat && salatMeta
-                          ? salatMeta.combinedSurahsBn
-                          : getBengaliSurahTitle(
-                              config.surahNumber,
-                              thumbnailConfig.bengaliSurahPrefix ?? 'সূরা: '
-                            );
-                      updateThumbnailConfig({ bengaliSurahTitleText: autoTitle });
-                    }}
-                    className="text-[10px] text-amber-400 hover:text-amber-300 flex items-center gap-1 font-mono transition"
-                    title="Auto-fetch Surah name in Bengali from project data"
-                  >
-                    <RotateCcw className="w-2.5 h-2.5" />
-                    <span>Auto Fill</span>
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  value={
-                    thumbnailConfig.bengaliSurahTitleText !== undefined
-                      ? thumbnailConfig.bengaliSurahTitleText
-                      : isSalat && salatMeta
-                      ? salatMeta.combinedSurahsBn
-                      : getBengaliSurahTitle(config.surahNumber, thumbnailConfig.bengaliSurahPrefix ?? 'সূরা: ')
-                  }
-                  onChange={(e) => updateThumbnailConfig({ bengaliSurahTitleText: e.target.value })}
-                  placeholder={isSalat && salatMeta ? salatMeta.combinedSurahsBn : "যেমন: সূরা: আল-আন'আম"}
-                  className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-2 text-sm text-white font-medium focus:outline-none focus:border-amber-500"
-                />
-              </div>
-
-              {/* Reciter Name Input */}
-              <div className="space-y-1.5">
-                <div className="flex justify-between items-center text-xs text-gray-300">
-                  <span>কারির বাংলা নাম (Reciter Name)</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const autoReciter = getResolvedReciterDisplayName(
-                        resolveActiveReciterInfo(config, reciters),
-                        'bn'
-                      );
-                      updateThumbnailConfig({ bengaliReciterNameText: autoReciter });
-                    }}
-                    className="text-[10px] text-amber-400 hover:text-amber-300 flex items-center gap-1 font-mono transition"
-                    title="Auto-translate reciter name into authentic Bengali script"
-                  >
-                    <RotateCcw className="w-2.5 h-2.5" />
-                    <span>Auto Fill</span>
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  value={
-                    thumbnailConfig.bengaliReciterNameText !== undefined
-                      ? thumbnailConfig.bengaliReciterNameText
-                      : getResolvedReciterDisplayName(
-                          resolveActiveReciterInfo(config, reciters),
-                          'bn'
-                        )
-                  }
-                  onChange={(e) => updateThumbnailConfig({ bengaliReciterNameText: e.target.value })}
-                  placeholder="যেমন: আহমদ আল নুফাইস"
-                  className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-2 text-sm text-white font-medium focus:outline-none focus:border-amber-500"
-                />
-              </div>
-
-              {/* Toggles: Mic Icon & 3D Liquid Gold */}
-              <div className="space-y-2 pt-2 border-t border-gray-850">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Mic className="w-3.5 h-3.5 text-amber-400" />
-                    <div>
-                      <span className="text-xs text-gray-300 block">Show Microphone Icon (🎤)</span>
-                      <span className="text-[10px] text-gray-500">Adds 🎤 badge before reciter name</span>
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={thumbnailConfig.showMicIcon !== false}
-                    onChange={(e) => updateThumbnailConfig({ showMicIcon: e.target.checked })}
-                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                    <div>
-                      <span className="text-xs text-gray-300 block">3D Liquid Gold Metallic Gradient</span>
-                      <span className="text-[10px] text-gray-500">Luxury metallic gradient with specular shine</span>
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={thumbnailConfig.titleMetallicGold !== false}
-                    onChange={(e) => updateThumbnailConfig({ titleMetallicGold: e.target.checked })}
-                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
-                  />
-                </div>
-
-                {/* Font Size Multiplier Slider */}
-                <div className="space-y-1.5 pt-1">
-                  <div className="flex justify-between text-xs text-gray-300">
-                    <span>Title Font Size Multiplier</span>
-                    <span className="font-mono text-amber-400 font-semibold">
+            <div className="space-y-2.5 pt-1 border-t border-gray-800/80">
+              <div className="grid grid-cols-2 gap-2.5 text-[11px]">
+                <div>
+                  <div className="flex justify-between text-gray-300 mb-0.5">
+                    <span>Title Size</span>
+                    <span className="font-mono text-amber-400">
                       {(thumbnailConfig.titleFontSizeMultiplier || 1.0).toFixed(2)}x
                     </span>
                   </div>
                   <input
                     type="range"
-                    min={0.8}
-                    max={1.4}
+                    min={0.65}
+                    max={1.5}
                     step={0.05}
                     value={thumbnailConfig.titleFontSizeMultiplier ?? 1.0}
-                    onChange={(e) => updateThumbnailConfig({ titleFontSizeMultiplier: parseFloat(e.target.value) })}
+                    onChange={(e) =>
+                      updateThumbnailConfig({ titleFontSizeMultiplier: parseFloat(e.target.value) })
+                    }
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-gray-300 mb-0.5">
+                    <span>Letter Spacing</span>
+                    <span className="font-mono text-amber-400">
+                      {thumbnailConfig.titleLetterSpacing || 0}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-2}
+                    max={8}
+                    step={0.5}
+                    value={thumbnailConfig.titleLetterSpacing ?? 0}
+                    onChange={(e) =>
+                      updateThumbnailConfig({ titleLetterSpacing: parseFloat(e.target.value) })
+                    }
                     className="w-full accent-amber-500 cursor-pointer"
                   />
                 </div>
               </div>
-            </div>
-          )}
 
-          {/* Calligraphy Emblem */}
-          <div className="p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="surah-calligraphy-title text-2xl text-amber-400">
-                  {`surah${String(config.surahNumber).padStart(3, '0')}`}
-                </span>
-                <div>
-                  <span className="text-xs font-semibold text-white block">Calligraphy Emblem</span>
-                  <span className="text-[10px] text-gray-400">Sacred vector calligraphy glyph</span>
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={thumbnailConfig.showSurahCalligraphy !== false}
-                onChange={(e) => updateThumbnailConfig({ showSurahCalligraphy: e.target.checked })}
-                className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
-              />
-            </div>
-
-            {thumbnailConfig.showSurahCalligraphy !== false && (
-              <div className="space-y-2.5 pt-2 border-t border-gray-850">
-                <div className="flex justify-between text-xs text-gray-300">
-                  <span>Calligraphy Size Scale</span>
-                  <span className="font-mono text-amber-400 font-semibold">
-                    {(thumbnailConfig.surahCalligraphyScale || 1.15).toFixed(2)}x
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.7}
-                  max={1.6}
-                  step={0.05}
-                  value={thumbnailConfig.surahCalligraphyScale ?? 1.15}
-                  onChange={(e) => updateThumbnailConfig({ surahCalligraphyScale: parseFloat(e.target.value) })}
-                  className="w-full accent-amber-500 cursor-pointer"
-                />
-
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-xs text-gray-300">Glowing Frosted Medallion Frame</span>
+              <div className="grid grid-cols-2 gap-2 text-[11px] text-gray-300">
+                <label className="flex items-center justify-between bg-gray-900/70 px-2.5 py-1.5 rounded-lg border border-gray-800 cursor-pointer">
+                  <span>Show Mic Icon</span>
                   <input
                     type="checkbox"
-                    checked={thumbnailConfig.calligraphyMedallion !== false}
-                    onChange={(e) => updateThumbnailConfig({ calligraphyMedallion: e.target.checked })}
-                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                    checked={thumbnailConfig.showMicIcon !== false}
+                    onChange={(e) => updateThumbnailConfig({ showMicIcon: e.target.checked })}
+                    className="accent-amber-500"
                   />
-                </div>
-
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-xs text-gray-300">24K Liquid Gold Metallic Gradient</span>
+                </label>
+                <label className="flex items-center justify-between bg-gray-900/70 px-2.5 py-1.5 rounded-lg border border-gray-800 cursor-pointer">
+                  <span>Accent Divider</span>
                   <input
                     type="checkbox"
-                    checked={thumbnailConfig.goldGradientText !== false}
-                    onChange={(e) => updateThumbnailConfig({ goldGradientText: e.target.checked })}
-                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                    checked={thumbnailConfig.showOrnamentalDivider !== false}
+                    onChange={(e) => updateThumbnailConfig({ showOrnamentalDivider: e.target.checked })}
+                    className="accent-amber-500"
                   />
-                </div>
+                </label>
               </div>
-            )}
+            </div>
           </div>
+
+          {/* Arabic Surah Calligraphy Studio (Any Surah 1–114, Custom Arabic Text, or SVG Emblem) */}
+          {(() => {
+            const calligMode = thumbnailConfig.surahCalligraphyMode || 'ligature';
+            const calligSurahNum = Math.max(
+              1,
+              Math.min(114, thumbnailConfig.surahCalligraphySurahNumber || config.surahNumber)
+            );
+            const calligSurahMeta = getSurahByNumber(calligSurahNum);
+            const isOverridden = Boolean(
+              thumbnailConfig.surahCalligraphySurahNumber &&
+                thumbnailConfig.surahCalligraphySurahNumber !== config.surahNumber
+            );
+
+            return (
+              <div className="p-3.5 rounded-xl bg-gray-950/90 border border-amber-500/35 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="surah-calligraphy-title text-3xl text-amber-400 leading-none">
+                      {calligMode === 'custom-text'
+                        ? thumbnailConfig.surahCalligraphyCustomText || `سورة ${calligSurahMeta?.nameArabic || ''}`
+                        : `surah${String(calligSurahNum).padStart(3, '0')}`}
+                    </span>
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold text-white block truncate">
+                        Arabic Surah Calligraphy
+                      </span>
+                      <span className="text-[10px] text-gray-400 block truncate">
+                        {calligMode === 'ligature'
+                          ? `${calligSurahNum}. ${calligSurahMeta?.nameTransliterated}${isOverridden ? ' (Custom)' : ' (Video Surah)'}`
+                          : calligMode === 'custom-text'
+                          ? 'Custom Arabic Script'
+                          : 'Vector SVG Ornament'}
+                      </span>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={thumbnailConfig.showSurahCalligraphy !== false}
+                    onChange={(e) => updateThumbnailConfig({ showSurahCalligraphy: e.target.checked })}
+                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer flex-shrink-0"
+                  />
+                </div>
+
+                {thumbnailConfig.showSurahCalligraphy !== false && (
+                  <div className="space-y-3 pt-2 border-t border-gray-850">
+                    {/* Calligraphy Source Mode */}
+                    <div className="grid grid-cols-3 gap-1 text-[10px]">
+                      {[
+                        { id: 'ligature', label: '114 Surahs' },
+                        { id: 'custom-text', label: 'Custom Arabic' },
+                        { id: 'svg-ornament', label: 'SVG Emblem' },
+                      ].map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => updateThumbnailConfig({ surahCalligraphyMode: m.id as any })}
+                          className={`py-1.5 rounded-lg border font-semibold transition ${
+                            calligMode === m.id
+                              ? 'bg-amber-500 text-black border-amber-400'
+                              : 'bg-gray-900 border-gray-800 text-gray-300 hover:text-white'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Mode 1: Any Surah 1-114 Picker */}
+                    {calligMode === 'ligature' && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-gray-300 font-medium">Choose Calligraphy Surah</span>
+                          <button
+                            type="button"
+                            onClick={() => updateThumbnailConfig({ surahCalligraphySurahNumber: undefined })}
+                            className="text-[10px] text-amber-400 hover:underline flex items-center gap-1"
+                            title="Sync calligraphy Surah with Video Editor Surah"
+                          >
+                            <RotateCcw className="w-2.5 h-2.5" />
+                            <span>Match Video (S{config.surahNumber})</span>
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateThumbnailConfig({
+                                surahCalligraphySurahNumber: calligSurahNum <= 1 ? 114 : calligSurahNum - 1,
+                              })
+                            }
+                            className="p-1.5 rounded-lg bg-gray-900 border border-gray-800 text-gray-300 hover:text-white"
+                            title="Previous Surah"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <select
+                            value={calligSurahNum}
+                            onChange={(e) =>
+                              updateThumbnailConfig({ surahCalligraphySurahNumber: Number(e.target.value) })
+                            }
+                            className="flex-1 min-w-0 bg-gray-900 border border-gray-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                          >
+                            {SURAHS_LIST.map((s) => (
+                              <option key={s.number} value={s.number}>
+                                {s.number}. {s.nameTransliterated} — {s.nameArabic}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateThumbnailConfig({
+                                surahCalligraphySurahNumber: calligSurahNum >= 114 ? 1 : calligSurahNum + 1,
+                              })
+                            }
+                            className="p-1.5 rounded-lg bg-gray-900 border border-gray-800 text-gray-300 hover:text-white"
+                            title="Next Surah"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Mode 2: Custom Arabic Text */}
+                    {calligMode === 'custom-text' && (
+                      <div className="space-y-1.5">
+                        <input
+                          dir="rtl"
+                          type="text"
+                          value={
+                            thumbnailConfig.surahCalligraphyCustomText ??
+                            `سورة ${calligSurahMeta?.nameArabic || ''}`
+                          }
+                          onChange={(e) =>
+                            updateThumbnailConfig({ surahCalligraphyCustomText: e.target.value })
+                          }
+                          placeholder="اكتب الخط العربي..."
+                          className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-2 text-sm text-white font-amiri focus:outline-none focus:border-amber-500"
+                        />
+                        <div className="flex flex-wrap gap-1">
+                          {[
+                            'سُورَةُ الرَّحْمَٰن',
+                            'تِلاوَةٌ خَاشِعَة',
+                            'القُرْآنُ الكَرِيم',
+                            'صَلاةُ التَّرَاوِيح',
+                            'قِيَامُ اللَّيْل',
+                          ].map((phrase) => (
+                            <button
+                              key={phrase}
+                              type="button"
+                              onClick={() => updateThumbnailConfig({ surahCalligraphyCustomText: phrase })}
+                              className="px-2 py-0.5 rounded bg-gray-900 border border-gray-800 text-[10px] text-amber-200 hover:border-amber-500/50 font-amiri"
+                            >
+                              {phrase}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Mode 3: Bundled SVG Ornament */}
+                    {calligMode === 'svg-ornament' && (
+                      <select
+                        value={thumbnailConfig.surahCalligraphySvgId || 'bismillah-thuluth'}
+                        onChange={(e) =>
+                          updateThumbnailConfig({ surahCalligraphySvgId: e.target.value as CalligraphySvgId })
+                        }
+                        className="w-full bg-gray-900 border border-gray-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                      >
+                        {CALLIGRAPHY_SVG_ASSETS.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs text-gray-300">
+                        <span>Calligraphy Size Scale</span>
+                        <span className="font-mono text-amber-400 font-semibold">
+                          {(thumbnailConfig.surahCalligraphyScale || 1.15).toFixed(2)}x
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.55}
+                        max={2.0}
+                        step={0.05}
+                        value={thumbnailConfig.surahCalligraphyScale ?? 1.15}
+                        onChange={(e) =>
+                          updateThumbnailConfig({ surahCalligraphyScale: parseFloat(e.target.value) })
+                        }
+                        className="w-full accent-amber-500 cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-[11px] text-gray-300">
+                      <label className="flex items-center justify-between bg-gray-900/70 px-2.5 py-1.5 rounded-lg border border-gray-800 cursor-pointer">
+                        <span>Medallion Frame</span>
+                        <input
+                          type="checkbox"
+                          checked={thumbnailConfig.calligraphyMedallion !== false}
+                          onChange={(e) =>
+                            updateThumbnailConfig({ calligraphyMedallion: e.target.checked })
+                          }
+                          className="accent-amber-500"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between bg-gray-900/70 px-2.5 py-1.5 rounded-lg border border-gray-800 cursor-pointer">
+                        <span>Crest Glow</span>
+                        <input
+                          type="checkbox"
+                          checked={thumbnailConfig.surahCalligraphyGlow !== false}
+                          onChange={(e) =>
+                            updateThumbnailConfig({ surahCalligraphyGlow: e.target.checked })
+                          }
+                          className="accent-amber-500"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] text-gray-300">
+                      <span>Calligraphy Tint / Accent</span>
+                      <input
+                        type="color"
+                        value={thumbnailConfig.surahCalligraphyColor || '#F59E0B'}
+                        onChange={(e) =>
+                          updateThumbnailConfig({ surahCalligraphyColor: e.target.value })
+                        }
+                        className="w-10 h-6 rounded border border-gray-700 bg-transparent cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Vocalized Arabic Surah Title */}
           <div className="p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <span className="text-xs font-semibold text-white block">Vocalized Arabic Name</span>
-                <span className="text-[10px] text-gray-400 font-amiri">سُورَةُ ...</span>
+                <span className="text-xs font-semibold text-white block">Vocalized Arabic Name Line</span>
+                <span className="text-[10px] text-gray-400 font-amiri">সুরার অতিরিক্ত আরবি নাম (سُورَةُ ...)</span>
               </div>
               <input
                 type="checkbox"
-                checked={thumbnailConfig.showArabicSurahName !== false}
+                checked={Boolean(thumbnailConfig.showArabicSurahName)}
                 onChange={(e) => updateThumbnailConfig({ showArabicSurahName: e.target.checked })}
                 className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
               />
             </div>
 
-            {thumbnailConfig.showArabicSurahName !== false && (
-              <div className="space-y-2 pt-1 border-t border-gray-850">
-                <div className="flex justify-between text-xs text-gray-300">
-                  <span>Arabic Font Size</span>
-                  <span className="font-mono text-amber-400 font-semibold">
-                    {thumbnailConfig.arabicSurahNameSize || 34}px
-                  </span>
-                </div>
+            {Boolean(thumbnailConfig.showArabicSurahName) && (
+              <div className="space-y-2.5 pt-1 border-t border-gray-850">
                 <input
-                  type="range"
-                  min={24}
-                  max={52}
-                  step={2}
-                  value={thumbnailConfig.arabicSurahNameSize ?? 34}
-                  onChange={(e) => updateThumbnailConfig({ arabicSurahNameSize: parseInt(e.target.value, 10) })}
-                  className="w-full accent-amber-500 cursor-pointer"
-                />
-              </div>
-            )}
-          </div>
-
-          {/* English Surah Title */}
-          <div className="p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-white">English Surah Title</span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const autoEn =
-                      isSalat && salatMeta
-                        ? salatMeta.combinedSurahsEn
-                        : `Surah ${surahMeta?.nameTransliterated || config.surahNumber}`;
-                    updateThumbnailConfig({ englishSurahNameText: autoEn });
-                  }}
-                  className="text-[10px] text-amber-400 hover:text-amber-300 flex items-center gap-1 font-mono transition"
-                  title="Auto-fetch English Surah name from project data"
-                >
-                  <RotateCcw className="w-2.5 h-2.5" />
-                  <span>Auto Fill</span>
-                </button>
-                <input
-                  type="checkbox"
-                  checked={thumbnailConfig.showEnglishSurahName !== false}
-                  onChange={(e) => updateThumbnailConfig({ showEnglishSurahName: e.target.checked })}
-                  className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
-                />
-              </div>
-            </div>
-
-            {thumbnailConfig.showEnglishSurahName !== false && (
-              <div className="space-y-2 pt-1 border-t border-gray-850">
-                <input
+                  dir="rtl"
                   type="text"
                   value={
-                    thumbnailConfig.englishSurahNameText !== undefined
-                      ? thumbnailConfig.englishSurahNameText
-                      : isSalat && salatMeta
-                      ? salatMeta.combinedSurahsEn
-                      : ''
+                    thumbnailConfig.arabicCustomTitleText ??
+                    (isSalat && salatMeta ? salatMeta.combinedSurahsAr : `سُورَةُ ${surahMeta?.nameArabic || ''}`)
                   }
-                  onChange={(e) => updateThumbnailConfig({ englishSurahNameText: e.target.value })}
-                  placeholder={isSalat && salatMeta ? salatMeta.combinedSurahsEn : 'e.g. SURAH AL-MULK'}
-                  className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                  onChange={(e) => updateThumbnailConfig({ arabicCustomTitleText: e.target.value })}
+                  className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-sm text-white font-amiri focus:outline-none focus:border-amber-500"
                 />
-
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-gray-400">Show English Meaning</span>
-                  <input
-                    type="checkbox"
-                    checked={thumbnailConfig.showEnglishMeaning !== false}
-                    onChange={(e) => updateThumbnailConfig({ showEnglishMeaning: e.target.checked })}
-                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
-                  />
+                <div className="grid grid-cols-[1fr_auto] gap-3 items-center">
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs text-gray-300">
+                      <span>Arabic Font Size</span>
+                      <span className="font-mono text-amber-400 font-semibold">
+                        {thumbnailConfig.arabicSurahNameSize || 34}px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={20}
+                      max={56}
+                      step={2}
+                      value={thumbnailConfig.arabicSurahNameSize ?? 34}
+                      onChange={(e) => updateThumbnailConfig({ arabicSurahNameSize: parseInt(e.target.value, 10) })}
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[10px] text-gray-400 block">Color</span>
+                    <input
+                      type="color"
+                      value={thumbnailConfig.arabicSurahNameColor || '#FEF3C7'}
+                      onChange={(e) => updateThumbnailConfig({ arabicSurahNameColor: e.target.value })}
+                      className="w-8 h-7 rounded border border-gray-700 bg-transparent cursor-pointer"
+                    />
+                  </div>
                 </div>
               </div>
-            )}
-          </div>
-
-          {/* Ayah Range Badge */}
-          <div className="p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-white">Verse / Ayah Range Badge</span>
-              <input
-                type="checkbox"
-                checked={thumbnailConfig.showAyahRangeBadge !== false}
-                onChange={(e) => updateThumbnailConfig({ showAyahRangeBadge: e.target.checked })}
-                className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
-              />
-            </div>
-            {thumbnailConfig.showAyahRangeBadge !== false && (
-              <input
-                type="text"
-                value={thumbnailConfig.ayahRangeBadgeText ?? ''}
-                onChange={(e) => updateThumbnailConfig({ ayahRangeBadgeText: e.target.value })}
-                placeholder={`e.g. SURAH 67 • FULL SURAH (30 VERSES)`}
-                className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-white focus:ring-1 focus:ring-amber-500 focus:outline-none"
-              />
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ========================================================= */}
       {/* 5. HIGH-IMPACT HOOK TITLE                                */}
@@ -2679,6 +3581,49 @@ export const ThumbnailTab: React.FC = () => {
 
               {/* Banner Style & Colors */}
               <div className="p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 space-y-3">
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-gray-300">
+                    <span>Hook / Subtitle Font Size</span>
+                    <span className="font-mono text-amber-400">{thumbnailConfig.hookTitleFontSize || 24}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={15}
+                    max={34}
+                    step={1}
+                    value={thumbnailConfig.hookTitleFontSize ?? 24}
+                    onChange={(e) =>
+                      updateThumbnailConfig({ hookTitleFontSize: parseInt(e.target.value, 10) })
+                    }
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="text-[11px] text-gray-400 block">Banner Container Style</span>
+                  <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                    {[
+                      { id: 'none', label: 'Clean Text' },
+                      { id: 'glass-card', label: 'Glass Pill' },
+                      { id: 'solid-banner', label: 'Solid Pill' },
+                      { id: 'gradient-pill', label: 'Gradient Pill' },
+                      { id: 'glow-outline', label: 'Glow Outline' },
+                      { id: 'minimal-line', label: 'Minimal Card' },
+                    ].map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => updateThumbnailConfig({ hookTitleBgStyle: st.id as any })}
+                        className={`py-1 rounded-lg border font-semibold ${
+                          (thumbnailConfig.hookTitleBgStyle || 'glass-card') === st.id
+                            ? 'bg-amber-500 text-black border-amber-400'
+                            : 'bg-gray-900 border-gray-800 text-gray-300'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <div className="space-y-1">
                     <span className="text-[11px] text-gray-400">Accent Text Color</span>
@@ -2746,6 +3691,17 @@ export const ThumbnailTab: React.FC = () => {
                 );
               })}
             </div>
+            {thumbnailConfig.activeBadge !== 'none' && (
+              <div className="pt-1">
+                <input
+                  type="text"
+                  value={thumbnailConfig.badgeCustomText ?? ''}
+                  onChange={(e) => updateThumbnailConfig({ badgeCustomText: e.target.value })}
+                  placeholder="Custom badge chip text..."
+                  className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+            )}
           </div>
 
           {/* Islamic Frame & Art Toggles */}
@@ -2793,7 +3749,40 @@ export const ThumbnailTab: React.FC = () => {
                 />
                 <span>Golden Sparks</span>
               </label>
+
+              <label className="col-span-2 flex items-center justify-between cursor-pointer pt-1 border-t border-gray-800/80">
+                <span>Corner Calligraphy Watermarks</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(thumbnailConfig.showCornerCalligraphyWatermark)}
+                  onChange={(e) =>
+                    updateThumbnailConfig({ showCornerCalligraphyWatermark: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                />
+              </label>
             </div>
+            {thumbnailConfig.showCornerCalligraphyWatermark && (
+              <div className="pt-1">
+                <div className="flex justify-between text-[11px] text-gray-400">
+                  <span>Watermark Opacity</span>
+                  <span className="font-mono text-amber-300">
+                    {Math.round((thumbnailConfig.cornerWatermarkOpacity ?? 0.14) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.04}
+                  max={0.30}
+                  step={0.02}
+                  value={thumbnailConfig.cornerWatermarkOpacity ?? 0.14}
+                  onChange={(e) =>
+                    updateThumbnailConfig({ cornerWatermarkOpacity: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-500 cursor-pointer"
+                />
+              </div>
+            )}
           </div>
 
           {/* Reciter & Translation Attributions */}

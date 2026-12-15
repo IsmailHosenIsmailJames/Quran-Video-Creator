@@ -506,6 +506,7 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
               channelHandle={config.channelHandle}
               position={config.brandingPosition}
               scale={config.brandingScale}
+              shortsSafePadding={config.shortsSafePadding !== false}
             />
           )}
         </MainContentFadeWrapper>

@@ -75,6 +75,18 @@ export const BACKGROUND_PRESETS = [
     type: 'preset' as const,
     url: 'https://images.unsplash.com/photo-1564769625905-50e93615e769?q=80&w=1920&auto=format&fit=crop',
   },
+  {
+    id: 'emerald-waterfall',
+    name: 'Emerald Waterfall & Stream',
+    type: 'preset' as const,
+    url: 'https://images.unsplash.com/photo-1432405972618-c60b0225b8f9?q=80&w=1920&auto=format&fit=crop',
+  },
+  {
+    id: 'tropical-cascades',
+    name: 'Lush River Cascades',
+    type: 'preset' as const,
+    url: 'https://images.unsplash.com/photo-1501785888041-af3ef285b470?q=80&w=1920&auto=format&fit=crop',
+  },
 ];
 
 export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
@@ -148,6 +160,7 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   textAlignment: 'center',
   verticalAlignment: 'middle',
   verticalCustomOffset: 0,
+  shortsSafePadding: true,
   contentWidthPercent: 75,
   showSurahHeader: true,
   headerLanguage: 'auto',

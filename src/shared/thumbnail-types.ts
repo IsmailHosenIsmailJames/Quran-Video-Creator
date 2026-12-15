@@ -8,6 +8,132 @@ export type TextMaterialFinish =
   | 'pure-white'
   | 'custom';
 
+export type TextFillMode = 'solid' | 'gradient' | 'metallic';
+
+export type TextBevelProfile =
+  | 'none'
+  | 'chisel-hard'
+  | 'smooth-round'
+  | 'framed-bevel'
+  | 'pillow-soft'
+  | 'engraved-recess';
+
+export type TextSurfaceTexture =
+  | 'smooth'
+  | 'brushed-horizontal'
+  | 'hammered-foil'
+  | 'marble-vein'
+  | 'crystal-facet';
+
+export type TextMaterialShader =
+  | 'pbr-metal'
+  | 'pbr-crystal'
+  | 'framed-inlay'
+  | 'classic-gradient';
+
+export type TextInlayKind = 'obsidian' | 'carrara-marble' | 'brushed-silver';
+
+export type TextMetallicKind =
+  | 'liquid-gold'
+  | 'specular-gold'
+  | 'mirror-chrome'
+  | 'rose-gold'
+  | 'burnished-copper'
+  | 'emerald-foil'
+  | 'sapphire-foil'
+  | 'gunmetal-steel';
+
+export interface TextGradientStop {
+  offset: number; // 0..1
+  color: string;
+}
+
+export interface TextGradientSpec {
+  kind: 'linear' | 'radial';
+  angle: number; // 0..360 deg (90 = vertical top-to-bottom)
+  stops: TextGradientStop[];
+}
+
+export type TextStyleCategory = 'metallic' | 'gradient' | 'editorial' | 'decorative';
+
+export type TextStylePresetId =
+  | 'liquid-gold-24k'
+  | 'specular-chrome'
+  | 'metallic-amber-reflection'
+  | 'rose-gold-foil'
+  | 'emerald-jade-foil'
+  | 'royal-sapphire-foil'
+  | 'burnished-copper'
+  | 'gunmetal-steel'
+  | '3d-extruded-gold'
+  | 'double-rim-outline'
+  | 'luminous-noor-glow'
+  | 'embossed-parchment'
+  | 'split-horizon-gold'
+  | 'sunset-amber-gradient'
+  | 'celestial-aurora-gradient'
+  | 'hard-cinematic-shadow'
+  | 'satin-ivory'
+  | 'hollow-metallic-outline'
+  | 'obsidian-gold-bevel'
+  | 'carrara-marble-gold'
+  | 'ruby-crystal-gem'
+  | 'custom-style';
+
+export interface TextStyleConfig {
+  presetId: TextStylePresetId;
+  fillMode: TextFillMode;
+  solidColor?: string;
+  gradient?: TextGradientSpec;
+  metallicKind?: TextMetallicKind;
+  materialShader?: TextMaterialShader;
+  bevelProfile?: TextBevelProfile;
+  bevelDepth?: number;         // 0..1
+  bevelWidth?: number;         // 0.03..0.15 relative to fontSize
+  surfaceTexture?: TextSurfaceTexture;
+  inlayKind?: TextInlayKind;
+  specularGlints?: number;     // 0..1 optical 4-point glints on peak bevels
+  studioContrast?: number;     // 0.5..1.8 HDR studio horizon contrast
+  extrudeMetallic?: boolean;   // shaded metallic side walls vs flat color
+  reflectionIntensity: number; // 0..1 specular shine band
+  reflectionAngle: number;     // -60..60 deg
+  bevelHighlight: number;      // 0..1 inner top rim highlight + bottom shade
+  strokeEnabled: boolean;
+  strokeColor: string;
+  strokeWidth: number;         // normalized scale (0..12)
+  outerRimEnabled?: boolean;
+  outerRimColor?: string;
+  outerRimWidth?: number;      // extra outer border width 0..8
+  extrudeDepth: number;        // 0..16 layered 3D extrusion
+  extrudeColor: string;
+  extrudeAngle?: number;       // degrees (default 115)
+  shadowEnabled: boolean;
+  shadowColor: string;
+  shadowBlur: number;          // 0..40
+  shadowOffsetX?: number;
+  shadowOffsetY?: number;
+  glowEnabled: boolean;
+  glowColor: string;
+  glowBlur: number;            // 0..40
+  hollowFill?: boolean;        // transparent/tinted interior with bold border
+}
+
+export interface TextGradientPresetOption {
+  id: string;
+  name: string;
+  swatch: string;
+  gradient: TextGradientSpec;
+}
+
+export interface TextStylePresetOption {
+  id: TextStylePresetId;
+  name: string;
+  category: TextStyleCategory;
+  description: string;
+  swatchCss: string;
+  style: TextStyleConfig;
+}
+
 export type MushafThumbnailBorder = 'none' | 'hairline-gold' | 'double-mushaf';
 
 export type CalligraphySvgId =
@@ -43,6 +169,7 @@ export interface ThumbnailCustomLayer {
   fontWeight?: number;
   color?: string;
   materialFinish?: TextMaterialFinish;
+  textStyle?: TextStyleConfig;
   align?: 'left' | 'center' | 'right';
   bgPill?: boolean;
   bgColor?: string;
@@ -88,13 +215,104 @@ export type ThumbnailPresetCategory =
   | 'prayer'
   | 'shorts';
 
+export type GlassEffectStyle =
+  | 'none'
+  | 'liquid-glass'
+  | 'frosted-glass'
+  | 'deep-glass'
+  | 'grainy-glass'
+  | 'tinted-glass';
+
+export interface GlassEffectOption {
+  id: GlassEffectStyle;
+  label: string;
+  subtitle: string;
+  description: string;
+  defaultBlur: number;
+  defaultOpacity: number;
+  defaultBorderOpacity: number;
+  defaultGrain: number;
+  swatchGradient: string;
+}
+
+export const GLASS_EFFECT_OPTIONS: GlassEffectOption[] = [
+  {
+    id: 'liquid-glass',
+    label: 'Liquid Glass',
+    subtitle: 'Refractive Specular',
+    description: 'High-clarity optical lens blur with bright caustic top rim, chromatic sheen, and vivid backdrop saturation.',
+    defaultBlur: 20,
+    defaultOpacity: 0.16,
+    defaultBorderOpacity: 0.72,
+    defaultGrain: 0.04,
+    swatchGradient: 'linear-gradient(135deg, rgba(255,255,255,0.42) 0%, rgba(148,163,184,0.12) 55%, rgba(255,255,255,0.28) 100%)',
+  },
+  {
+    id: 'frosted-glass',
+    label: 'Classic Frosted Glass',
+    subtitle: 'Satin Diffused Blur',
+    description: 'Balanced studio frost with soft milky translucency, even light diffusion, and crisp 1px satin hairline border.',
+    defaultBlur: 22,
+    defaultOpacity: 0.34,
+    defaultBorderOpacity: 0.45,
+    defaultGrain: 0.08,
+    swatchGradient: 'linear-gradient(135deg, rgba(241,245,249,0.32) 0%, rgba(15,23,42,0.45) 100%)',
+  },
+  {
+    id: 'deep-glass',
+    label: 'Deep Glass 2.0',
+    subtitle: 'Glassmorphism 2.0',
+    description: 'Multi-layered obsidian smoke depth with heavy blur, crisp top specular highlight edge, and elevated drop shadow.',
+    defaultBlur: 28,
+    defaultOpacity: 0.56,
+    defaultBorderOpacity: 0.55,
+    defaultGrain: 0.06,
+    swatchGradient: 'linear-gradient(180deg, rgba(30,41,59,0.72) 0%, rgba(2,6,23,0.90) 100%)',
+  },
+  {
+    id: 'grainy-glass',
+    label: 'Textured / Grainy Glass',
+    subtitle: 'Sandblasted Matte',
+    description: 'Tactile frosted glass infused with fine micro-noise grain and subtle fluted light refraction for editorial warmth.',
+    defaultBlur: 18,
+    defaultOpacity: 0.38,
+    defaultBorderOpacity: 0.42,
+    defaultGrain: 0.55,
+    swatchGradient: 'linear-gradient(135deg, rgba(226,232,240,0.24) 0%, rgba(30,41,59,0.68) 100%)',
+  },
+  {
+    id: 'tinted-glass',
+    label: 'Tinted / Colored Glass',
+    subtitle: 'Chromatic Accent',
+    description: 'Rich accent-colored translucent glass with saturated backdrop bleed, inner glow, and luminous tinted border.',
+    defaultBlur: 22,
+    defaultOpacity: 0.42,
+    defaultBorderOpacity: 0.65,
+    defaultGrain: 0.06,
+    swatchGradient: 'linear-gradient(135deg, rgba(16,185,129,0.42) 0%, rgba(6,78,59,0.72) 100%)',
+  },
+  {
+    id: 'none',
+    label: 'Solid / Flat',
+    subtitle: 'No Backdrop Blur',
+    description: 'Classic clean opaque/translucent dark backing without backdrop blur.',
+    defaultBlur: 0,
+    defaultOpacity: 0.80,
+    defaultBorderOpacity: 0.35,
+    defaultGrain: 0,
+    swatchGradient: 'linear-gradient(135deg, #0f172a 0%, #020617 100%)',
+  },
+];
+
 export type ThumbnailSceneStyle =
   | 'mosque-bokeh'
   | 'mihrab-light'
   | 'emerald-courtyard'
+  | 'emerald-waterfall'
   | 'starlit-horizon'
   | 'obsidian-studio'
-  | 'mushaf-parchment';
+  | 'mushaf-parchment'
+  | 'aurora-mesh';
 
 export const THUMBNAIL_SCENE_OPTIONS: Array<{
   id: ThumbnailSceneStyle;
@@ -121,6 +339,12 @@ export const THUMBNAIL_SCENE_OPTIONS: Array<{
     swatch: '#10B981',
   },
   {
+    id: 'emerald-waterfall',
+    label: 'Emerald Waterfall',
+    description: 'Lush teal-emerald waterfall mist, canyon light & forest depth',
+    swatch: '#06B6D4',
+  },
+  {
     id: 'starlit-horizon',
     label: 'Starlit Horizon',
     description: 'Nocturnal indigo-sapphire sky with crisp starlight',
@@ -138,16 +362,32 @@ export const THUMBNAIL_SCENE_OPTIONS: Array<{
     description: 'Warm illuminated manuscript ground & delicate shamsa relief',
     swatch: '#EAB308',
   },
+  {
+    id: 'aurora-mesh',
+    label: 'Aurora Mesh',
+    description: 'Modern web multi-orb luminous gradient mesh ideal for Glass Blur',
+    swatch: '#8B5CF6',
+  },
 ];
 
 export type ThumbnailLayoutMode =
+  | 'scenic-hero'         // Scenic Nature Hero: centered Arabic crest + massive display title + spaced subtitle + channel footer
+  | 'glass-hero-card'     // Modern Web Floating Glass Hero Card over scenic/aurora backdrop
+  | 'bento-grid-hero'     // Modern SaaS Bento Grid Hero: main glass hero tile + stacked portrait/quote/spec tiles
+  | 'split-glass-hero'    // Asymmetric Web Split Hero: architectural glass sidebar + open visual showcase
+  | 'spotlight-aurora'    // Modern Aurora Spotlight Hero: radial bloom + monumental display + glass dock
   | 'reciter-focus'       // Dedicated reciter portrait + bold clear typography
   | 'split-screen'        // Balanced split layout: calligraphy medallion left, stacked typography right
   | 'centerpiece'         // Symmetrical grand royal layout: central floating medallion + monumental title
   | 'cinematic-hero'      // Cinematic widescreen with deep vignette & refined editorial typography
-  | 'high-impact-focus';  // High-contrast stacked typography engineered for small mobile feed legibility
+  | 'high-impact-focus';  // High-contrast stacked typography with gold pillar engineered for small mobile feed legibility
 
 export type ThumbnailPresetId =
+  | 'nafee-emerald-waterfall'
+  | 'nafee-misty-river'
+  | 'liquid-glass-sanctuary'
+  | 'bento-studio-pro'
+  | 'aurora-spotlight-noir'
   | 'nufais-gold'
   | 'dukhain-amber'
   | 'bengali-ayah-plaque'
@@ -256,12 +496,23 @@ export interface ThumbnailPresetOption {
   ayahQuoteStyle?: 'clean-divider' | 'glass-plaque' | 'mushaf-ribbon';
   ayahQuoteShowTranslation?: boolean;
   showChannelLogo?: boolean;
-  channelLogoPosition?: 'top-left' | 'top-right' | 'bottom-left';
+  channelLogoPosition?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-center';
   activeBadge?: ThumbnailBadgeId;
   directionalShadowRamp?: boolean;
   directionalShadowOpacity?: number;
   directionalShadowWidth?: number;
   recommendedAspectRatio?: '16:9' | '9:16' | '1:1';
+  // Glass Blur & Corner Watermark Extensions
+  glassStyle?: GlassEffectStyle;
+  glassBlur?: number;
+  glassOpacity?: number;
+  glassTintColor?: string;
+  glassBorderOpacity?: number;
+  glassCornerRadius?: number;
+  glassGrainIntensity?: number;
+  glassHeroFrame?: boolean;
+  showCornerCalligraphyWatermark?: boolean;
+  cornerWatermarkOpacity?: number;
   calligraphyOrnament?: {
     svgAssetId: CalligraphySvgId;
     x: number;
@@ -294,6 +545,10 @@ export interface ThumbnailConfig {
 
   // Scripture & Calligraphy Centerpiece
   showSurahCalligraphy: boolean;
+  surahCalligraphyMode?: 'ligature' | 'custom-text' | 'svg-ornament';
+  surahCalligraphySurahNumber?: number; // 1..114 override; undefined = follow video editor Surah
+  surahCalligraphyCustomText?: string;  // custom Arabic calligraphy text when mode === 'custom-text'
+  surahCalligraphySvgId?: CalligraphySvgId; // SVG ornament when mode === 'svg-ornament'
   surahCalligraphyScale: number; // 0.6 to 1.8 (default 1.0)
   surahCalligraphyColor: string;
   surahCalligraphyGlow: boolean;
@@ -336,6 +591,13 @@ export interface ThumbnailConfig {
   reciterStyleText?: string;
   showTranslationBadge: boolean;
   translationBadgeText?: string;
+  reciterFontSizeScale?: number; // 0.7 to 1.5 (default 1.0)
+  reciterTextColor?: string;     // default #F8FAFC
+  showOrnamentalDivider?: boolean; // Show/hide accent divider bar
+  subtitleColor?: string;        // Color for meaning / subtitle line
+
+  // Video Editor Live Sync
+  autoSyncWithVideo?: boolean;   // Keep Surah, Ayah range & active custom reciter synced when video changes
 
   // Reciter Portrait Feature
   showReciterPortrait: boolean;
@@ -366,6 +628,10 @@ export interface ThumbnailConfig {
   titleMetallicGold: boolean; // Luxury liquid gold/amber 3D gradient
   titleFontSizeMultiplier: number; // 0.8 to 1.5
   titleMaterialFinish?: TextMaterialFinish;
+  titleTextStyle?: TextStyleConfig;
+  calligraphyInheritTitleStyle?: boolean;
+  calligraphyTextStyle?: TextStyleConfig;
+  bilingualDualHero?: boolean;
   titleFontFamily?: string;
   arabicFontFamily?: string;
   titleLetterSpacing?: number;
@@ -386,11 +652,25 @@ export interface ThumbnailConfig {
 
   // Channel Logo Watermark Layer
   showChannelLogo?: boolean;
-  channelLogoPosition?: 'top-left' | 'top-right' | 'bottom-left';
+  channelLogoPosition?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-center';
   channelLogoSize?: number;
   channelLogoOpacity?: number;
   channelLogoGoldRing?: boolean;
   channelLogoShowHandle?: boolean;
+
+  // Modern Glass Blur System (Backdrop Blur + Refraction / Grain / Tint)
+  glassStyle?: GlassEffectStyle;
+  glassBlur?: number;           // 0..44 px
+  glassOpacity?: number;        // 0.05..0.85
+  glassTintColor?: string;      // hex color for Tinted Glass & rim accents
+  glassBorderOpacity?: number;  // 0..1
+  glassCornerRadius?: number;   // 6..40 px
+  glassGrainIntensity?: number; // 0..1 (for Textured / Grainy Glass)
+  glassHeroFrame?: boolean;     // Wrap hero typography stack inside a glass panel
+
+  // Corner Calligraphic Watermark Flourishes (Scenic Hero style)
+  showCornerCalligraphyWatermark?: boolean;
+  cornerWatermarkOpacity?: number;
 
   // Background Color Grading & Atmosphere
   bgColorGrade?: ColorGradePresetId;
@@ -1252,6 +1532,339 @@ export const THUMBNAIL_PRESET_OPTIONS: ThumbnailPresetOption[] = [
     directionalShadowOpacity: 0.90,
     directionalShadowWidth: 0.62,
   },
+
+  // =========================================================================
+  // SCENIC NATURE & MODERN WEB HERO PRESETS
+  // =========================================================================
+  {
+    id: 'nafee-emerald-waterfall',
+    category: 'editorial',
+    name: 'Emerald Waterfall Hero',
+    subtitle: 'Scenic Nature • Bold Display & Bottom Footer',
+    description:
+      'Lush emerald waterfall photography with subtle corner calligraphic flourishes, luminous Arabic Surah crest, towering condensed display title, and centered channel dock.',
+    tags: ['Scenic Hero', 'Waterfall', 'Liquid Glass'],
+    previewPalette: {
+      bgStart: '#031e21',
+      bgEnd: '#09383c',
+      accent: '#2DD4BF',
+      titleColor: '#F8FAFC',
+      surface: '#062c30',
+    },
+    layoutMode: 'scenic-hero',
+    accentColor: '#2DD4BF',
+    secondaryColor: '#F8FAFC',
+    badgeText: 'HEART SOOTHING RECITATION',
+    badgeDotColor: '#2DD4BF',
+    hookTitle: 'HEART SOOTHING RECITATION',
+    hookSubtitle: 'Peaceful & Soulful Tilawat',
+    bgType: 'preset',
+    bgSceneStyle: 'emerald-waterfall',
+    bgPresetUrl: 'https://images.unsplash.com/photo-1432405972618-c60b0225b8f9?q=80&w=1920&auto=format&fit=crop',
+    bgGradientFrom: '#031e21',
+    bgGradientTo: '#09383c',
+    bgGradientAngle: 155,
+    bgOverlayOpacity: 0.30,
+    bgOverlayColor: '#021518',
+    bgBlur: 0,
+    bgColorGrade: 'fajr-mist',
+    bgFilmGrain: 0.02,
+    geometricLatticeOpacity: 0,
+    mushafBorderStyle: 'none',
+    showArchFrame: false,
+    showArabesqueCorners: false,
+    showSunRays: false,
+    showGoldenSparks: false,
+    goldGradientText: false,
+    titleMaterialFinish: 'pearl-platinum',
+    titleFontFamily: 'Oswald',
+    arabicFontFamily: 'Amiri',
+    titleFontSizeMultiplier: 1.12,
+    showSurahCalligraphy: true,
+    calligraphyMedallion: false,
+    showReciterPortrait: false,
+    titleLanguageMode: 'calligraphy-english',
+    showHookTitle: true,
+    hookTitleBgStyle: 'none',
+    showChannelLogo: true,
+    channelLogoPosition: 'bottom-center',
+    activeBadge: 'none',
+    directionalShadowRamp: false,
+    glassStyle: 'liquid-glass',
+    glassBlur: 20,
+    glassOpacity: 0.16,
+    glassTintColor: '#14B8A6',
+    glassBorderOpacity: 0.65,
+    glassCornerRadius: 20,
+    glassGrainIntensity: 0.05,
+    glassHeroFrame: false,
+    showCornerCalligraphyWatermark: true,
+    cornerWatermarkOpacity: 0.14,
+  },
+  {
+    id: 'nafee-misty-river',
+    category: 'editorial',
+    name: 'Misty Cascades Satin',
+    subtitle: 'Aerial Cascades • Satin Serif & Mist Glow',
+    description:
+      'Sweeping aerial river cascades with crisp Arabic ligature crest, satin silver-white display lettering, refined serif subtitle, and ambient center mist.',
+    tags: ['Scenic Hero', 'Satin Display', 'Frosted Glass'],
+    previewPalette: {
+      bgStart: '#062629',
+      bgEnd: '#0e4144',
+      accent: '#38BDF8',
+      titleColor: '#FFFFFF',
+      surface: '#0a3337',
+    },
+    layoutMode: 'scenic-hero',
+    accentColor: '#38BDF8',
+    secondaryColor: '#E2E8F0',
+    badgeText: 'MOST HEART TOUCHING',
+    badgeDotColor: '#38BDF8',
+    hookTitle: 'MOST HEART TOUCHING',
+    hookSubtitle: 'Pure Serenity & Reflection',
+    bgType: 'preset',
+    bgSceneStyle: 'emerald-waterfall',
+    bgPresetUrl: 'https://images.unsplash.com/photo-1501785888041-af3ef285b470?q=80&w=1920&auto=format&fit=crop',
+    bgGradientFrom: '#062629',
+    bgGradientTo: '#0e4144',
+    bgGradientAngle: 150,
+    bgOverlayOpacity: 0.28,
+    bgOverlayColor: '#03181a',
+    bgBlur: 0,
+    bgColorGrade: 'natural',
+    bgFilmGrain: 0.01,
+    geometricLatticeOpacity: 0,
+    mushafBorderStyle: 'none',
+    showArchFrame: false,
+    showArabesqueCorners: false,
+    showSunRays: false,
+    showGoldenSparks: false,
+    goldGradientText: false,
+    titleMaterialFinish: 'pearl-platinum',
+    titleFontFamily: 'Barlow Condensed',
+    arabicFontFamily: 'Amiri',
+    titleFontSizeMultiplier: 1.12,
+    showSurahCalligraphy: true,
+    calligraphyMedallion: false,
+    showReciterPortrait: false,
+    titleLanguageMode: 'calligraphy-english',
+    showHookTitle: true,
+    hookTitleBgStyle: 'minimal-line',
+    showChannelLogo: true,
+    channelLogoPosition: 'bottom-center',
+    activeBadge: 'none',
+    directionalShadowRamp: false,
+    glassStyle: 'frosted-glass',
+    glassBlur: 22,
+    glassOpacity: 0.30,
+    glassTintColor: '#0EA5E9',
+    glassBorderOpacity: 0.50,
+    glassCornerRadius: 22,
+    glassGrainIntensity: 0.08,
+    glassHeroFrame: false,
+    showCornerCalligraphyWatermark: false,
+  },
+  {
+    id: 'liquid-glass-sanctuary',
+    category: 'editorial',
+    name: 'Liquid Glass Sanctuary',
+    subtitle: 'Floating Glass Hero Card • Aurora Mesh',
+    description:
+      'Modern web Liquid Glass hero panel floating over a luminous aurora mesh backdrop with refractive caustic edges, 24K gold title, and crisp typography.',
+    tags: ['Liquid Glass', 'Glass Hero', 'Modern Web'],
+    previewPalette: {
+      bgStart: '#070b18',
+      bgEnd: '#1a1130',
+      accent: '#F59E0B',
+      titleColor: '#FEF3C7',
+      surface: '#111827',
+    },
+    layoutMode: 'glass-hero-card',
+    accentColor: '#F59E0B',
+    secondaryColor: '#FDE68A',
+    badgeText: 'FULL SURAH • 4K UHD',
+    badgeDotColor: '#F59E0B',
+    hookTitle: 'HEART SOOTHING RECITATION',
+    hookSubtitle: 'Immersive Spiritual Sanctuary',
+    bgType: 'gradient',
+    bgSceneStyle: 'aurora-mesh',
+    bgPresetUrl: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?q=80&w=1920&auto=format&fit=crop',
+    bgGradientFrom: '#070b18',
+    bgGradientTo: '#1a1130',
+    bgGradientAngle: 135,
+    bgOverlayOpacity: 0.16,
+    bgOverlayColor: '#04060d',
+    bgBlur: 0,
+    bgColorGrade: 'natural',
+    bgFilmGrain: 0.02,
+    geometricLatticeOpacity: 0.04,
+    mushafBorderStyle: 'none',
+    showArchFrame: false,
+    showArabesqueCorners: false,
+    showSunRays: false,
+    showGoldenSparks: true,
+    goldGradientText: true,
+    titleMaterialFinish: 'liquid-gold',
+    titleFontFamily: 'Cinzel',
+    arabicFontFamily: 'Amiri',
+    titleFontSizeMultiplier: 1.0,
+    showSurahCalligraphy: true,
+    calligraphyMedallion: false,
+    showReciterPortrait: false,
+    titleLanguageMode: 'calligraphy-english',
+    showHookTitle: true,
+    hookTitleBgStyle: 'glass-card',
+    showChannelLogo: true,
+    channelLogoPosition: 'top-left',
+    activeBadge: '4k-uhd',
+    directionalShadowRamp: false,
+    glassStyle: 'liquid-glass',
+    glassBlur: 24,
+    glassOpacity: 0.18,
+    glassTintColor: '#F59E0B',
+    glassBorderOpacity: 0.75,
+    glassCornerRadius: 26,
+    glassGrainIntensity: 0.04,
+    glassHeroFrame: true,
+  },
+  {
+    id: 'bento-studio-pro',
+    category: 'reciter',
+    name: 'Bento Grid Studio',
+    subtitle: 'Deep Glass 2.0 • Modular Bento Tiles',
+    description:
+      'Linear/Vercel-inspired Bento Grid hero combining a main Deep Glass 2.0 Surah card with stacked Reciter Portrait and Featured Ayah Quote glass tiles.',
+    tags: ['Bento Grid', 'Deep Glass 2.0', 'Reciter'],
+    previewPalette: {
+      bgStart: '#060a14',
+      bgEnd: '#101d33',
+      accent: '#38BDF8',
+      titleColor: '#F8FAFC',
+      surface: '#0c1424',
+    },
+    layoutMode: 'bento-grid-hero',
+    accentColor: '#38BDF8',
+    secondaryColor: '#BAE6FD',
+    badgeText: 'TADABBUR & REFLECTION',
+    badgeDotColor: '#38BDF8',
+    hookTitle: 'LISTEN WITH PRESENCE OF HEART',
+    hookSubtitle: 'Clean Studio Recitation',
+    bgType: 'gradient',
+    bgSceneStyle: 'starlit-horizon',
+    bgPresetUrl: 'https://images.unsplash.com/photo-1518837695005-2083093ee35b?q=80&w=1920&auto=format&fit=crop',
+    bgGradientFrom: '#060a14',
+    bgGradientTo: '#101d33',
+    bgGradientAngle: 140,
+    bgOverlayOpacity: 0.18,
+    bgOverlayColor: '#03060c',
+    bgBlur: 0,
+    bgColorGrade: 'midnight-tahajjud',
+    bgFilmGrain: 0.02,
+    geometricLatticeOpacity: 0.03,
+    mushafBorderStyle: 'none',
+    showArchFrame: false,
+    showArabesqueCorners: false,
+    showSunRays: false,
+    showGoldenSparks: false,
+    goldGradientText: false,
+    titleMaterialFinish: 'pearl-platinum',
+    titleFontFamily: 'Inter',
+    arabicFontFamily: 'Amiri',
+    titleFontSizeMultiplier: 0.98,
+    showSurahCalligraphy: true,
+    calligraphyMedallion: false,
+    showReciterPortrait: true,
+    reciterPortraitPosition: 'right',
+    reciterPortraitFrameStyle: 'card-glow',
+    reciterPortraitFeatherWidth: 0.32,
+    reciterPortraitScale: 1.05,
+    reciterPortraitGlow: true,
+    reciterPortraitWarmth: -0.05,
+    reciterPortraitRimColor: '#38BDF8',
+    titleLanguageMode: 'calligraphy-english',
+    showHookTitle: true,
+    hookTitleBgStyle: 'glass-card',
+    showAyahQuote: true,
+    ayahQuoteStyle: 'glass-plaque',
+    ayahQuoteShowTranslation: true,
+    showChannelLogo: true,
+    channelLogoPosition: 'top-left',
+    activeBadge: 'must-listen',
+    directionalShadowRamp: false,
+    glassStyle: 'deep-glass',
+    glassBlur: 28,
+    glassOpacity: 0.52,
+    glassTintColor: '#38BDF8',
+    glassBorderOpacity: 0.58,
+    glassCornerRadius: 20,
+    glassGrainIntensity: 0.06,
+    glassHeroFrame: true,
+  },
+  {
+    id: 'aurora-spotlight-noir',
+    category: 'editorial',
+    name: 'Aurora Spotlight Glass',
+    subtitle: 'Spotlight Hero • Tinted Grainy Glass',
+    description:
+      'Dark Raycast-inspired aurora spotlight with emerald-tinted grainy glass dock, monumental serif typography, and subtle geometric texture.',
+    tags: ['Aurora Hero', 'Tinted Glass', 'Grainy'],
+    previewPalette: {
+      bgStart: '#030d0b',
+      bgEnd: '#09241f',
+      accent: '#10B981',
+      titleColor: '#ECFDF5',
+      surface: '#061915',
+    },
+    layoutMode: 'spotlight-aurora',
+    accentColor: '#10B981',
+    secondaryColor: '#A7F3D0',
+    badgeText: 'NOBLE QURAN • 4K',
+    badgeDotColor: '#10B981',
+    hookTitle: 'TRANQUIL QURAN RECITATION',
+    hookSubtitle: 'Peace of the Soul & Mind',
+    bgType: 'gradient',
+    bgSceneStyle: 'aurora-mesh',
+    bgPresetUrl: 'https://images.unsplash.com/photo-1448375240586-882707db888b?q=80&w=1920&auto=format&fit=crop',
+    bgGradientFrom: '#030d0b',
+    bgGradientTo: '#09241f',
+    bgGradientAngle: 145,
+    bgOverlayOpacity: 0.16,
+    bgOverlayColor: '#020907',
+    bgBlur: 0,
+    bgColorGrade: 'fajr-mist',
+    bgFilmGrain: 0.03,
+    geometricLatticeOpacity: 0.05,
+    mushafBorderStyle: 'none',
+    showArchFrame: false,
+    showArabesqueCorners: false,
+    showSunRays: true,
+    showGoldenSparks: false,
+    goldGradientText: false,
+    titleMaterialFinish: 'emerald-jade',
+    titleFontFamily: 'Playfair Display',
+    arabicFontFamily: 'Amiri',
+    titleFontSizeMultiplier: 1.04,
+    showSurahCalligraphy: true,
+    calligraphyMedallion: false,
+    showReciterPortrait: false,
+    titleLanguageMode: 'calligraphy-english',
+    showHookTitle: true,
+    hookTitleBgStyle: 'glass-card',
+    showAyahQuote: false,
+    showChannelLogo: true,
+    channelLogoPosition: 'bottom-center',
+    activeBadge: 'full-surah',
+    directionalShadowRamp: false,
+    glassStyle: 'tinted-glass',
+    glassBlur: 22,
+    glassOpacity: 0.40,
+    glassTintColor: '#10B981',
+    glassBorderOpacity: 0.65,
+    glassCornerRadius: 20,
+    glassGrainIntensity: 0.36,
+    glassHeroFrame: false,
+  },
 ];
 
 /**
@@ -1347,7 +1960,10 @@ export const THUMBNAIL_FONT_OPTIONS: Array<{
   { id: 'Hind Siliguri', label: 'Hind Siliguri (Modern Bangla)', category: 'bengali' },
   { id: 'Tiro Bangla', label: 'Tiro Bangla (Classic Editorial)', category: 'bengali' },
   { id: 'Noto Sans Bengali', label: 'Noto Sans Bengali', category: 'bengali' },
+  { id: 'Oswald', label: 'Oswald (Bold Condensed Display)', category: 'english' },
+  { id: 'Barlow Condensed', label: 'Barlow Condensed (Modern Tall)', category: 'english' },
   { id: 'Cinzel', label: 'Cinzel (Monumental Serif)', category: 'english' },
+  { id: 'Playfair Display', label: 'Playfair Display (Editorial Serif)', category: 'english' },
   { id: 'Inter', label: 'Inter (Clean Sans)', category: 'english' },
   { id: 'Amiri', label: 'Amiri (Classical Naskh)', category: 'arabic' },
   { id: 'Lateef', label: 'Lateef (Graceful Naskh)', category: 'arabic' },
@@ -1368,6 +1984,1037 @@ export const TEXT_MATERIAL_FINISH_OPTIONS: Array<{
   { id: 'pure-white', label: 'Pure White', swatch: '#FFFFFF' },
   { id: 'custom', label: 'Custom Color', swatch: '#A855F7' },
 ];
+
+export const TEXT_GRADIENT_PRESETS: TextGradientPresetOption[] = [
+  {
+    id: 'royal-amber-gold',
+    name: 'Royal Amber Gold',
+    swatch: 'linear-gradient(180deg, #FFFBEB 0%, #FDE68A 35%, #F59E0B 70%, #B45309 100%)',
+    gradient: {
+      kind: 'linear',
+      angle: 90,
+      stops: [
+        { offset: 0, color: '#FFFBEB' },
+        { offset: 0.35, color: '#FDE68A' },
+        { offset: 0.72, color: '#F59E0B' },
+        { offset: 1, color: '#B45309' },
+      ],
+    },
+  },
+  {
+    id: 'sunset-amber-coral',
+    name: 'Sunset Amber',
+    swatch: 'linear-gradient(135deg, #FEF08A 0%, #FB923C 50%, #DC2626 100%)',
+    gradient: {
+      kind: 'linear',
+      angle: 135,
+      stops: [
+        { offset: 0, color: '#FEF08A' },
+        { offset: 0.5, color: '#FB923C' },
+        { offset: 1, color: '#DC2626' },
+      ],
+    },
+  },
+  {
+    id: 'medina-emerald-teal',
+    name: 'Medina Emerald',
+    swatch: 'linear-gradient(180deg, #ECFDF5 0%, #6EE7B7 40%, #10B981 75%, #047857 100%)',
+    gradient: {
+      kind: 'linear',
+      angle: 90,
+      stops: [
+        { offset: 0, color: '#ECFDF5' },
+        { offset: 0.4, color: '#6EE7B7' },
+        { offset: 0.75, color: '#10B981' },
+        { offset: 1, color: '#047857' },
+      ],
+    },
+  },
+  {
+    id: 'celestial-sapphire',
+    name: 'Celestial Sapphire',
+    swatch: 'linear-gradient(135deg, #F0F9FF 0%, #7DD3FC 38%, #0284C7 75%, #1E3A8A 100%)',
+    gradient: {
+      kind: 'linear',
+      angle: 120,
+      stops: [
+        { offset: 0, color: '#F0F9FF' },
+        { offset: 0.38, color: '#7DD3FC' },
+        { offset: 0.75, color: '#0284C7' },
+        { offset: 1, color: '#1E3A8A' },
+      ],
+    },
+  },
+  {
+    id: 'desert-rose-gold',
+    name: 'Desert Rose Gold',
+    swatch: 'linear-gradient(180deg, #FFF1F2 0%, #FECDD3 38%, #E11D48 75%, #9F1239 100%)',
+    gradient: {
+      kind: 'linear',
+      angle: 90,
+      stops: [
+        { offset: 0, color: '#FFF1F2' },
+        { offset: 0.38, color: '#FDA4AF' },
+        { offset: 0.75, color: '#F43F5E' },
+        { offset: 1, color: '#881337' },
+      ],
+    },
+  },
+  {
+    id: 'aurora-gold-emerald',
+    name: 'Gold & Emerald',
+    swatch: 'linear-gradient(90deg, #FDE68A 0%, #F59E0B 45%, #34D399 100%)',
+    gradient: {
+      kind: 'linear',
+      angle: 0,
+      stops: [
+        { offset: 0, color: '#FDE68A' },
+        { offset: 0.48, color: '#F59E0B' },
+        { offset: 1, color: '#34D399' },
+      ],
+    },
+  },
+  {
+    id: 'midnight-violet-silver',
+    name: 'Amethyst Silver',
+    swatch: 'linear-gradient(180deg, #FFFFFF 0%, #DDD6FE 42%, #8B5CF6 78%, #4C1D95 100%)',
+    gradient: {
+      kind: 'linear',
+      angle: 90,
+      stops: [
+        { offset: 0, color: '#FFFFFF' },
+        { offset: 0.42, color: '#DDD6FE' },
+        { offset: 0.78, color: '#8B5CF6' },
+        { offset: 1, color: '#4C1D95' },
+      ],
+    },
+  },
+  {
+    id: 'pearl-ice-mist',
+    name: 'Pearl Mist',
+    swatch: 'linear-gradient(180deg, #FFFFFF 0%, #E2E8F0 52%, #94A3B8 100%)',
+    gradient: {
+      kind: 'linear',
+      angle: 90,
+      stops: [
+        { offset: 0, color: '#FFFFFF' },
+        { offset: 0.52, color: '#E2E8F0' },
+        { offset: 1, color: '#94A3B8' },
+      ],
+    },
+  },
+  {
+    id: 'radial-spotlight-gold',
+    name: 'Spotlight Gold',
+    swatch: 'radial-gradient(circle, #FFFDF2 0%, #FBBF24 55%, #92400E 100%)',
+    gradient: {
+      kind: 'radial',
+      angle: 90,
+      stops: [
+        { offset: 0, color: '#FFFDF2' },
+        { offset: 0.55, color: '#FBBF24' },
+        { offset: 1, color: '#92400E' },
+      ],
+    },
+  },
+  {
+    id: 'crimson-ruby-amber',
+    name: 'Ruby Amber',
+    swatch: 'linear-gradient(135deg, #FEF3C7 0%, #F59E0B 45%, #B91C1C 100%)',
+    gradient: {
+      kind: 'linear',
+      angle: 135,
+      stops: [
+        { offset: 0, color: '#FEF3C7' },
+        { offset: 0.45, color: '#F59E0B' },
+        { offset: 1, color: '#B91C1C' },
+      ],
+    },
+  },
+];
+
+export const TEXT_STYLE_PRESETS: TextStylePresetOption[] = [
+  {
+    id: 'liquid-gold-24k',
+    name: '24K Forged Gold',
+    category: 'metallic',
+    description: 'Chiseled 24K hammered gold with studio horizon reflections & specular glints',
+    swatchCss: 'linear-gradient(180deg, #FFFDF2 0%, #FDE68A 30%, #F5B335 65%, #92400E 100%)',
+    style: {
+      presetId: 'liquid-gold-24k',
+      fillMode: 'metallic',
+      metallicKind: 'liquid-gold',
+      materialShader: 'pbr-metal',
+      bevelProfile: 'chisel-hard',
+      bevelDepth: 0.85,
+      bevelWidth: 0.085,
+      surfaceTexture: 'hammered-foil',
+      specularGlints: 0.55,
+      studioContrast: 1.35,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.92,
+      reflectionAngle: -16,
+      bevelHighlight: 0.82,
+      strokeEnabled: true,
+      strokeColor: 'rgba(10, 6, 2, 0.55)',
+      strokeWidth: 1.2,
+      extrudeDepth: 3,
+      extrudeColor: '#5C2D06',
+      extrudeAngle: 114,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.88)',
+      shadowBlur: 18,
+      shadowOffsetX: 0,
+      shadowOffsetY: 5,
+      glowEnabled: false,
+      glowColor: '#F59E0B',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: '3d-extruded-gold',
+    name: 'Royal 3D Gold',
+    category: 'decorative',
+    description: 'Monumental 3D extruded gold with deep shaded metallic side walls',
+    swatchCss: 'linear-gradient(180deg, #FFFDF2 0%, #FDE68A 35%, #F59E0B 70%, #78350F 100%)',
+    style: {
+      presetId: '3d-extruded-gold',
+      fillMode: 'metallic',
+      metallicKind: 'specular-gold',
+      materialShader: 'pbr-metal',
+      bevelProfile: 'chisel-hard',
+      bevelDepth: 0.92,
+      bevelWidth: 0.09,
+      surfaceTexture: 'smooth',
+      specularGlints: 0.7,
+      studioContrast: 1.45,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.95,
+      reflectionAngle: -18,
+      bevelHighlight: 0.88,
+      strokeEnabled: true,
+      strokeColor: 'rgba(14, 7, 2, 0.62)',
+      strokeWidth: 1.0,
+      extrudeDepth: 11,
+      extrudeColor: '#5C2D06',
+      extrudeAngle: 112,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.92)',
+      shadowBlur: 22,
+      shadowOffsetX: 3,
+      shadowOffsetY: 9,
+      glowEnabled: false,
+      glowColor: '#F59E0B',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'specular-chrome',
+    name: 'Liquid Chrome',
+    category: 'metallic',
+    description: 'Mirror-polished 3D silver chrome with sharp studio horizon reflection',
+    swatchCss: 'linear-gradient(175deg, #FFFFFF 0%, #E2E8F0 30%, #334155 50%, #F8FAFC 58%, #94A3B8 80%, #1E293B 100%)',
+    style: {
+      presetId: 'specular-chrome',
+      fillMode: 'metallic',
+      metallicKind: 'mirror-chrome',
+      materialShader: 'pbr-metal',
+      bevelProfile: 'smooth-round',
+      bevelDepth: 0.95,
+      bevelWidth: 0.095,
+      surfaceTexture: 'smooth',
+      specularGlints: 0.65,
+      studioContrast: 1.65,
+      extrudeMetallic: true,
+      reflectionIntensity: 1.0,
+      reflectionAngle: -14,
+      bevelHighlight: 0.9,
+      strokeEnabled: true,
+      strokeColor: 'rgba(4, 8, 18, 0.6)',
+      strokeWidth: 1.0,
+      extrudeDepth: 4,
+      extrudeColor: '#1E293B',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.90)',
+      shadowBlur: 20,
+      shadowOffsetX: 0,
+      shadowOffsetY: 6,
+      glowEnabled: false,
+      glowColor: '#E2E8F0',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'metallic-amber-reflection',
+    name: 'Brushed Champagne',
+    category: 'metallic',
+    description: 'Fine brushed champagne gold with warm architectural sheen',
+    swatchCss: 'linear-gradient(180deg, #FFFBEB 0%, #FDE68A 42%, #D97706 75%, #92400E 100%)',
+    style: {
+      presetId: 'metallic-amber-reflection',
+      fillMode: 'metallic',
+      metallicKind: 'specular-gold',
+      materialShader: 'pbr-metal',
+      bevelProfile: 'smooth-round',
+      bevelDepth: 0.72,
+      bevelWidth: 0.08,
+      surfaceTexture: 'brushed-horizontal',
+      specularGlints: 0.25,
+      studioContrast: 1.15,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.78,
+      reflectionAngle: -14,
+      bevelHighlight: 0.72,
+      strokeEnabled: true,
+      strokeColor: 'rgba(12, 8, 4, 0.52)',
+      strokeWidth: 1.1,
+      extrudeDepth: 2,
+      extrudeColor: '#5C2D06',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.88)',
+      shadowBlur: 18,
+      shadowOffsetX: 0,
+      shadowOffsetY: 5,
+      glowEnabled: false,
+      glowColor: '#FBBF24',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'rose-gold-foil',
+    name: 'Imperial Rose Gold',
+    category: 'metallic',
+    description: 'Smooth sculpted 18K rose gold with studio softbox speculars',
+    swatchCss: 'linear-gradient(180deg, #FFF1F2 0%, #FECDD3 34%, #E11D48 68%, #881337 100%)',
+    style: {
+      presetId: 'rose-gold-foil',
+      fillMode: 'metallic',
+      metallicKind: 'rose-gold',
+      materialShader: 'pbr-metal',
+      bevelProfile: 'smooth-round',
+      bevelDepth: 0.85,
+      bevelWidth: 0.085,
+      surfaceTexture: 'smooth',
+      specularGlints: 0.5,
+      studioContrast: 1.35,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.9,
+      reflectionAngle: -16,
+      bevelHighlight: 0.8,
+      strokeEnabled: true,
+      strokeColor: 'rgba(20, 6, 12, 0.58)',
+      strokeWidth: 1.1,
+      extrudeDepth: 4,
+      extrudeColor: '#4C1022',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.88)',
+      shadowBlur: 18,
+      shadowOffsetX: 0,
+      shadowOffsetY: 5,
+      glowEnabled: false,
+      glowColor: '#FB7185',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'burnished-copper',
+    name: 'Damascus Bronze',
+    category: 'metallic',
+    description: 'Hammered antique bronze & burnished copper with warm reflections',
+    swatchCss: 'linear-gradient(180deg, #FFEDD5 0%, #FB923C 36%, #9A3412 70%, #431407 100%)',
+    style: {
+      presetId: 'burnished-copper',
+      fillMode: 'metallic',
+      metallicKind: 'burnished-copper',
+      materialShader: 'pbr-metal',
+      bevelProfile: 'chisel-hard',
+      bevelDepth: 0.88,
+      bevelWidth: 0.085,
+      surfaceTexture: 'hammered-foil',
+      specularGlints: 0.35,
+      studioContrast: 1.4,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.85,
+      reflectionAngle: -18,
+      bevelHighlight: 0.78,
+      strokeEnabled: true,
+      strokeColor: 'rgba(15, 6, 2, 0.6)',
+      strokeWidth: 1.1,
+      extrudeDepth: 5,
+      extrudeColor: '#3B1506',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.90)',
+      shadowBlur: 18,
+      shadowOffsetX: 0,
+      shadowOffsetY: 6,
+      glowEnabled: false,
+      glowColor: '#EA580C',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'gunmetal-steel',
+    name: 'Titanium Gunmetal',
+    category: 'metallic',
+    description: 'Brushed dark titanium steel with crisp beveled silver edges',
+    swatchCss: 'linear-gradient(180deg, #F8FAFC 0%, #94A3B8 35%, #334155 64%, #0F172A 100%)',
+    style: {
+      presetId: 'gunmetal-steel',
+      fillMode: 'metallic',
+      metallicKind: 'gunmetal-steel',
+      materialShader: 'pbr-metal',
+      bevelProfile: 'chisel-hard',
+      bevelDepth: 0.85,
+      bevelWidth: 0.085,
+      surfaceTexture: 'brushed-horizontal',
+      specularGlints: 0.4,
+      studioContrast: 1.5,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.88,
+      reflectionAngle: -14,
+      bevelHighlight: 0.8,
+      strokeEnabled: true,
+      strokeColor: 'rgba(0, 0, 0, 0.65)',
+      strokeWidth: 1.1,
+      extrudeDepth: 4,
+      extrudeColor: '#0F172A',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.90)',
+      shadowBlur: 18,
+      shadowOffsetX: 0,
+      shadowOffsetY: 5,
+      glowEnabled: false,
+      glowColor: '#94A3B8',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'obsidian-gold-bevel',
+    name: 'Obsidian & Gold',
+    category: 'decorative',
+    description: 'Glossy piano-black obsidian inlay set inside a sculpted 24K gold frame',
+    swatchCss: 'linear-gradient(180deg, #FDE68A 0%, #1E293B 24%, #09090B 76%, #D97706 100%)',
+    style: {
+      presetId: 'obsidian-gold-bevel',
+      fillMode: 'metallic',
+      metallicKind: 'specular-gold',
+      materialShader: 'framed-inlay',
+      inlayKind: 'obsidian',
+      bevelProfile: 'framed-bevel',
+      bevelDepth: 0.95,
+      bevelWidth: 0.11,
+      surfaceTexture: 'smooth',
+      specularGlints: 0.6,
+      studioContrast: 1.5,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.95,
+      reflectionAngle: -16,
+      bevelHighlight: 0.88,
+      strokeEnabled: true,
+      strokeColor: 'rgba(20, 10, 2, 0.65)',
+      strokeWidth: 1.0,
+      extrudeDepth: 5,
+      extrudeColor: '#451A03',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.92)',
+      shadowBlur: 20,
+      shadowOffsetX: 0,
+      shadowOffsetY: 6,
+      glowEnabled: false,
+      glowColor: '#F59E0B',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'carrara-marble-gold',
+    name: 'Marble & Gold Trim',
+    category: 'decorative',
+    description: 'Veined Carrara white marble inlay framed by 24K beveled gold',
+    swatchCss: 'linear-gradient(180deg, #FDE68A 0%, #F8FAFC 26%, #E2E8F0 74%, #D97706 100%)',
+    style: {
+      presetId: 'carrara-marble-gold',
+      fillMode: 'metallic',
+      metallicKind: 'specular-gold',
+      materialShader: 'framed-inlay',
+      inlayKind: 'carrara-marble',
+      bevelProfile: 'framed-bevel',
+      bevelDepth: 0.92,
+      bevelWidth: 0.105,
+      surfaceTexture: 'marble-vein',
+      specularGlints: 0.45,
+      studioContrast: 1.35,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.9,
+      reflectionAngle: -15,
+      bevelHighlight: 0.85,
+      strokeEnabled: true,
+      strokeColor: 'rgba(20, 10, 2, 0.58)',
+      strokeWidth: 1.0,
+      extrudeDepth: 5,
+      extrudeColor: '#451A03',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.90)',
+      shadowBlur: 20,
+      shadowOffsetX: 0,
+      shadowOffsetY: 6,
+      glowEnabled: false,
+      glowColor: '#F59E0B',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'double-rim-outline',
+    name: 'Silver & Gold Trim',
+    category: 'decorative',
+    description: 'Brushed platinum-silver face framed inside a sculpted gold bezel',
+    swatchCss: 'linear-gradient(180deg, #FDE68A 0%, #FFFFFF 28%, #CBD5E1 72%, #D97706 100%)',
+    style: {
+      presetId: 'double-rim-outline',
+      fillMode: 'metallic',
+      metallicKind: 'specular-gold',
+      materialShader: 'framed-inlay',
+      inlayKind: 'brushed-silver',
+      bevelProfile: 'framed-bevel',
+      bevelDepth: 0.9,
+      bevelWidth: 0.10,
+      surfaceTexture: 'brushed-horizontal',
+      specularGlints: 0.45,
+      studioContrast: 1.3,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.88,
+      reflectionAngle: -15,
+      bevelHighlight: 0.82,
+      strokeEnabled: true,
+      strokeColor: 'rgba(15, 8, 2, 0.55)',
+      strokeWidth: 1.0,
+      extrudeDepth: 4,
+      extrudeColor: '#451A03',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.90)',
+      shadowBlur: 18,
+      shadowOffsetX: 0,
+      shadowOffsetY: 6,
+      glowEnabled: false,
+      glowColor: '#F59E0B',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'emerald-jade-foil',
+    name: 'Emerald Crystal',
+    category: 'metallic',
+    description: 'Faceted deep emerald gemstone with crisp white dielectric glints',
+    swatchCss: 'linear-gradient(180deg, #ECFDF5 0%, #34D399 34%, #059669 68%, #022C22 100%)',
+    style: {
+      presetId: 'emerald-jade-foil',
+      fillMode: 'metallic',
+      metallicKind: 'emerald-foil',
+      materialShader: 'pbr-crystal',
+      bevelProfile: 'chisel-hard',
+      bevelDepth: 0.92,
+      bevelWidth: 0.09,
+      surfaceTexture: 'crystal-facet',
+      specularGlints: 0.65,
+      studioContrast: 1.5,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.95,
+      reflectionAngle: -16,
+      bevelHighlight: 0.85,
+      strokeEnabled: true,
+      strokeColor: 'rgba(2, 18, 12, 0.58)',
+      strokeWidth: 1.0,
+      extrudeDepth: 4,
+      extrudeColor: '#022C22',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.90)',
+      shadowBlur: 18,
+      shadowOffsetX: 0,
+      shadowOffsetY: 5,
+      glowEnabled: true,
+      glowColor: '#10B981',
+      glowBlur: 12,
+    },
+  },
+  {
+    id: 'royal-sapphire-foil',
+    name: 'Sapphire Crystal',
+    category: 'metallic',
+    description: 'Cut royal sapphire crystal with brilliant faceted edge highlights',
+    swatchCss: 'linear-gradient(180deg, #F0F9FF 0%, #38BDF8 34%, #0284C7 68%, #082F49 100%)',
+    style: {
+      presetId: 'royal-sapphire-foil',
+      fillMode: 'metallic',
+      metallicKind: 'sapphire-foil',
+      materialShader: 'pbr-crystal',
+      bevelProfile: 'chisel-hard',
+      bevelDepth: 0.92,
+      bevelWidth: 0.09,
+      surfaceTexture: 'crystal-facet',
+      specularGlints: 0.65,
+      studioContrast: 1.5,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.95,
+      reflectionAngle: -16,
+      bevelHighlight: 0.85,
+      strokeEnabled: true,
+      strokeColor: 'rgba(2, 10, 24, 0.58)',
+      strokeWidth: 1.0,
+      extrudeDepth: 4,
+      extrudeColor: '#082F49',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.90)',
+      shadowBlur: 18,
+      shadowOffsetX: 0,
+      shadowOffsetY: 5,
+      glowEnabled: true,
+      glowColor: '#38BDF8',
+      glowBlur: 12,
+    },
+  },
+  {
+    id: 'ruby-crystal-gem',
+    name: 'Crimson Ruby Gem',
+    category: 'metallic',
+    description: 'Faceted deep crimson ruby gemstone with crisp diamond-like catchlights',
+    swatchCss: 'linear-gradient(180deg, #FFF1F2 0%, #FB7185 34%, #E11D48 68%, #4C0519 100%)',
+    style: {
+      presetId: 'ruby-crystal-gem',
+      fillMode: 'metallic',
+      metallicKind: 'rose-gold',
+      materialShader: 'pbr-crystal',
+      bevelProfile: 'chisel-hard',
+      bevelDepth: 0.92,
+      bevelWidth: 0.09,
+      surfaceTexture: 'crystal-facet',
+      specularGlints: 0.6,
+      studioContrast: 1.5,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.95,
+      reflectionAngle: -16,
+      bevelHighlight: 0.85,
+      strokeEnabled: true,
+      strokeColor: 'rgba(24, 4, 10, 0.58)',
+      strokeWidth: 1.0,
+      extrudeDepth: 4,
+      extrudeColor: '#4C0519',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.90)',
+      shadowBlur: 18,
+      shadowOffsetX: 0,
+      shadowOffsetY: 5,
+      glowEnabled: true,
+      glowColor: '#F43F5E',
+      glowBlur: 10,
+    },
+  },
+  {
+    id: 'luminous-noor-glow',
+    name: 'Sunlit Noor Gold',
+    category: 'decorative',
+    description: 'Chiseled warm gold letters with subtle sunlit atmospheric halo',
+    swatchCss: 'linear-gradient(180deg, #FFFFFF 0%, #FEF08A 40%, #F59E0B 82%, #B45309 100%)',
+    style: {
+      presetId: 'luminous-noor-glow',
+      fillMode: 'metallic',
+      metallicKind: 'liquid-gold',
+      materialShader: 'pbr-metal',
+      bevelProfile: 'chisel-hard',
+      bevelDepth: 0.75,
+      bevelWidth: 0.08,
+      surfaceTexture: 'smooth',
+      specularGlints: 0.5,
+      studioContrast: 1.25,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.8,
+      reflectionAngle: -15,
+      bevelHighlight: 0.7,
+      strokeEnabled: true,
+      strokeColor: 'rgba(15, 10, 4, 0.50)',
+      strokeWidth: 1.0,
+      extrudeDepth: 2,
+      extrudeColor: '#5C2D06',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.82)',
+      shadowBlur: 16,
+      shadowOffsetX: 0,
+      shadowOffsetY: 4,
+      glowEnabled: true,
+      glowColor: '#F59E0B',
+      glowBlur: 20,
+    },
+  },
+  {
+    id: 'embossed-parchment',
+    name: 'Carved Gold Leaf',
+    category: 'editorial',
+    description: 'Recessed hammered gold leaf relief for classic manuscript backgrounds',
+    swatchCss: 'linear-gradient(180deg, #FEF3C7 0%, #D97706 60%, #78350F 100%)',
+    style: {
+      presetId: 'embossed-parchment',
+      fillMode: 'metallic',
+      metallicKind: 'burnished-copper',
+      materialShader: 'pbr-metal',
+      bevelProfile: 'engraved-recess',
+      bevelDepth: 0.85,
+      bevelWidth: 0.085,
+      surfaceTexture: 'hammered-foil',
+      specularGlints: 0.25,
+      studioContrast: 1.2,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.7,
+      reflectionAngle: -10,
+      bevelHighlight: 0.75,
+      strokeEnabled: true,
+      strokeColor: 'rgba(41, 20, 4, 0.65)',
+      strokeWidth: 1.2,
+      extrudeDepth: 2,
+      extrudeColor: '#451A03',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.80)',
+      shadowBlur: 12,
+      shadowOffsetX: 0,
+      shadowOffsetY: 4,
+      glowEnabled: false,
+      glowColor: '#F59E0B',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'split-horizon-gold',
+    name: 'Split Horizon Gold',
+    category: 'gradient',
+    description: 'Crisp horizon reflection across chiseled 24K metallic faces',
+    swatchCss: 'linear-gradient(180deg, #FFFBEB 0%, #FDE68A 46%, #B45309 52%, #F59E0B 100%)',
+    style: {
+      presetId: 'split-horizon-gold',
+      fillMode: 'metallic',
+      metallicKind: 'specular-gold',
+      materialShader: 'pbr-metal',
+      bevelProfile: 'chisel-hard',
+      bevelDepth: 0.8,
+      bevelWidth: 0.08,
+      surfaceTexture: 'smooth',
+      specularGlints: 0.45,
+      studioContrast: 1.7,
+      extrudeMetallic: true,
+      reflectionIntensity: 0.96,
+      reflectionAngle: 0,
+      bevelHighlight: 0.78,
+      strokeEnabled: true,
+      strokeColor: 'rgba(0, 0, 0, 0.58)',
+      strokeWidth: 1.2,
+      extrudeDepth: 3,
+      extrudeColor: '#451A03',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.88)',
+      shadowBlur: 18,
+      shadowOffsetX: 0,
+      shadowOffsetY: 5,
+      glowEnabled: false,
+      glowColor: '#F59E0B',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'sunset-amber-gradient',
+    name: 'Sunset Saffron',
+    category: 'gradient',
+    description: 'Balanced vertical saffron-to-amber gradient with soft pillow lighting',
+    swatchCss: 'linear-gradient(180deg, #FEF9C3 0%, #FBBF24 45%, #EA580C 100%)',
+    style: {
+      presetId: 'sunset-amber-gradient',
+      fillMode: 'gradient',
+      materialShader: 'classic-gradient',
+      bevelProfile: 'pillow-soft',
+      bevelDepth: 0.55,
+      bevelWidth: 0.08,
+      surfaceTexture: 'smooth',
+      specularGlints: 0.15,
+      studioContrast: 1.0,
+      gradient: {
+        kind: 'linear',
+        angle: 90,
+        stops: [
+          { offset: 0, color: '#FEF9C3' },
+          { offset: 0.48, color: '#F59E0B' },
+          { offset: 1, color: '#EA580C' },
+        ],
+      },
+      reflectionIntensity: 0.35,
+      reflectionAngle: -15,
+      bevelHighlight: 0.35,
+      strokeEnabled: true,
+      strokeColor: 'rgba(0, 0, 0, 0.62)',
+      strokeWidth: 1.5,
+      extrudeDepth: 2,
+      extrudeColor: '#431407',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.86)',
+      shadowBlur: 18,
+      shadowOffsetX: 0,
+      shadowOffsetY: 5,
+      glowEnabled: false,
+      glowColor: '#F97316',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'celestial-aurora-gradient',
+    name: 'Medina Gold-Emerald',
+    category: 'gradient',
+    description: 'Uniform vertical champagne gold transitioning into rich Medina emerald',
+    swatchCss: 'linear-gradient(180deg, #FEF3C7 0%, #FBBF24 45%, #10B981 100%)',
+    style: {
+      presetId: 'celestial-aurora-gradient',
+      fillMode: 'gradient',
+      materialShader: 'classic-gradient',
+      bevelProfile: 'pillow-soft',
+      bevelDepth: 0.55,
+      bevelWidth: 0.08,
+      surfaceTexture: 'smooth',
+      specularGlints: 0.15,
+      studioContrast: 1.0,
+      gradient: {
+        kind: 'linear',
+        angle: 90,
+        stops: [
+          { offset: 0, color: '#FEF3C7' },
+          { offset: 0.45, color: '#FBBF24' },
+          { offset: 1, color: '#10B981' },
+        ],
+      },
+      reflectionIntensity: 0.35,
+      reflectionAngle: -15,
+      bevelHighlight: 0.35,
+      strokeEnabled: true,
+      strokeColor: 'rgba(0, 0, 0, 0.62)',
+      strokeWidth: 1.5,
+      extrudeDepth: 2,
+      extrudeColor: '#064E3B',
+      extrudeAngle: 115,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.86)',
+      shadowBlur: 18,
+      shadowOffsetX: 0,
+      shadowOffsetY: 5,
+      glowEnabled: false,
+      glowColor: '#34D399',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'hard-cinematic-shadow',
+    name: 'Editorial Silver Relief',
+    category: 'editorial',
+    description: 'Crisp pure platinum ivory face with solid 3D editorial depth',
+    swatchCss: 'linear-gradient(180deg, #FFFFFF 0%, #E2E8F0 100%)',
+    style: {
+      presetId: 'hard-cinematic-shadow',
+      fillMode: 'gradient',
+      materialShader: 'classic-gradient',
+      bevelProfile: 'pillow-soft',
+      bevelDepth: 0.45,
+      bevelWidth: 0.075,
+      surfaceTexture: 'smooth',
+      specularGlints: 0,
+      studioContrast: 1.0,
+      gradient: {
+        kind: 'linear',
+        angle: 90,
+        stops: [
+          { offset: 0, color: '#FFFFFF' },
+          { offset: 1, color: '#E2E8F0' },
+        ],
+      },
+      reflectionIntensity: 0.18,
+      reflectionAngle: 0,
+      bevelHighlight: 0.25,
+      strokeEnabled: true,
+      strokeColor: 'rgba(0, 0, 0, 0.72)',
+      strokeWidth: 1.5,
+      extrudeDepth: 7,
+      extrudeColor: '#09090B',
+      extrudeAngle: 122,
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.75)',
+      shadowBlur: 12,
+      shadowOffsetX: 4,
+      shadowOffsetY: 7,
+      glowEnabled: false,
+      glowColor: '#FFFFFF',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'satin-ivory',
+    name: 'Illuminated Pearl',
+    category: 'editorial',
+    description: 'Warm pearl-ivory with gentle 3D pillow softness & clean drop shadow',
+    swatchCss: 'linear-gradient(180deg, #FFFFFF 0%, #FFF6E0 55%, #E8C88B 100%)',
+    style: {
+      presetId: 'satin-ivory',
+      fillMode: 'gradient',
+      materialShader: 'classic-gradient',
+      bevelProfile: 'pillow-soft',
+      bevelDepth: 0.42,
+      bevelWidth: 0.075,
+      surfaceTexture: 'smooth',
+      specularGlints: 0,
+      studioContrast: 1.0,
+      gradient: {
+        kind: 'linear',
+        angle: 90,
+        stops: [
+          { offset: 0, color: '#FFFFFF' },
+          { offset: 0.55, color: '#FFF6E0' },
+          { offset: 1, color: '#E8C88B' },
+        ],
+      },
+      reflectionIntensity: 0.25,
+      reflectionAngle: 0,
+      bevelHighlight: 0.22,
+      strokeEnabled: true,
+      strokeColor: 'rgba(0, 0, 0, 0.52)',
+      strokeWidth: 1.4,
+      extrudeDepth: 0,
+      extrudeColor: '#000000',
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.80)',
+      shadowBlur: 16,
+      shadowOffsetX: 0,
+      shadowOffsetY: 4,
+      glowEnabled: false,
+      glowColor: '#FDE68A',
+      glowBlur: 0,
+    },
+  },
+  {
+    id: 'hollow-metallic-outline',
+    name: 'Hollow Gold Frame',
+    category: 'decorative',
+    description: 'Translucent interior framed by a sculpted 24K metallic gold border',
+    swatchCss: 'linear-gradient(180deg, rgba(253,230,138,0.22) 0%, rgba(245,158,11,0.32) 100%)',
+    style: {
+      presetId: 'hollow-metallic-outline',
+      fillMode: 'metallic',
+      metallicKind: 'specular-gold',
+      materialShader: 'pbr-metal',
+      bevelProfile: 'smooth-round',
+      bevelDepth: 0.8,
+      bevelWidth: 0.08,
+      surfaceTexture: 'smooth',
+      specularGlints: 0.3,
+      studioContrast: 1.25,
+      reflectionIntensity: 0.75,
+      reflectionAngle: -16,
+      bevelHighlight: 0.65,
+      strokeEnabled: true,
+      strokeColor: '#FBBF24',
+      strokeWidth: 3.2,
+      outerRimEnabled: true,
+      outerRimColor: 'rgba(0, 0, 0, 0.82)',
+      outerRimWidth: 1.6,
+      extrudeDepth: 0,
+      extrudeColor: '#000000',
+      shadowEnabled: true,
+      shadowColor: 'rgba(0, 0, 0, 0.85)',
+      shadowBlur: 16,
+      shadowOffsetX: 0,
+      shadowOffsetY: 4,
+      glowEnabled: true,
+      glowColor: '#F59E0B',
+      glowBlur: 12,
+      hollowFill: true,
+    },
+  },
+];
+
+export function cloneTextStyleConfig(style: TextStyleConfig): TextStyleConfig {
+  return {
+    ...style,
+    gradient: style.gradient
+      ? {
+          ...style.gradient,
+          stops: style.gradient.stops.map((s) => ({ ...s })),
+        }
+      : undefined,
+  };
+}
+
+export function resolveTextStylePreset(id?: TextStylePresetId): TextStylePresetOption {
+  return TEXT_STYLE_PRESETS.find((p) => p.id === id) || TEXT_STYLE_PRESETS[0];
+}
+
+export function resolveLegacyFinishToTextStyle(
+  finish: TextMaterialFinish | undefined,
+  customColor?: string
+): TextStyleConfig {
+  switch (finish) {
+    case 'champagne-ivory':
+      return cloneTextStyleConfig(resolveTextStylePreset('satin-ivory').style);
+    case 'pearl-platinum':
+      return {
+        ...cloneTextStyleConfig(resolveTextStylePreset('satin-ivory').style),
+        presetId: 'custom-style',
+        fillMode: 'gradient',
+        materialShader: 'classic-gradient',
+        bevelProfile: 'pillow-soft',
+        bevelDepth: 0.45,
+        gradient: {
+          kind: 'linear',
+          angle: 90,
+          stops: [
+            { offset: 0, color: '#FFFFFF' },
+            { offset: 0.52, color: '#F1F5F9' },
+            { offset: 1, color: '#CBD5E1' },
+          ],
+        },
+        reflectionIntensity: 0.25,
+      };
+    case 'emerald-jade':
+      return cloneTextStyleConfig(resolveTextStylePreset('emerald-jade-foil').style);
+    case 'pure-white':
+      return {
+        ...cloneTextStyleConfig(resolveTextStylePreset('satin-ivory').style),
+        presetId: 'custom-style',
+        fillMode: 'solid',
+        materialShader: 'classic-gradient',
+        bevelProfile: 'pillow-soft',
+        bevelDepth: 0.3,
+        solidColor: '#FFFFFF',
+        gradient: undefined,
+      };
+    case 'custom':
+      return {
+        ...cloneTextStyleConfig(resolveTextStylePreset('satin-ivory').style),
+        presetId: 'custom-style',
+        fillMode: 'solid',
+        materialShader: 'classic-gradient',
+        bevelProfile: 'pillow-soft',
+        bevelDepth: 0.3,
+        solidColor: customColor || '#FFFFFF',
+        gradient: undefined,
+      };
+    case 'liquid-gold':
+    default:
+      return cloneTextStyleConfig(resolveTextStylePreset('liquid-gold-24k').style);
+  }
+}
 
 export const DEFAULT_THUMBNAIL_CONFIG: ThumbnailConfig = {
   preset: 'nufais-gold',
@@ -1392,14 +3039,18 @@ export const DEFAULT_THUMBNAIL_CONFIG: ThumbnailConfig = {
 
   // Scripture & Calligraphy Centerpiece
   showSurahCalligraphy: true,
+  surahCalligraphyMode: 'ligature',
+  surahCalligraphySurahNumber: undefined,
+  surahCalligraphyCustomText: undefined,
+  surahCalligraphySvgId: 'bismillah-thuluth',
   surahCalligraphyScale: 1.15,
   surahCalligraphyColor: '#F59E0B',
   surahCalligraphyGlow: true,
   calligraphyMedallion: false,
 
-  showArabicSurahName: true,
+  showArabicSurahName: false,
   arabicSurahNameSize: 34,
-  arabicSurahNameColor: '#FFFFFF',
+  arabicSurahNameColor: '#FEF3C7',
 
   showEnglishSurahName: true,
   englishSurahNameText: undefined,
@@ -1434,6 +3085,11 @@ export const DEFAULT_THUMBNAIL_CONFIG: ThumbnailConfig = {
   reciterStyleText: undefined,
   showTranslationBadge: true,
   translationBadgeText: undefined,
+  reciterFontSizeScale: 1.0,
+  reciterTextColor: '#F8FAFC',
+  showOrnamentalDivider: true,
+  subtitleColor: undefined,
+  autoSyncWithVideo: true,
 
   // Reciter Portrait Feature
   showReciterPortrait: true,
@@ -1464,6 +3120,9 @@ export const DEFAULT_THUMBNAIL_CONFIG: ThumbnailConfig = {
   titleMetallicGold: true,
   titleFontSizeMultiplier: 1.0,
   titleMaterialFinish: 'liquid-gold',
+  titleTextStyle: cloneTextStyleConfig(TEXT_STYLE_PRESETS[0].style),
+  calligraphyInheritTitleStyle: true,
+  bilingualDualHero: true,
   titleFontFamily: 'Hind Siliguri',
   arabicFontFamily: 'Amiri',
   titleLetterSpacing: 0,
@@ -1489,6 +3148,18 @@ export const DEFAULT_THUMBNAIL_CONFIG: ThumbnailConfig = {
   channelLogoOpacity: 0.92,
   channelLogoGoldRing: true,
   channelLogoShowHandle: true,
+
+  // Modern Glass Blur System
+  glassStyle: 'deep-glass',
+  glassBlur: 22,
+  glassOpacity: 0.42,
+  glassTintColor: '#F59E0B',
+  glassBorderOpacity: 0.55,
+  glassCornerRadius: 20,
+  glassGrainIntensity: 0.35,
+  glassHeroFrame: false,
+  showCornerCalligraphyWatermark: false,
+  cornerWatermarkOpacity: 0.14,
 
   // Background Color Grading & Atmosphere
   bgColorGrade: 'natural',
@@ -1538,6 +3209,8 @@ export function extractReusableTemplateConfig(config: ThumbnailConfig): Partial<
     ayahQuoteArabicText: _quoteAr,
     ayahQuoteTranslationText: _quoteTr,
     ayahQuoteIndex: _quoteIdx,
+    surahCalligraphySurahNumber: _calligSurah,
+    surahCalligraphyCustomText: _calligCustom,
     ...rest
   } = config;
 
@@ -1545,8 +3218,15 @@ export function extractReusableTemplateConfig(config: ThumbnailConfig): Partial<
     ...rest,
     bgType: config.bgType === 'captured-frame' ? 'preset' : config.bgType,
     customLayers: Array.isArray(config.customLayers)
-      ? config.customLayers.map((l) => ({ ...l }))
+      ? config.customLayers.map((l) => ({
+          ...l,
+          textStyle: l.textStyle ? cloneTextStyleConfig(l.textStyle) : undefined,
+        }))
       : [],
+    titleTextStyle: config.titleTextStyle ? cloneTextStyleConfig(config.titleTextStyle) : undefined,
+    calligraphyTextStyle: config.calligraphyTextStyle
+      ? cloneTextStyleConfig(config.calligraphyTextStyle)
+      : undefined,
     layerTransforms: config.layerTransforms
       ? Object.fromEntries(
           Object.entries(config.layerTransforms).map(([k, v]) => [k, { ...v }])

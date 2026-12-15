@@ -5,6 +5,7 @@ import { ThumbnailCanvas, ThumbnailCanvasRef } from './ThumbnailCanvas';
 import { YouTubeFeedSimulatorModal } from './YouTubeFeedSimulatorModal';
 import { ThumbnailExportResolution, ThumbnailVariantSlot } from '../../../shared/thumbnail-types';
 import { getSurahByNumber } from '../../../shared/surahs';
+import { resolveActiveReciterInfo } from '../../../shared/reciter-utils';
 import {
   exportThumbnailVariantsBatch,
   resolveEffectiveVariants,
@@ -264,7 +265,7 @@ export const ThumbnailPreviewView: React.FC = () => {
         activeConfig: thumbnailConfig,
         variants: thumbnailVariants,
         videoConfig: config,
-        reciterInfo: reciters[config.reciterIndex],
+        reciterInfo: resolveActiveReciterInfo(config, reciters),
         customTimestamp,
         ayahs,
         resolution: exportResolution,
@@ -558,7 +559,7 @@ export const ThumbnailPreviewView: React.FC = () => {
             ref={canvasRef}
             config={thumbnailConfig}
             videoConfig={config}
-            reciterInfo={reciters[config.reciterIndex]}
+            reciterInfo={resolveActiveReciterInfo(config, reciters)}
             customTimestamp={customTimestamp}
             ayahs={ayahs}
             durationSeconds={durationSeconds}
@@ -595,7 +596,7 @@ export const ThumbnailPreviewView: React.FC = () => {
               <ThumbnailCanvas
                 config={thumbnailConfig}
                 videoConfig={config}
-                reciterInfo={reciters[config.reciterIndex]}
+                reciterInfo={resolveActiveReciterInfo(config, reciters)}
                 customTimestamp={customTimestamp}
                 ayahs={ayahs}
                 durationSeconds={durationSeconds}

@@ -76,6 +76,9 @@ export const VIDEO_STYLE_PRESETS: VideoStylePreset[] = [
     color: '#FB923C',
     config: {
       aspectRatio: '9:16',
+      verticalAlignment: 'middle',
+      verticalCustomOffset: -40,
+      shortsSafePadding: true,
       selectedQuranFont: 'KFGQPC Uthmanic Script HAFS',
       arabicTextColor: '#FFFFFF',
       arabicActiveColor: '#F97316',
@@ -92,7 +95,7 @@ export const VIDEO_STYLE_PRESETS: VideoStylePreset[] = [
       waveformGlow: true,
       waveformGlowIntensity: 2.2,
       waveformHeight: 80,
-      waveformPositionY: 82,
+      waveformPositionY: 72,
       kenBurnsEffect: true,
       overlayOpacity: 0.65,
       vignetteIntensity: 0.7,

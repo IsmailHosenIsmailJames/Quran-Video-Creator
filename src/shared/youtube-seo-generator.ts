@@ -2400,6 +2400,44 @@ export function generateYouTubeTags(
 }
 
 /**
+ * Formats a single keyword/tag into a valid YouTube #hashtag (preserving Bengali, Arabic & English).
+ */
+export function formatTagAsHashtag(rawTag: string): string {
+  const cleaned = (rawTag || '')
+    .trim()
+    .replace(/^#+/, '')
+    .replace(/['’"`.,!?():;[\]{}/\\|<>]+/g, '')
+    .replace(/[\s-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned ? `#${cleaned}` : '';
+}
+
+/**
+ * Formats an array of tags into space-separated #hashtags for YouTube Descriptions & Shorts.
+ */
+export function formatTagsAsHashtags(tags: string[], includeShorts: boolean = false): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  if (includeShorts) {
+    seen.add('#shorts');
+    out.push('#Shorts');
+  }
+
+  for (const tag of tags) {
+    const hash = formatTagAsHashtag(tag);
+    if (!hash) continue;
+    const key = hash.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(hash);
+    }
+  }
+  return out.join(' ');
+}
+
+/**
  * Evaluates current packaging & metadata against 2026 YouTube SEO & UX best practices.
  */
 export function evaluateYouTubeSeoHealth(params: {
@@ -2746,6 +2784,8 @@ export function formatFullYouTubeKitText(
   const pinnedComment =
     overrides?.pinnedComment || generatePinnedComment(config, ayahs, reciterInfo, options, customTimestamp);
   const lang: SeoLanguage = options.language || 'bn';
+  const resolvedFormat = resolveVideoFormat(config, ayahs, options.videoFormatMode);
+  const hashedTagsLine = formatTagsAsHashtags(tags, resolvedFormat === 'shorts');
 
   const abBlock =
     overrides?.altTitles && overrides.altTitles.length > 0
@@ -2770,12 +2810,16 @@ export function formatFullYouTubeKitText(
       `--------------------------------------------------------------------------------\n` +
       `${description}\n\n` +
       `================================================================================\n` +
-      `[৩] ইউটিউব ট্যাগসমূহ (YouTube Tags):\n` +
+      `[৩] ইউটিউব হ্যাশট্যাগসমূহ (# সহ — Shorts / Description-এর জন্য):\n` +
+      `--------------------------------------------------------------------------------\n` +
+      `${hashedTagsLine}\n\n` +
+      `================================================================================\n` +
+      `[৪] ইউটিউব স্টুডিও ট্যাগ বক্স (YouTube Studio Tags Box — Comma-separated):\n` +
       `--------------------------------------------------------------------------------\n` +
       `${tags.join(', ')}\n\n` +
       `মোট ট্যাগ অক্ষর: ${tags.join(', ').length} / ৫০০\n\n` +
       `================================================================================\n` +
-      `[৪] পিন্ড কমেন্ট (Pinned Comment):\n` +
+      `[৫] পিন্ড কমেন্ট (Pinned Comment):\n` +
       `--------------------------------------------------------------------------------\n` +
       `${pinnedComment}\n` +
       `================================================================================\n`;
@@ -2796,12 +2840,16 @@ export function formatFullYouTubeKitText(
       `--------------------------------------------------------------------------------\n` +
       `${description}\n\n` +
       `================================================================================\n` +
-      `[٣] الكلمات المفتاحية (Tags):\n` +
+      `[٣] الوسوم مع علامة # (للوصف والشورتس):\n` +
+      `--------------------------------------------------------------------------------\n` +
+      `${hashedTagsLine}\n\n` +
+      `================================================================================\n` +
+      `[٤] الكلمات المفتاحية (Tags Box):\n` +
       `--------------------------------------------------------------------------------\n` +
       `${tags.join(', ')}\n\n` +
       `إجمالي الأحرف: ${tags.join(', ').length} / 500\n\n` +
       `================================================================================\n` +
-      `[٤] التعليق المثبت (Pinned Comment):\n` +
+      `[٥] التعليق المثبت (Pinned Comment):\n` +
       `--------------------------------------------------------------------------------\n` +
       `${pinnedComment}\n` +
       `================================================================================\n`;
@@ -2822,12 +2870,16 @@ export function formatFullYouTubeKitText(
       `--------------------------------------------------------------------------------\n` +
       `${description}\n\n` +
       `================================================================================\n` +
-      `[3] YOUTUBE VIDEO TAGS (Paste into YouTube Studio Tags box):\n` +
+      `[3] YOUTUBE #HASHTAGS (With # prefix for Description / Shorts):\n` +
+      `--------------------------------------------------------------------------------\n` +
+      `${hashedTagsLine}\n\n` +
+      `================================================================================\n` +
+      `[4] YOUTUBE VIDEO TAGS (Paste into YouTube Studio Tags box):\n` +
       `--------------------------------------------------------------------------------\n` +
       `${tags.join(', ')}\n\n` +
       `Total Tag Characters: ${tags.join(', ').length} / 500\n\n` +
       `================================================================================\n` +
-      `[4] PINNED COMMENT SUGGESTION:\n` +
+      `[5] PINNED COMMENT SUGGESTION:\n` +
       `--------------------------------------------------------------------------------\n` +
       `${pinnedComment}\n` +
       `================================================================================\n`;

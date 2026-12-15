@@ -23,6 +23,8 @@ const {
   generateYouTubeDescription,
   generateYouTubeTags,
   generateYouTubeHashtags,
+  formatTagAsHashtag,
+  formatTagsAsHashtags,
   evaluateYouTubeSeoHealth,
   generatePinnedComment,
   generateLocalizedSeoPack,
@@ -187,6 +189,14 @@ console.log('  - Tags Character Count: ' + tagsString.length + ' / 500 character
 const tagsUnderLimit = tagsString.length <= 500;
 console.log('  - Under 500 Character Limit: ' + (tagsUnderLimit ? '✅ PASS' : '❌ FAIL'));
 if (!tagsUnderLimit) allPassed = false;
+
+const hashedTagsStr = formatTagsAsHashtags(tagsBn, true);
+const allTagsHaveHash =
+  hashedTagsStr.startsWith('#Shorts ') &&
+  hashedTagsStr.split(/\s+/).every((t) => t.startsWith('#') && t.length > 1) &&
+  formatTagAsHashtag('সূরা আল-মুলক') === '#সূরা_আল_মুলক';
+console.log('  - All Tags Formatted With # Prefix: ' + (allTagsHaveHash ? '✅ PASS' : '❌ FAIL'));
+if (!allTagsHaveHash) allPassed = false;
 
 // 6. Test Full Kit Text Export
 console.log('\nTesting 6: Full Text Export File Generation...');

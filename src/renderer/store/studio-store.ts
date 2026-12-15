@@ -33,6 +33,7 @@ import {
   ThumbnailVariantSlot,
   SavedThumbnailTemplate,
   extractReusableTemplateConfig,
+  resolveLegacyFinishToTextStyle,
   DEFAULT_THUMBNAIL_CONFIG,
   resolveThumbnailPresetOption,
 } from '../../shared/thumbnail-types';
@@ -233,7 +234,7 @@ interface StudioState {
   undoThumbnailConfig: () => void;
   redoThumbnailConfig: () => void;
   setSelectedThumbnailLayerId: (id: string | null) => void;
-  syncThumbnailFromVideo: () => void;
+  syncThumbnailFromVideo: (mode?: 'all' | 'look' | 'content') => void;
   addThumbnailCustomLayer: (layer: ThumbnailCustomLayer) => void;
   updateThumbnailCustomLayer: (id: string, partial: Partial<ThumbnailCustomLayer>) => void;
   removeThumbnailCustomLayer: (id: string) => void;
@@ -719,7 +720,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     });
   },
   setSelectedThumbnailLayerId: (selectedThumbnailLayerId) => set({ selectedThumbnailLayerId }),
-  syncThumbnailFromVideo: () => {
+  syncThumbnailFromVideo: (mode = 'all') => {
     const { config, thumbnailConfig, pastThumbnailConfigs } = get();
     const nextPast = [...pastThumbnailConfigs, thumbnailConfig].slice(-30);
     const mappedBorder =
@@ -728,25 +729,83 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         : config.mushafFrameStyle === 'hairline-divider'
         ? 'hairline-gold'
         : 'none';
+
+    const lookPatch: Partial<ThumbnailConfig> =
+      mode === 'all' || mode === 'look'
+        ? {
+            aspectRatio: config.aspectRatio,
+            width: config.aspectRatio === '9:16' ? 1080 : config.aspectRatio === '1:1' ? 1080 : 1280,
+            height: config.aspectRatio === '9:16' ? 1920 : config.aspectRatio === '1:1' ? 1080 : 720,
+            bgColorGrade: config.backgroundColorGrade || 'natural',
+            bgBlur: Math.min(16, config.backgroundBlur ?? thumbnailConfig.bgBlur ?? 0),
+            bgFilmGrain: config.backgroundFilmGrain ?? 0,
+            geometricLatticeOpacity: config.geometricWatermarkOpacity ?? 0,
+            mushafBorderStyle: mappedBorder,
+            accentThemeColor: config.titleCardThemeColor || config.arabicActiveColor || thumbnailConfig.accentThemeColor,
+            showArabesqueCorners: config.mushafFrameStyle === 'corner-arabesque',
+            showIslamicArchFrame: config.mushafFrameStyle === 'illuminated-arch',
+            showChannelLogo: Boolean(config.logoPath || config.channelHandle?.trim()),
+            channelLogoPosition:
+              config.brandingPosition === 'top-right' || config.brandingPosition === 'bottom-left'
+                ? config.brandingPosition
+                : thumbnailConfig.channelLogoPosition || 'top-left',
+            arabicFontFamily: config.selectedQuranFont || thumbnailConfig.arabicFontFamily || 'Amiri',
+            ...(config.backgroundType === 'image' && config.backgroundPath
+              ? { bgType: 'custom' as const, bgCustomUrl: config.backgroundPath }
+              : config.backgroundType === 'preset' && config.backgroundPath
+              ? { bgType: 'preset' as const, bgPresetUrl: config.backgroundPath }
+              : {}),
+          }
+        : {};
+
+    const mappedHeaderLang =
+      config.headerLanguage === 'bn'
+        ? 'bengali'
+        : config.headerLanguage === 'ar'
+        ? 'arabic'
+        : config.headerLanguage === 'en'
+        ? 'calligraphy-english'
+        : undefined;
+
+    const contentPatch: Partial<ThumbnailConfig> =
+      mode === 'all' || mode === 'content'
+        ? {
+            bengaliSurahTitleText: undefined,
+            englishSurahNameText: undefined,
+            englishMeaningText: undefined,
+            arabicCustomTitleText: undefined,
+            surahCalligraphySurahNumber: undefined,
+            surahCalligraphyCustomText: undefined,
+            ayahRangeBadgeText: undefined,
+            translationBadgeText: undefined,
+            reciterNameText: undefined,
+            bengaliReciterNameText: undefined,
+            arabicReciterNameText: undefined,
+            reciterStyleText: undefined,
+            reciterPortraitSource: config.customReciterImagePath ? 'custom' : 'auto',
+            reciterPortraitCustomUrl: config.customReciterImagePath || undefined,
+            showChannelLogo: Boolean(config.logoPath || config.channelHandle?.trim()),
+            ...(mappedHeaderLang ? { titleLanguageMode: mappedHeaderLang } : {}),
+            ...(config.introSubtitle?.trim() ? { hookTitleSubtitle: config.introSubtitle.trim() } : {}),
+          }
+        : {};
+
     set({
       thumbnailConfig: {
         ...thumbnailConfig,
-        bgColorGrade: config.backgroundColorGrade || 'natural',
-        bgBlur: Math.min(16, config.backgroundBlur ?? thumbnailConfig.bgBlur ?? 0),
-        bgFilmGrain: config.backgroundFilmGrain ?? 0,
-        geometricLatticeOpacity: config.geometricWatermarkOpacity ?? 0,
-        mushafBorderStyle: mappedBorder,
-        accentThemeColor: config.arabicActiveColor || thumbnailConfig.accentThemeColor,
-        showArabesqueCorners: config.mushafFrameStyle === 'corner-arabesque',
-        showIslamicArchFrame: config.mushafFrameStyle === 'illuminated-arch',
-        showChannelLogo: Boolean(config.logoPath),
-        arabicFontFamily: config.selectedQuranFont || thumbnailConfig.arabicFontFamily || 'Amiri',
+        ...lookPatch,
+        ...contentPatch,
       },
       pastThumbnailConfigs: nextPast,
       futureThumbnailConfigs: [],
       canUndoThumbnail: nextPast.length > 0,
       canRedoThumbnail: false,
-      statusMessage: 'Synced thumbnail atmosphere & colors from video studio',
+      statusMessage:
+        mode === 'look'
+          ? 'Synced thumbnail atmosphere & colors from video studio'
+          : mode === 'content'
+          ? 'Synced Surah, custom names & reciter from video studio'
+          : 'Synced look, Surah & custom names from video studio',
     });
   },
   addThumbnailCustomLayer: (layer) => {
@@ -1039,6 +1098,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           titleMetallicGold: preset.goldGradientText,
           titleMaterialFinish:
             preset.titleMaterialFinish ?? (preset.goldGradientText ? 'liquid-gold' : 'pure-white'),
+          titleTextStyle: resolveLegacyFinishToTextStyle(
+            preset.titleMaterialFinish ?? (preset.goldGradientText ? 'liquid-gold' : 'pure-white')
+          ),
           titleFontFamily: preset.titleFontFamily ?? 'Hind Siliguri',
           arabicFontFamily: preset.arabicFontFamily ?? 'Amiri',
           titleFontSizeMultiplier: preset.titleFontSizeMultiplier ?? 1.0,
@@ -1074,6 +1136,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           ayahQuoteShowTranslation: preset.ayahQuoteShowTranslation ?? true,
           showChannelLogo: preset.showChannelLogo ?? false,
           channelLogoPosition: preset.channelLogoPosition ?? 'top-left',
+          glassStyle: preset.glassStyle ?? 'deep-glass',
+          glassBlur: preset.glassBlur ?? 22,
+          glassOpacity: preset.glassOpacity ?? 0.42,
+          glassTintColor: preset.glassTintColor ?? preset.accentColor,
+          glassBorderOpacity: preset.glassBorderOpacity ?? 0.55,
+          glassCornerRadius: preset.glassCornerRadius ?? 20,
+          glassGrainIntensity: preset.glassGrainIntensity ?? 0.35,
+          glassHeroFrame: preset.glassHeroFrame ?? false,
+          showCornerCalligraphyWatermark: preset.showCornerCalligraphyWatermark ?? false,
+          cornerWatermarkOpacity: preset.cornerWatermarkOpacity ?? 0.14,
           showAyahRangeBadge:
             preset.layoutMode === 'reciter-focus' ? false : state.thumbnailConfig.showAyahRangeBadge,
           showTranslationBadge:
@@ -1119,8 +1191,50 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const nextPast = shouldPushSnapshot
         ? [...prevHistory, prevConfig].slice(-30)
         : prevHistory;
+      const touchesReciterIdentity =
+        partial.customReciterEnabled !== undefined ||
+        partial.customReciterName !== undefined ||
+        partial.customReciterNameBn !== undefined ||
+        partial.customReciterNameAr !== undefined ||
+        partial.customReciterStyle !== undefined ||
+        partial.customReciterImagePath !== undefined ||
+        partial.reciterIndex !== undefined;
+      const touchesSurahIdentity = partial.surahNumber !== undefined;
+
+      let nextThumb = state.thumbnailConfig;
+      if (state.thumbnailConfig.autoSyncWithVideo !== false && (touchesReciterIdentity || touchesSurahIdentity)) {
+        nextThumb = {
+          ...state.thumbnailConfig,
+          ...(touchesReciterIdentity
+            ? {
+                reciterNameText: undefined,
+                bengaliReciterNameText: undefined,
+                arabicReciterNameText: undefined,
+                reciterStyleText: undefined,
+                ...(partial.customReciterImagePath !== undefined
+                  ? {
+                      reciterPortraitSource: partial.customReciterImagePath ? 'custom' : 'auto',
+                      reciterPortraitCustomUrl: partial.customReciterImagePath || undefined,
+                    }
+                  : {}),
+              }
+            : {}),
+          ...(touchesSurahIdentity
+            ? {
+                bengaliSurahTitleText: undefined,
+                englishSurahNameText: undefined,
+                englishMeaningText: undefined,
+                arabicCustomTitleText: undefined,
+                surahCalligraphySurahNumber: undefined,
+                ayahRangeBadgeText: undefined,
+              }
+            : {}),
+        };
+      }
+
       return {
         config: { ...state.config, ...partial },
+        thumbnailConfig: nextThumb,
         activeVideoPresetId: touchesStylePreset ? null : state.activeVideoPresetId,
         pastConfigs: nextPast,
         futureConfigs: [],
@@ -2116,6 +2230,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     } else {
       set({ config: nextConfig });
     }
+    if (get().thumbnailConfig.autoSyncWithVideo !== false) {
+      set((state) => ({
+        thumbnailConfig: {
+          ...state.thumbnailConfig,
+          bengaliSurahTitleText: undefined,
+          englishSurahNameText: undefined,
+          englishMeaningText: undefined,
+          arabicCustomTitleText: undefined,
+          surahCalligraphySurahNumber: undefined,
+          ayahRangeBadgeText: undefined,
+        },
+      }));
+    }
     await get().refreshAyahSequence();
   },
 
@@ -2179,6 +2306,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       });
     } else {
       set({ config: nextConfig });
+    }
+    if (get().thumbnailConfig.autoSyncWithVideo !== false) {
+      set((state) => ({
+        thumbnailConfig: {
+          ...state.thumbnailConfig,
+          reciterNameText: undefined,
+          bengaliReciterNameText: undefined,
+          arabicReciterNameText: undefined,
+          reciterStyleText: undefined,
+        },
+      }));
     }
     await get().refreshAyahSequence();
   },

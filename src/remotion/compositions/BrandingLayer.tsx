@@ -7,6 +7,7 @@ interface BrandingLayerProps {
   channelHandle: string;
   position: 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left';
   scale: number;
+  shortsSafePadding?: boolean;
 }
 
 export const BrandingLayer: React.FC<BrandingLayerProps> = ({
@@ -14,9 +15,11 @@ export const BrandingLayer: React.FC<BrandingLayerProps> = ({
   channelHandle,
   position,
   scale,
+  shortsSafePadding = true,
 }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
+  const { fps, width, height } = useVideoConfig();
+  const isPortraitSafe = height > width && shortsSafePadding;
 
   // Entrance spring
   const popProgress = spring({
@@ -29,10 +32,10 @@ export const BrandingLayer: React.FC<BrandingLayerProps> = ({
   const breath = Math.sin((frame / fps) * (Math.PI * 2 / 4)) * 0.02 + 1.0;
 
   const positionStyles: Record<string, React.CSSProperties> = {
-    'top-right': { top: '32px', right: '32px' },
-    'top-left': { top: '32px', left: '32px' },
-    'bottom-right': { bottom: '32px', right: '32px' },
-    'bottom-left': { bottom: '32px', left: '32px' },
+    'top-right': { top: isPortraitSafe ? '136px' : '32px', right: '32px' },
+    'top-left': { top: isPortraitSafe ? '136px' : '32px', left: '32px' },
+    'bottom-right': { bottom: isPortraitSafe ? '440px' : '32px', right: '32px' },
+    'bottom-left': { bottom: isPortraitSafe ? '440px' : '32px', left: '32px' },
   };
 
   const resolvedLogoSrc = getMediaUrl(logoPath);

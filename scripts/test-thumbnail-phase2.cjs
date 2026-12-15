@@ -23,6 +23,7 @@ const {
   TEXT_MATERIAL_FINISH_OPTIONS,
   DEFAULT_THUMBNAIL_CONFIG,
   THUMBNAIL_SCENE_OPTIONS,
+  GLASS_EFFECT_OPTIONS,
   extractReusableTemplateConfig,
   resolveThumbnailPresetOption,
   LEGACY_THUMBNAIL_PRESET_MAP,
@@ -84,10 +85,18 @@ const presetsHaveMetadataAndGradients = THUMBNAIL_PRESET_OPTIONS.every(
     typeof p.bgGradientTo === 'string'
 );
 assert(
-  THUMBNAIL_PRESET_OPTIONS.length === 13 &&
-    THUMBNAIL_SCENE_OPTIONS.length === 6 &&
+  THUMBNAIL_PRESET_OPTIONS.length === 18 &&
+    THUMBNAIL_SCENE_OPTIONS.length === 8 &&
     presetsHaveMetadataAndGradients,
-  '13 curated presets + 6 procedural scenes define valid category, sceneStyle, tags, previewPalette, and offline gradients'
+  '18 curated presets + 8 procedural scenes define valid category, sceneStyle, tags, previewPalette, and offline gradients'
+);
+assert(
+  Array.isArray(GLASS_EFFECT_OPTIONS) &&
+    GLASS_EFFECT_OPTIONS.length === 6 &&
+    ['liquid-glass', 'frosted-glass', 'deep-glass', 'grainy-glass', 'tinted-glass', 'none'].every((id) =>
+      GLASS_EFFECT_OPTIONS.some((g) => g.id === id)
+    ),
+  'All 5 Glass Blur Effects + Solid fallback cataloged in GLASS_EFFECT_OPTIONS'
 );
 const resolvedLegacy = resolveThumbnailPresetOption('grand-gold-calligraphy');
 assert(
@@ -115,8 +124,10 @@ assert(
     typeof DEFAULT_THUMBNAIL_CONFIG.layerTransforms === 'object' &&
     DEFAULT_THUMBNAIL_CONFIG.showAyahQuote === false &&
     DEFAULT_THUMBNAIL_CONFIG.bgExposure === 1.0 &&
-    DEFAULT_THUMBNAIL_CONFIG.reciterPortraitExposure === 1.0,
-  'DEFAULT_THUMBNAIL_CONFIG contains safe Phase 2 defaults'
+    DEFAULT_THUMBNAIL_CONFIG.reciterPortraitExposure === 1.0 &&
+    DEFAULT_THUMBNAIL_CONFIG.glassStyle === 'deep-glass' &&
+    typeof DEFAULT_THUMBNAIL_CONFIG.glassBlur === 'number',
+  'DEFAULT_THUMBNAIL_CONFIG contains safe Phase 2 + Glass Blur defaults'
 );
 
 console.log('\n5. Phase 3 Reusable Template Extraction & Variant Support:');

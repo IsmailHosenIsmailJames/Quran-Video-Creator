@@ -45,6 +45,7 @@ import {
   ChevronUp,
   Layout,
   Search,
+  ShieldCheck,
 } from 'lucide-react';
 
 export const TypographyTab: React.FC = () => {
@@ -63,6 +64,8 @@ export const TypographyTab: React.FC = () => {
     setProMode,
     typographySubView,
     setTypographySubView,
+    isSafeZoneOverlayEnabled,
+    toggleSafeZoneOverlay,
   } = useStudioStore(
     useShallow((s) => ({
       config: s.config,
@@ -79,6 +82,8 @@ export const TypographyTab: React.FC = () => {
       setProMode: s.setProMode,
       typographySubView: s.typographySubView,
       setTypographySubView: s.setTypographySubView,
+      isSafeZoneOverlayEnabled: s.isSafeZoneOverlayEnabled,
+      toggleSafeZoneOverlay: s.toggleSafeZoneOverlay,
     }))
   );
 
@@ -742,40 +747,157 @@ export const TypographyTab: React.FC = () => {
                 })}
               </div>
 
-              {isProMode && (
-                /* Vertical Fine-Tune Offset */
-                <div className="space-y-1 pt-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-gray-400 text-[11px]">Vertical Fine-Tune Offset (Nudge)</span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-amber-300 text-xs">
-                        {config.verticalCustomOffset
-                          ? `${config.verticalCustomOffset > 0 ? '+' : ''}${config.verticalCustomOffset}px`
-                          : '0px'}
-                      </span>
-                      {Boolean(config.verticalCustomOffset) && (
+              {(() => {
+                const isShorts = config.aspectRatio === '9:16';
+                const maxOffset = isShorts ? 650 : 350;
+                const currentOffset = config.verticalCustomOffset || 0;
+                const clampOffset = (val: number) => Math.max(-maxOffset, Math.min(maxOffset, val));
+                return (
+                  <div className="space-y-2.5 pt-2">
+                    {/* Vertical Fine-Tune Offset (Always Visible — Wide Range for Shorts & Desktop) */}
+                    <div className="p-2.5 rounded-xl bg-gray-950/80 border border-gray-800 space-y-2">
+                      <div className="flex items-center justify-between text-xs gap-2">
+                        <span className="text-gray-200 font-medium text-[11px]">
+                          Move Text Up / Down (Vertical Offset)
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={-maxOffset}
+                            max={maxOffset}
+                            step={4}
+                            value={currentOffset}
+                            onChange={(e) =>
+                              updateConfig({ verticalCustomOffset: clampOffset(Number(e.target.value) || 0) })
+                            }
+                            className="w-16 bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-amber-300 font-mono text-[11px] text-right"
+                          />
+                          <span className="text-[10px] text-gray-500 font-mono">px</span>
+                          {currentOffset !== 0 && (
+                            <button
+                              type="button"
+                              onClick={() => updateConfig({ verticalCustomOffset: 0 })}
+                              className="p-0.5 hover:text-amber-400 text-gray-500 transition"
+                              title="Reset vertical offset to 0"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <input
+                        type="range"
+                        min={-maxOffset}
+                        max={maxOffset}
+                        step={4}
+                        value={clampOffset(currentOffset)}
+                        onChange={(e) => updateConfig({ verticalCustomOffset: Number(e.target.value) })}
+                        className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-800 rounded-lg"
+                      />
+
+                      <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => updateConfig({ verticalCustomOffset: clampOffset(currentOffset - 40) })}
+                          className="flex-1 flex items-center justify-center gap-1 py-1 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-800 text-gray-200 font-semibold transition"
+                        >
+                          <ArrowUp className="w-3 h-3 text-amber-400" />
+                          <span>Move Up</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => updateConfig({ verticalCustomOffset: 0 })}
-                          className="p-0.5 hover:text-amber-400 text-gray-500 transition"
-                          title="Reset vertical offset to 0"
+                          className="px-2.5 py-1 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-800 text-gray-400 hover:text-white font-mono transition"
                         >
-                          <RotateCcw className="w-3 h-3" />
+                          0px
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          onClick={() => updateConfig({ verticalCustomOffset: clampOffset(currentOffset + 40) })}
+                          className="flex-1 flex items-center justify-center gap-1 py-1 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-800 text-gray-200 font-semibold transition"
+                        >
+                          <ArrowDown className="w-3 h-3 text-amber-400" />
+                          <span>Move Down</span>
+                        </button>
+                      </div>
                     </div>
+
+                    {/* Dedicated 9:16 Shorts Safe-Zone Clearance & Quick Presets */}
+                    {isShorts && (
+                      <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="text-[11px] font-bold text-amber-300 flex items-center gap-1">
+                              <Smartphone className="w-3.5 h-3.5" />
+                              <span>Shorts UI Safe Zone (9:16)</span>
+                            </span>
+                            <span className="text-[10px] text-gray-400 block">
+                              Prevents text from overlapping YouTube Shorts title & Share icons
+                            </span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={config.shortsSafePadding !== false}
+                            onChange={(e) => updateConfig({ shortsSafePadding: e.target.checked })}
+                            className="w-4 h-4 accent-amber-500 rounded cursor-pointer flex-shrink-0"
+                            title="Reserve top & bottom safe margins for YouTube Shorts UI"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                          {[
+                            { label: 'Upper Safe', align: 'top' as const, offset: 0 },
+                            { label: 'Center Safe', align: 'middle' as const, offset: -40 },
+                            { label: 'Above Title', align: 'bottom' as const, offset: 0 },
+                          ].map((preset) => {
+                            const active =
+                              (config.verticalAlignment || 'middle') === preset.align &&
+                              Math.abs(currentOffset - preset.offset) <= 8;
+                            return (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() =>
+                                  updateConfig({
+                                    verticalAlignment: preset.align,
+                                    verticalCustomOffset: preset.offset,
+                                    shortsSafePadding: true,
+                                  })
+                                }
+                                className={`py-1.5 px-1.5 rounded-lg border font-semibold transition ${
+                                  active
+                                    ? 'bg-amber-500 text-black border-amber-400'
+                                    : 'bg-gray-950 border-gray-800 text-gray-200 hover:border-amber-500/50'
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={toggleSafeZoneOverlay}
+                          className={`w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg border text-[10px] font-semibold transition ${
+                            isSafeZoneOverlayEnabled
+                              ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                              : 'bg-gray-950 border-gray-800 text-gray-300 hover:text-white'
+                          }`}
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>
+                            {isSafeZoneOverlayEnabled
+                              ? 'Hide Shorts Safe Zone Guide on Canvas'
+                              : 'Preview Shorts Safe Zone Guide on Canvas'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  <input
-                    type="range"
-                    min={-150}
-                    max={150}
-                    step={2}
-                    value={config.verticalCustomOffset || 0}
-                    onChange={(e) => updateConfig({ verticalCustomOffset: Number(e.target.value) })}
-                    className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-800 rounded-lg"
-                  />
-                </div>
-              )}
+                );
+              })()}
             </div>
 
             {/* Content & Subtitle Width */}
@@ -1632,9 +1754,9 @@ export const TypographyTab: React.FC = () => {
                               </div>
                               <input
                                 type="range"
-                                min={-150}
-                                max={150}
-                                step={2}
+                                min={-650}
+                                max={650}
+                                step={4}
                                 value={curOffset}
                                 onChange={(e) =>
                                   updateAyahFontOverride(ayah.surah, ayah.ayah, {
