@@ -50,6 +50,25 @@ export function checkForegroundDedupEligibility(
     return { eligible: false, reason: 'Branding watermark pulse animates every frame' };
   }
 
+  if (config.ambientEffect && config.ambientEffect !== 'none') {
+    return { eligible: false, reason: `Ambient effect "${config.ambientEffect}" animates every frame` };
+  }
+
+  if (config.bgBreathPulse) {
+    return { eligible: false, reason: 'Breathing light pulse animates every frame' };
+  }
+
+  if (config.readingProgressBar && config.readingProgressBar !== 'none') {
+    return { eligible: false, reason: 'Reading progress bar animates every frame' };
+  }
+
+  if (
+    config.arabicSurfaceEffect === 'gilded-luster' ||
+    config.arabicSurfaceEffect === 'soft-breathe'
+  ) {
+    return { eligible: false, reason: `Arabic surface effect "${config.arabicSurfaceEffect}" animates every frame` };
+  }
+
   if (isHybridVideoBackground) {
     return { eligible: true };
   }

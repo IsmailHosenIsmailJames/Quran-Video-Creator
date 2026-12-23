@@ -8,12 +8,18 @@ import {
   TEXT_ANIMATION_IN_OPTIONS,
   TEXT_ANIMATION_OUT_OPTIONS,
   TYPOGRAPHY_LOOK_PRESETS,
+  ARABIC_SURFACE_EFFECT_OPTIONS,
+  ARABIC_PLATE_STYLE_OPTIONS,
+  SUBTITLE_TEXT_EFFECT_OPTIONS,
 } from '../../../shared/constants';
 import {
   ScriptBlockType,
   TextAnimationIn,
   TextAnimationOut,
   ArabicHighlightStyle,
+  ArabicSurfaceEffect,
+  ArabicPlateStyle,
+  SubtitleTextEffect,
   AyahEndMarkerStyle,
   ArabicShadowStrength,
   MushafFrameStyle,
@@ -444,7 +450,7 @@ export const TypographyTab: React.FC = () => {
               {/* Word Highlight Mode */}
               <div className="space-y-1.5">
                 <label className="text-xs text-gray-400 block">Word Highlight Style</label>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-4 gap-1.5">
                   {(
                     [
                       { id: 'glow', label: 'Glow' },
@@ -452,6 +458,9 @@ export const TypographyTab: React.FC = () => {
                       { id: 'focus-dim', label: 'Focus Dim' },
                       { id: 'underline', label: 'Underline' },
                       { id: 'gold-leaf', label: 'Gold Leaf' },
+                      { id: 'spotlight-pill', label: 'Pill Halo' },
+                      { id: 'warm-halo', label: 'Warm Halo' },
+                      { id: 'double-shimmer', label: '2x Shimmer' },
                     ] as Array<{ id: ArabicHighlightStyle; label: string }>
                   ).map((item) => {
                     const currentStyle =
@@ -468,13 +477,67 @@ export const TypographyTab: React.FC = () => {
                             arabicActiveGlow: item.id === 'glow',
                           })
                         }
-                        className={`py-1.5 px-1.5 rounded-xl border text-[11px] font-semibold transition ${
+                        className={`py-1.5 px-1 rounded-xl border text-[10px] font-semibold transition truncate ${
                           isSelected
                             ? 'bg-amber-500/20 border-amber-500 text-amber-300'
                             : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
                         }`}
                       >
                         {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Arabic Sentence Surface Effect */}
+              <div className="space-y-1.5">
+                <label className="text-xs text-gray-400 block">Arabic Sentence Effect</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {ARABIC_SURFACE_EFFECT_OPTIONS.map((item) => {
+                    const isSelected = (config.arabicSurfaceEffect || 'none') === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() =>
+                          updateConfig({ arabicSurfaceEffect: item.id as ArabicSurfaceEffect })
+                        }
+                        title={item.description}
+                        className={`py-1.5 px-1.5 rounded-xl border text-[10px] font-semibold transition truncate ${
+                          isSelected
+                            ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                            : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        {item.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Arabic Backdrop Plate Style */}
+              <div className="space-y-1.5">
+                <label className="text-xs text-gray-400 block">Arabic Backdrop Frame / Plate</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {ARABIC_PLATE_STYLE_OPTIONS.map((item) => {
+                    const isSelected = (config.arabicPlateStyle || 'none') === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() =>
+                          updateConfig({ arabicPlateStyle: item.id as ArabicPlateStyle })
+                        }
+                        title={item.description}
+                        className={`py-1.5 px-1.5 rounded-xl border text-[10px] font-semibold transition truncate ${
+                          isSelected
+                            ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                            : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        {item.name}
                       </button>
                     );
                   })}
@@ -1508,6 +1571,35 @@ export const TypographyTab: React.FC = () => {
                 onChange={(e) => updateConfig({ showTranslationContainer: e.target.checked })}
                 className="w-4 h-4 accent-amber-500 rounded cursor-pointer flex-shrink-0"
               />
+            </div>
+
+            {/* Translation Line Effect */}
+            <div className="space-y-1.5 pt-2 border-t border-gray-800/60">
+              <label className="text-xs font-semibold text-gray-300 block">
+                Translation Text Effect
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {SUBTITLE_TEXT_EFFECT_OPTIONS.map((item) => {
+                  const isSelected = (config.subtitleTextEffect || 'clean') === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        updateConfig({ subtitleTextEffect: item.id as SubtitleTextEffect })
+                      }
+                      title={item.description}
+                      className={`py-1.5 px-2 rounded-xl border text-[11px] font-semibold transition ${
+                        isSelected
+                          ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                          : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      {item.name}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </AccordionSection>
 

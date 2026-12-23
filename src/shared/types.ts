@@ -300,8 +300,75 @@ export type ScriptBlockType = 'arabic' | 'primary' | 'secondary';
 
 export type VerticalAlignmentType = 'middle' | 'top' | 'bottom' | 'split';
 
-export type TextAnimationIn = 'float-up' | 'fade' | 'blur-fade' | 'scale-up' | 'rtl-ink-reveal' | 'none';
-export type TextAnimationOut = 'fade' | 'float-up' | 'float-down' | 'blur-fade' | 'scale-down' | 'none';
+export type TextAnimationIn =
+  | 'float-up'
+  | 'fade'
+  | 'blur-fade'
+  | 'scale-up'
+  | 'rtl-ink-reveal'
+  | 'word-cascade'
+  | 'soft-expand'
+  | 'split-curtain'
+  | 'drift-rtl'
+  | 'none';
+
+export type TextAnimationOut =
+  | 'fade'
+  | 'float-up'
+  | 'float-down'
+  | 'blur-fade'
+  | 'scale-down'
+  | 'rtl-ink-fade'
+  | 'drift-ltr'
+  | 'none';
+
+export type KenBurnsMotionType =
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'pan-left'
+  | 'pan-right'
+  | 'diagonal-drift'
+  | 'breathing'
+  | 'orbital';
+
+export type KenBurnsIntensity = 'subtle' | 'medium' | 'dramatic';
+
+export type AmbientEffectType =
+  | 'none'
+  | 'golden-dust'
+  | 'light-rays'
+  | 'aurora-halo'
+  | 'falling-petals'
+  | 'twilight-stars'
+  | 'rain-bokeh'
+  | 'lantern-glow';
+
+export type ReadingProgressBarStyle =
+  | 'none'
+  | 'bottom-line'
+  | 'top-shimmer'
+  | 'ayah-dots';
+
+export type ArabicSurfaceEffect =
+  | 'none'
+  | 'gilded-luster'
+  | 'soft-breathe'
+  | 'embossed-depth'
+  | 'sacred-bloom'
+  | 'golden-mist';
+
+export type ArabicPlateStyle =
+  | 'none'
+  | 'soft-aura'
+  | 'frosted-glass'
+  | 'manuscript-ribbon'
+  | 'royal-cartouche';
+
+export type SubtitleTextEffect =
+  | 'clean'
+  | 'crisp-shadow'
+  | 'word-fade-in'
+  | 'glass-pill';
 
 export type ColorGradePresetId =
   | 'natural'
@@ -374,7 +441,15 @@ export type WaveformType =
   | 'minimal-line-pulse';
 
 export type AyahEndMarkerStyle = 'ornate' | 'plain' | 'hidden';
-export type ArabicHighlightStyle = 'glow' | 'tint' | 'focus-dim' | 'underline' | 'gold-leaf';
+export type ArabicHighlightStyle =
+  | 'glow'
+  | 'tint'
+  | 'focus-dim'
+  | 'underline'
+  | 'gold-leaf'
+  | 'spotlight-pill'
+  | 'warm-halo'
+  | 'double-shimmer';
 export type ArabicShadowStrength = 'soft' | 'crisp' | 'deep';
 export type ExportQualityPreset = 'fast' | 'balanced' | 'master';
 export type ExportPerformanceMode = 'balanced' | 'high' | 'turbo';
@@ -425,6 +500,8 @@ export interface VideoTemplateConfig {
   arabicPauseBridgeMs?: number;           // 0 to 1200ms inter-word pause bridge
   arabicShadowStrength?: ArabicShadowStrength;
   arabicTextScrim?: number;               // 0.0 to 0.6 localized contrast scrim
+  arabicSurfaceEffect?: ArabicSurfaceEffect; // Sculpted / illuminated effect across the Arabic sentence
+  arabicPlateStyle?: ArabicPlateStyle;    // Ornamental backdrop plate framing the Arabic sentence
   ayahEndMarkerStyle?: AyahEndMarkerStyle;
   enableRecitedWordTrail?: boolean;       // 3-state flow: Upcoming (70%) -> Active (100%) -> Recited (94%)
   mushafFrameStyle?: MushafFrameStyle;    // Dignified Mushaf framing / ornamental divider
@@ -454,6 +531,7 @@ export interface VideoTemplateConfig {
   // Layout, Reordering, Alignment & Container
   scriptLayoutOrder?: ScriptBlockType[];
   showTranslationContainer?: boolean;
+  subtitleTextEffect?: SubtitleTextEffect;
   textAlignment?: 'center' | 'left' | 'right';
   verticalAlignment?: VerticalAlignmentType;
   verticalCustomOffset?: number; // In pixels (-650 to +650, default 0)
@@ -479,6 +557,14 @@ export interface VideoTemplateConfig {
   overlayOpacity: number;       // 0.2 to 0.85
   vignetteIntensity: number;    // 0.0 to 1.0
   kenBurnsEffect: boolean;
+  kenBurnsMotion?: KenBurnsMotionType;    // Camera choreography for single-photo / image backgrounds
+  kenBurnsIntensity?: KenBurnsIntensity;  // Subtle, medium, or dramatic motion depth
+  ambientEffect?: AmbientEffectType;      // Living atmospheric particles / light rays / bokeh overlay
+  ambientEffectIntensity?: number;        // 0.15 to 1.0
+  ambientEffectSpeed?: number;            // 0.4 to 1.8 playback tempo multiplier
+  ambientEffectColor?: string;            // Optional override hex (defaults to accent/active color)
+  bgBreathPulse?: boolean;                // Gentle breathing vignette/luminance pulse for static photos
+  readingProgressBar?: ReadingProgressBarStyle; // Subtle recitation pacing indicator
   backgroundColorGrade?: ColorGradePresetId;
   backgroundBlur?: number;                // 0 to 14px depth-of-field background blur
   backgroundFilmGrain?: number;           // 0 to 10 subtle cinema grain

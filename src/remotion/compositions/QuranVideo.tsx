@@ -14,6 +14,7 @@ import {
 import { QuranVideoCompositionProps, AyahSequenceData, TransitionType } from '../../shared/types';
 import { BackgroundLayer } from './BackgroundLayer';
 import { SacredFrameLayer } from './SacredFrameLayer';
+import { AtmosphereEffectsLayer, ReadingProgressIndicator } from './AtmosphereEffectsLayer';
 import { WaveformLayer } from './WaveformLayer';
 import { TypographyLayer } from './TypographyLayer';
 import { PreambleAnimationLayer } from './PreambleAnimationLayer';
@@ -366,6 +367,9 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
               overlayOpacity={config.overlayOpacity}
               vignetteIntensity={config.vignetteIntensity}
               kenBurnsEffect={config.kenBurnsEffect}
+              kenBurnsMotion={config.kenBurnsMotion}
+              kenBurnsIntensity={config.kenBurnsIntensity}
+              bgBreathPulse={config.bgBreathPulse}
               totalDurationInFrames={scriptureDurationInFrames}
               fps={config.fps}
               recitationVideoPath={
@@ -382,6 +386,9 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
 
           {/* Layer 1b: Static Dignified Scrim, Geometric Watermark, Letterbox & Mushaf Border */}
           <SacredFrameLayer config={config} />
+
+          {/* Layer 1c: Living Single-Photo Atmospheric Effects (Particles, Light Rays, Bokeh, Starlight) */}
+          <AtmosphereEffectsLayer config={config} />
 
           {/* Continuous Recitation Audio Track across main scripture timeline (delayed past any separate Ta'awwudh/Bismillah) */}
           {isFullAudioMode && effectiveAudioPath && (
@@ -509,6 +516,13 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
               shortsSafePadding={config.shortsSafePadding !== false}
             />
           )}
+
+          {/* Layer 5: Whisper-Thin Reading Progress Indicator */}
+          <ReadingProgressIndicator
+            config={config}
+            ayahs={ayahs}
+            scriptureDurationInFrames={scriptureDurationInFrames}
+          />
         </MainContentFadeWrapper>
       </Sequence>
 

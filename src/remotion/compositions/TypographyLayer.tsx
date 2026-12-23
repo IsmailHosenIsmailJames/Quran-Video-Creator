@@ -397,7 +397,16 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
   // Entrance animation values
   const computeInValues = (startFrame: number, animType: TextAnimationIn) => {
     if (animType === 'none') {
-      return { opacity: 1, translateY: 0, scale: 1, blur: 0, rtlMaskP: 1 };
+      return {
+        opacity: 1,
+        translateX: 0,
+        translateY: 0,
+        scale: 1,
+        blur: 0,
+        rtlMaskP: 1,
+        curtainP: 1,
+        wordCascadeActive: false,
+      };
     }
     const endFrame = startFrame + inDuration;
     const p = interpolate(frame, [startFrame, endFrame], [0, 1], {
@@ -407,10 +416,13 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
     });
 
     let opacity = p;
+    let translateX = 0;
     let translateY = 0;
     let scale = 1;
     let blur = 0;
     let rtlMaskP = 1;
+    let curtainP = 1;
+    let wordCascadeActive = false;
 
     if (animType === 'float-up') {
       translateY = (1 - p) * 24;
@@ -421,15 +433,29 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
     } else if (animType === 'rtl-ink-reveal') {
       opacity = Math.min(1, p * 2.2);
       rtlMaskP = p;
+    } else if (animType === 'word-cascade') {
+      // Container stays visible while individual Arabic words cascade RTL inside [0, inDuration]
+      opacity = 1;
+      wordCascadeActive = true;
+    } else if (animType === 'soft-expand') {
+      scale = 0.94 + p * 0.06;
+      blur = (1 - p) * 7;
+      translateY = (1 - p) * 14;
+    } else if (animType === 'split-curtain') {
+      opacity = Math.min(1, p * 2.0);
+      curtainP = p;
+    } else if (animType === 'drift-rtl') {
+      translateX = (1 - p) * 44;
+      blur = (1 - p) * 3;
     }
 
-    return { opacity, translateY, scale, blur, rtlMaskP };
+    return { opacity, translateX, translateY, scale, blur, rtlMaskP, curtainP, wordCascadeActive };
   };
 
   // Exit animation values
   const computeOutValues = (animType: TextAnimationOut) => {
     if (animType === 'none' || frame < exitStartFrame) {
-      return { opacity: 1, translateY: 0, scale: 1, blur: 0 };
+      return { opacity: 1, translateX: 0, translateY: 0, scale: 1, blur: 0, rtlOutMaskP: 0 };
     }
     const p = interpolate(frame, [exitStartFrame, totalFrames], [0, 1], {
       extrapolateLeft: 'clamp',
@@ -437,10 +463,12 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
       easing: Easing.in(Easing.cubic),
     });
 
-    const opacity = 1 - p;
+    let opacity = 1 - p;
+    let translateX = 0;
     let translateY = 0;
     let scale = 1;
     let blur = 0;
+    let rtlOutMaskP = 0;
 
     if (animType === 'float-up') {
       translateY = -p * 24;
@@ -450,16 +478,25 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
       blur = p * 10;
     } else if (animType === 'scale-down') {
       scale = 1 - p * 0.08;
+    } else if (animType === 'rtl-ink-fade') {
+      opacity = Math.min(1, (1 - p) * 2.2);
+      rtlOutMaskP = p;
+    } else if (animType === 'drift-ltr') {
+      translateX = -p * 44;
+      blur = p * 3;
     }
 
-    return { opacity, translateY, scale, blur };
+    return { opacity, translateX, translateY, scale, blur, rtlOutMaskP };
   };
 
   const arabicIn = computeInValues(0, animIn);
-  const subIn = computeInValues(staggerFrames, animIn);
+  // For subtitles when Arabic uses word-cascade, give subtitles a smooth soft float-up fade
+  const subAnimIn: TextAnimationIn = animIn === 'word-cascade' ? 'float-up' : animIn;
+  const subIn = computeInValues(staggerFrames, subAnimIn);
   const outValues = computeOutValues(animOut);
 
   const arabicOpacity = Number((arabicIn.opacity * outValues.opacity).toFixed(4));
+  const arabicTranslateX = arabicIn.translateX + outValues.translateX;
   const arabicTranslateY = arabicIn.translateY + outValues.translateY;
   const arabicScale = arabicIn.scale * outValues.scale;
   const arabicBlur = arabicIn.blur + outValues.blur;
@@ -471,10 +508,53 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
     const featherStart = Math.max(0, startEdge - 18);
     return `linear-gradient(to left, rgba(0,0,0,1) ${featherStart}%, rgba(0,0,0,0) ${startEdge}%)`;
   };
-  const arabicRtlMask = buildRtlRevealMask(arabicIn.rtlMaskP);
-  const subRtlMask = buildRtlRevealMask(subIn.rtlMaskP);
+  const buildRtlExitMask = (outP: number): string | undefined => {
+    if (outP <= 0.001) return undefined;
+    const goneEdge = Math.round(outP * 118);
+    const featherEnd = Math.max(0, goneEdge - 18);
+    return `linear-gradient(to left, rgba(0,0,0,0) ${featherEnd}%, rgba(0,0,0,1) ${goneEdge}%)`;
+  };
+  const buildSplitCurtainMask = (curtainP: number): string | undefined => {
+    if (curtainP >= 0.999) return undefined;
+    const half = curtainP * 58;
+    const feather = 10;
+    const leftEdge = Math.max(0, 50 - half);
+    const leftSolid = Math.max(0, leftEdge + feather);
+    const rightEdge = Math.min(100, 50 + half);
+    const rightSolid = Math.min(100, rightEdge - feather);
+    return `linear-gradient(to right, rgba(0,0,0,0) ${leftEdge.toFixed(1)}%, rgba(0,0,0,1) ${leftSolid.toFixed(1)}%, rgba(0,0,0,1) ${rightSolid.toFixed(1)}%, rgba(0,0,0,0) ${rightEdge.toFixed(1)}%)`;
+  };
+  const buildLtrRevealMask = (maskP: number): string | undefined => {
+    if (maskP >= 0.999) return undefined;
+    const startEdge = Math.round(maskP * 118);
+    const featherStart = Math.max(0, startEdge - 18);
+    return `linear-gradient(to right, rgba(0,0,0,1) ${featherStart}%, rgba(0,0,0,0) ${startEdge}%)`;
+  };
+
+  const subtitleTextEffect = config.subtitleTextEffect || 'clean';
+  const subRevealP = interpolate(frame, [staggerFrames, staggerFrames + inDuration], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.out(Easing.cubic),
+  });
+  const isPrimaryRtl = /^(arabic|urdu|persian|farsi|pashto|sindhi|hebrew|kurdish)/i.test(
+    config.primaryTranslationLang || ''
+  );
+  const isSecondaryRtl = /^(arabic|urdu|persian|farsi|pashto|sindhi|hebrew|kurdish)/i.test(
+    config.secondaryTranslationLang || ''
+  );
+
+  const arabicMask =
+    buildRtlExitMask(outValues.rtlOutMaskP) ||
+    buildSplitCurtainMask(arabicIn.curtainP) ||
+    buildRtlRevealMask(arabicIn.rtlMaskP);
+  const subMask =
+    buildRtlExitMask(outValues.rtlOutMaskP) ||
+    buildSplitCurtainMask(subIn.curtainP) ||
+    buildRtlRevealMask(subIn.rtlMaskP);
 
   const subOpacity = Number((subIn.opacity * outValues.opacity).toFixed(4));
+  const subTranslateX = subIn.translateX + outValues.translateX;
   const subTranslateY = subIn.translateY + outValues.translateY;
   const subScale = subIn.scale * outValues.scale;
   const subBlur = subIn.blur + outValues.blur;
@@ -563,8 +643,15 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
       : chunkTranslateY + outValues.translateY
   );
 
-  const finalArabicTransform = `translateY(${finalArabicTranslateY}px) scale(${arabicScale.toFixed(4)}) perspective(100px)`;
-  const finalSubTransform = `translateY(${finalSubTranslateY}px) scale(${subScale.toFixed(4)}) perspective(100px)`;
+  const finalArabicTranslateX = Math.round(
+    activeChunk.chunkIndex === 0 ? arabicTranslateX : outValues.translateX
+  );
+  const finalSubTranslateX = Math.round(
+    activeChunk.chunkIndex === 0 ? subTranslateX : outValues.translateX
+  );
+
+  const finalArabicTransform = `translate3d(${finalArabicTranslateX}px, ${finalArabicTranslateY}px, 0) scale(${arabicScale.toFixed(4)}) perspective(100px)`;
+  const finalSubTransform = `translate3d(${finalSubTranslateX}px, ${finalSubTranslateY}px, 0) scale(${subScale.toFixed(4)}) perspective(100px)`;
 
 
   // Format Surah title string for surah-name-v1 font ligature
@@ -626,6 +713,8 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
     config.arabicActiveScale ?? (highlightStyle === 'glow' ? 1.05 : 1.0);
   const endMarkerStyle = config.ayahEndMarkerStyle || 'ornate';
   const textScrimOpacity = Math.max(0, Math.min(0.6, config.arabicTextScrim ?? 0));
+  const surfaceEffect = config.arabicSurfaceEffect || 'none';
+  const plateStyle = config.arabicPlateStyle || 'none';
   const hasWordAlignment = Boolean(ayahData.segments && ayahData.segments.length > 0);
   const lastAyahWordId = ayahData.words[ayahData.words.length - 1]?.id;
   const lastSpokenWord = [...displayWords].reverse().find((dw) => !dw.isAyahEnd && dw.id !== lastAyahWordId);
@@ -638,29 +727,102 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
         highlightTransitionMs
       )
     : 0;
-  const baseShadowCss = getArabicShadowCss(config.arabicShadowStrength, activeArabicColor, 0, false);
+  const rawBaseShadowCss = getArabicShadowCss(config.arabicShadowStrength, activeArabicColor, 0, false);
+  const baseShadowCss =
+    surfaceEffect === 'embossed-depth'
+      ? `0 -1px 0 rgba(255,255,255,0.28), 0 2px 3px rgba(0,0,0,0.96), 0 5px 14px rgba(0,0,0,0.88), 0 12px 28px rgba(0,0,0,0.68)`
+      : surfaceEffect === 'sacred-bloom'
+      ? `0 0 26px ${activeArabicColor}55, 0 0 52px rgba(255,255,255,0.16), ${rawBaseShadowCss}`
+      : surfaceEffect === 'golden-mist'
+      ? `0 0 22px rgba(254, 243, 199, 0.36), ${rawBaseShadowCss}`
+      : rawBaseShadowCss;
+
+  // Breathing cycle for soft-breathe surface effect
+  const sentenceBreath =
+    surfaceEffect === 'soft-breathe'
+      ? 0.5 + 0.5 * Math.sin((frame / Math.max(1, fps)) * ((Math.PI * 2) / 5.5))
+      : 0;
+  // Right-to-left gilded luster wave position (pauses peacefully between sweeps)
+  const lusterWavePos =
+    surfaceEffect === 'gilded-luster'
+      ? (((frame / Math.max(1, fps)) * 0.38) % 2.0) - 0.45
+      : -10;
+
+  // Compute Arabic backdrop plate styles (falls back cleanly to arabicTextScrim when plateStyle === 'none')
+  const plateContainerStyle: React.CSSProperties = (() => {
+    const tightH = widthPercent > 88 ? '16px' : '32px';
+    if (plateStyle === 'soft-aura') {
+      return {
+        padding: `28px ${widthPercent > 88 ? '32px' : '56px'}`,
+        borderRadius: '9999px',
+        background:
+          'radial-gradient(ellipse 68% 66% at center, rgba(4, 7, 14, 0.56) 0%, rgba(4, 7, 14, 0.24) 48%, rgba(4, 7, 14, 0) 92%)',
+      };
+    }
+    if (plateStyle === 'frosted-glass') {
+      return {
+        padding: `24px ${widthPercent > 88 ? '26px' : '44px'}`,
+        borderRadius: '26px',
+        background:
+          'linear-gradient(180deg, rgba(16, 23, 38, 0.58) 0%, rgba(6, 9, 17, 0.72) 100%)',
+        backdropFilter: 'blur(22px) saturate(1.32)',
+        WebkitBackdropFilter: 'blur(22px) saturate(1.32)',
+        border: `1px solid rgba(255, 255, 255, 0.14)`,
+        borderTopColor: `rgba(255, 255, 255, 0.28)`,
+        boxShadow: `inset 0 1px 0 rgba(255,255,255,0.14), 0 18px 46px -10px rgba(0,0,0,0.68), 0 0 36px ${activeArabicColor}14`,
+      };
+    }
+    if (plateStyle === 'manuscript-ribbon') {
+      return {
+        padding: `22px ${widthPercent > 88 ? '24px' : '48px'}`,
+        borderRadius: '4px',
+        background:
+          'linear-gradient(90deg, rgba(5,8,15,0) 0%, rgba(5,8,15,0.60) 14%, rgba(5,8,15,0.66) 50%, rgba(5,8,15,0.60) 86%, rgba(5,8,15,0) 100%)',
+      };
+    }
+    if (plateStyle === 'royal-cartouche') {
+      return {
+        padding: `32px ${widthPercent > 88 ? '30px' : '54px'}`,
+        borderRadius: '20px',
+        background:
+          'linear-gradient(180deg, rgba(14, 12, 10, 0.68) 0%, rgba(8, 10, 16, 0.78) 100%)',
+        backdropFilter: 'blur(18px) saturate(1.25)',
+        WebkitBackdropFilter: 'blur(18px) saturate(1.25)',
+        border: `1px solid ${activeArabicColor}66`,
+        boxShadow: `inset 0 0 0 5px rgba(0,0,0,0.18), inset 0 0 0 6px ${activeArabicColor}28, 0 22px 50px -12px rgba(0,0,0,0.75), 0 0 42px ${activeArabicColor}1A`,
+      };
+    }
+    // Default 'none' — exact original arabicTextScrim behavior
+    return {
+      padding:
+        textScrimOpacity > 0.01
+          ? widthPercent > 88
+            ? '10px 18px'
+            : '12px 28px'
+          : widthPercent > 88
+          ? '0 12px'
+          : `0 ${tightH === '32px' ? '24px' : '16px'}`,
+      borderRadius: textScrimOpacity > 0.01 ? '24px' : undefined,
+      background:
+        textScrimOpacity > 0.01
+          ? `radial-gradient(ellipse at center, rgba(0,0,0,${textScrimOpacity}) 0%, rgba(0,0,0,${(textScrimOpacity * 0.55).toFixed(3)}) 68%, rgba(0,0,0,0) 100%)`
+          : undefined,
+    };
+  })();
+
+  const hasSoftSentenceAura =
+    surfaceEffect === 'soft-breathe' || surfaceEffect === 'golden-mist' || surfaceEffect === 'sacred-bloom';
 
   const arabicBlock = (
     <div
       key="arabic"
       style={{
+        position: 'relative',
         width: '100%',
         maxWidth: `${maxContentPx}px`,
         margin: isSplit ? 'auto 0' : '0',
         textAlign: textAlignment,
-        padding:
-          textScrimOpacity > 0.01
-            ? widthPercent > 88
-              ? '10px 18px'
-              : '12px 28px'
-            : widthPercent > 88
-            ? '0 12px'
-            : '0 24px',
-        borderRadius: textScrimOpacity > 0.01 ? '24px' : undefined,
-        background:
-          textScrimOpacity > 0.01
-            ? `radial-gradient(ellipse at center, rgba(0,0,0,${textScrimOpacity}) 0%, rgba(0,0,0,${(textScrimOpacity * 0.55).toFixed(3)}) 68%, rgba(0,0,0,0) 100%)`
-            : undefined,
+        ...plateContainerStyle,
         boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
@@ -673,13 +835,99 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
         WebkitBackfaceVisibility: 'hidden',
         filter: arabicFilter,
         WebkitFilter: arabicFilter,
-        maskImage: activeChunk.chunkIndex === 0 ? arabicRtlMask : undefined,
-        WebkitMaskImage: activeChunk.chunkIndex === 0 ? arabicRtlMask : undefined,
+        maskImage:
+          activeChunk.chunkIndex === 0
+            ? arabicMask
+            : buildRtlExitMask(outValues.rtlOutMaskP),
+        WebkitMaskImage:
+          activeChunk.chunkIndex === 0
+            ? arabicMask
+            : buildRtlExitMask(outValues.rtlOutMaskP),
       }}
     >
+      {/* Manuscript Ribbon top & bottom antique-gold hairline rules */}
+      {plateStyle === 'manuscript-ribbon' && (
+        <>
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: '8%',
+              right: '8%',
+              height: '1px',
+              background: `linear-gradient(90deg, transparent 0%, ${activeArabicColor}AA 35%, #FFFBEB 50%, ${activeArabicColor}AA 65%, transparent 100%)`,
+              pointerEvents: 'none',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              bottom: 0,
+              left: '8%',
+              right: '8%',
+              height: '1px',
+              background: `linear-gradient(90deg, transparent 0%, ${activeArabicColor}AA 35%, #FFFBEB 50%, ${activeArabicColor}AA 65%, transparent 100%)`,
+              pointerEvents: 'none',
+            }}
+          />
+        </>
+      )}
+
+      {/* Royal Cartouche ornamental corner diamonds */}
+      {plateStyle === 'royal-cartouche' && (
+        <>
+          {[
+            { top: '10px', left: '10px' },
+            { top: '10px', right: '10px' },
+            { bottom: '10px', left: '10px' },
+            { bottom: '10px', right: '10px' },
+          ].map((pos, cIdx) => (
+            <span
+              key={cIdx}
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                width: '7px',
+                height: '7px',
+                transform: 'rotate(45deg)',
+                backgroundColor: activeArabicColor,
+                opacity: 0.78,
+                boxShadow: `0 0 8px ${activeArabicColor}88`,
+                pointerEvents: 'none',
+                ...pos,
+              }}
+            />
+          ))}
+        </>
+      )}
+
+      {/* Soft ambient backlit halo behind Arabic line (never obscures glyphs) */}
+      {hasSoftSentenceAura && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: '-18px -28px',
+            borderRadius: '9999px',
+            pointerEvents: 'none',
+            zIndex: 0,
+            background:
+              surfaceEffect === 'golden-mist'
+                ? `radial-gradient(ellipse at center, rgba(254, 243, 199, 0.22) 0%, ${activeArabicColor}14 48%, transparent 74%)`
+                : surfaceEffect === 'soft-breathe'
+                ? `radial-gradient(ellipse at center, ${activeArabicColor}${Math.round((0.16 + 0.16 * sentenceBreath) * 255).toString(16).padStart(2, '0')} 0%, transparent 70%)`
+                : `radial-gradient(ellipse at center, ${activeArabicColor}22 0%, rgba(255,255,255,0.06) 40%, transparent 72%)`,
+          }}
+        />
+      )}
+
       <div
         className="quran-arabic-text"
         style={{
+          position: 'relative',
+          zIndex: 1,
           direction: 'rtl',
           unicodeBidi: 'isolate',
           textAlign: textAlignment,
@@ -694,7 +942,7 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
           width: '100%',
         }}
       >
-        {displayWords.map((w: QuranWord) => {
+        {displayWords.map((w: QuranWord, wordPosIdx: number) => {
           const { wordBody, waqfMark } = splitWordAndWaqf(w);
           if (!wordBody) return null;
 
@@ -713,10 +961,21 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
               activeArabicColor,
               lastSpokenStrength * 0.85
             );
-            const medallionOpacity =
-              highlightStyle === 'focus-dim' && hasWordAlignment
-                ? Number((0.68 + 0.32 * lastSpokenStrength).toFixed(3))
-                : 0.95;
+            const medallionCascadeOpacity =
+              activeChunk.chunkIndex === 0 && arabicIn.wordCascadeActive && frame < inDuration
+                ? interpolate(frame, [inDuration * 0.56, inDuration], [0, 1], {
+                    extrapolateLeft: 'clamp',
+                    extrapolateRight: 'clamp',
+                    easing: Easing.out(Easing.cubic),
+                  })
+                : 1;
+            const medallionOpacity = Number(
+              (
+                (highlightStyle === 'focus-dim' && hasWordAlignment
+                  ? 0.68 + 0.32 * lastSpokenStrength
+                  : 0.95) * medallionCascadeOpacity
+              ).toFixed(3)
+            );
 
             if (endMarkerStyle === 'ornate') {
               const medallionShadow = getArabicShadowCss(
@@ -809,8 +1068,47 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
             : 0;
 
           const isGoldLeaf = highlightStyle === 'gold-leaf';
-          const targetWordColor = isGoldLeaf ? '#FDE68A' : activeArabicColor;
-          const wordColor = mixHexColors(baseArabicColor, targetWordColor, strength);
+          const isSpotlightPill = highlightStyle === 'spotlight-pill';
+          const isWarmHalo = highlightStyle === 'warm-halo';
+          const isDoubleShimmer = highlightStyle === 'double-shimmer';
+
+          // Optional right-to-left gilded luster sheen across resting words
+          let lusterAmount = 0;
+          if (surfaceEffect === 'gilded-luster' && displayWords.length > 0) {
+            const normIdx = wordPosIdx / Math.max(1, displayWords.length - 1);
+            const dist = Math.abs(normIdx - lusterWavePos);
+            const raw = Math.max(0, 1 - dist / 0.28);
+            lusterAmount = raw * raw;
+          }
+
+          // Optional RTL word-cascade entrance strictly inside [0, inDuration]
+          let cascadeOpacity = 1;
+          let cascadeTranslateY = 0;
+          let cascadeBlur = 0;
+          if (activeChunk.chunkIndex === 0 && arabicIn.wordCascadeActive && frame < inDuration) {
+            const wordCount = Math.max(1, displayWords.length);
+            const wDelay = (wordPosIdx / wordCount) * (inDuration * 0.56);
+            const wDur = Math.max(4, inDuration * 0.44);
+            const wp = interpolate(frame, [wDelay, wDelay + wDur], [0, 1], {
+              extrapolateLeft: 'clamp',
+              extrapolateRight: 'clamp',
+              easing: Easing.out(Easing.cubic),
+            });
+            cascadeOpacity = wp;
+            cascadeTranslateY = (1 - wp) * 16;
+            cascadeBlur = (1 - wp) * 4;
+          }
+
+          const lusterBaseColor =
+            lusterAmount > 0.02
+              ? mixHexColors(baseArabicColor, '#FDE68A', lusterAmount * 0.52)
+              : baseArabicColor;
+          const targetWordColor = isGoldLeaf
+            ? '#FDE68A'
+            : isDoubleShimmer
+            ? '#FFFBEB'
+            : activeArabicColor;
+          const wordColor = mixHexColors(lusterBaseColor, targetWordColor, strength);
           const wordScale = 1 + (targetActiveScale - 1) * strength;
 
           let wordOpacity = 1;
@@ -825,19 +1123,43 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
           } else if (highlightStyle === 'focus-dim' && hasWordAlignment) {
             wordOpacity = Number((0.62 + 0.38 * strength).toFixed(3));
           }
+          wordOpacity = Number((wordOpacity * cascadeOpacity).toFixed(3));
+
+          const breathGlowShadow =
+            surfaceEffect === 'soft-breathe'
+              ? `, 0 0 ${Math.round(14 + 14 * sentenceBreath)}px ${activeArabicColor}${Math.round((0.18 + 0.24 * sentenceBreath) * 255).toString(16).padStart(2, '0')}`
+              : '';
+          const lusterRimShadow =
+            lusterAmount > 0.06
+              ? `0 -1px 0 rgba(255,251,235,${(0.32 * lusterAmount).toFixed(2)}), 0 0 ${Math.round(12 * lusterAmount)}px rgba(245,190,80,${(0.35 * lusterAmount).toFixed(2)}), `
+              : '';
 
           const wordShadow = isGoldLeaf
             ? strength > 0.05
               ? `0 1px 0 rgba(254, 243, 199, ${(0.55 * strength).toFixed(2)}), 0 0 ${Math.round(
                   18 * strength
-                )}px rgba(245, 158, 11, ${(0.48 * strength).toFixed(2)}), ${baseShadowCss}`
-              : baseShadowCss
-            : getArabicShadowCss(
+                )}px rgba(245, 158, 11, ${(0.48 * strength).toFixed(2)}), ${lusterRimShadow}${baseShadowCss}${breathGlowShadow}`
+              : `${lusterRimShadow}${baseShadowCss}${breathGlowShadow}`
+            : isDoubleShimmer && strength > 0.05
+            ? `0 -1px 0 rgba(255,255,255,${(0.45 * strength).toFixed(2)}), 0 0 ${Math.round(
+                14 * strength
+              )}px ${activeArabicColor}, ${lusterRimShadow}${baseShadowCss}${breathGlowShadow}`
+            : isWarmHalo && strength > 0.05
+            ? `0 0 ${Math.round(28 * strength)}px ${activeArabicColor}AA, ${lusterRimShadow}${baseShadowCss}${breathGlowShadow}`
+            : `${lusterRimShadow}${getArabicShadowCss(
                 config.arabicShadowStrength,
                 activeArabicColor,
                 strength,
                 useGlowEffect
-              );
+              )}${breathGlowShadow}`;
+
+          const transformParts: string[] = [];
+          if (Math.abs(cascadeTranslateY) > 0.1) {
+            transformParts.push(`translateY(${cascadeTranslateY.toFixed(1)}px)`);
+          }
+          if (Math.abs(wordScale - 1) > 0.001) {
+            transformParts.push(`scale(${wordScale.toFixed(4)})`);
+          }
 
           return (
             <span
@@ -849,17 +1171,60 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
                 margin: waqfMark ? '0 8px 0 14px' : '0 8px',
                 color: wordColor,
                 opacity: wordOpacity,
-                transform: Math.abs(wordScale - 1) > 0.001 ? `scale(${wordScale.toFixed(4)})` : undefined,
+                transform: transformParts.length > 0 ? transformParts.join(' ') : undefined,
                 transformOrigin: 'center baseline',
+                filter: cascadeBlur > 0.15 ? `blur(${cascadeBlur.toFixed(1)}px)` : undefined,
                 textRendering: 'geometricPrecision',
                 textShadow: wordShadow,
               }}
             >
-              <span>{wordBody}</span>
+              {/* Spotlight Pill rounded glass backdrop behind active word */}
+              {isSpotlightPill && strength > 0.04 && (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: '-0.22em',
+                    right: '-0.22em',
+                    top: '0.18em',
+                    bottom: '0.16em',
+                    borderRadius: '0.24em',
+                    background: `linear-gradient(180deg, ${activeArabicColor}36 0%, ${activeArabicColor}1B 100%)`,
+                    border: `1px solid ${activeArabicColor}72`,
+                    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.28), 0 4px 18px ${activeArabicColor}30`,
+                    opacity: strength,
+                    zIndex: -1,
+                    pointerEvents: 'none',
+                  }}
+                />
+              )}
+
+              {/* Warm Backlit Halo radial aura behind active word */}
+              {isWarmHalo && strength > 0.04 && (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: '-0.56em',
+                    right: '-0.56em',
+                    top: '0.02em',
+                    bottom: '0.02em',
+                    borderRadius: '9999px',
+                    background: `radial-gradient(ellipse 68% 58% at center, ${activeArabicColor}5C 0%, ${activeArabicColor}20 46%, transparent 80%)`,
+                    opacity: strength,
+                    zIndex: -1,
+                    pointerEvents: 'none',
+                  }}
+                />
+              )}
+
+              <span style={{ position: 'relative', zIndex: 1 }}>{wordBody}</span>
               {waqfMark && (
                 <span
                   style={{
                     display: 'inline-block',
+                    position: 'relative',
+                    zIndex: 1,
                     marginRight: '0.2em',
                     marginLeft: '0.06em',
                     fontSize: '0.84em',
@@ -888,12 +1253,83 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
                   }}
                 />
               )}
+              {isDoubleShimmer && strength > 0.05 && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      left: '-10%',
+                      right: '-10%',
+                      top: '-0.02em',
+                      height: '1.5px',
+                      background: `linear-gradient(90deg, transparent 0%, ${activeArabicColor} 50%, transparent 100%)`,
+                      opacity: Number((strength * 0.85).toFixed(3)),
+                      pointerEvents: 'none',
+                    }}
+                  />
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      left: '-10%',
+                      right: '-10%',
+                      bottom: '0.02em',
+                      height: '1.5px',
+                      background: `linear-gradient(90deg, transparent 0%, ${activeArabicColor} 50%, transparent 100%)`,
+                      opacity: Number((strength * 0.95).toFixed(3)),
+                      boxShadow: `0 0 8px ${activeArabicColor}AA`,
+                      pointerEvents: 'none',
+                    }}
+                  />
+                </>
+              )}
             </span>
           );
         })}
       </div>
     </div>
   );
+
+  const getSubtitleEffectStyle = (isRtl: boolean): React.CSSProperties => {
+    const baseShadow =
+      subtitleTextEffect === 'crisp-shadow'
+        ? '0 1px 2px rgba(0,0,0,0.98), 0 3px 10px rgba(0,0,0,0.94), 0 0 24px rgba(0,0,0,0.82)'
+        : showContainer
+        ? '0 2px 8px rgba(0,0,0,0.7)'
+        : '0 2px 10px rgba(0,0,0,0.95), 0 0 16px rgba(0,0,0,0.8)';
+
+    const mask =
+      subtitleTextEffect === 'word-fade-in' && activeChunk.chunkIndex === 0
+        ? isRtl
+          ? buildRtlRevealMask(subRevealP)
+          : buildLtrRevealMask(subRevealP)
+        : undefined;
+
+    if (subtitleTextEffect === 'glass-pill') {
+      return {
+        textShadow: baseShadow,
+        padding: '10px 22px',
+        borderRadius: '12px',
+        background: 'linear-gradient(180deg, rgba(16, 22, 36, 0.56) 0%, rgba(7, 10, 18, 0.68) 100%)',
+        backdropFilter: 'blur(16px) saturate(1.25)',
+        WebkitBackdropFilter: 'blur(16px) saturate(1.25)',
+        border: '1px solid rgba(255, 255, 255, 0.12)',
+        boxShadow: isRtl
+          ? `inset -3px 0 0 ${activeArabicColor}CC, 0 8px 22px -6px rgba(0,0,0,0.55)`
+          : `inset 3px 0 0 ${activeArabicColor}CC, 0 8px 22px -6px rgba(0,0,0,0.55)`,
+        boxSizing: 'border-box',
+        maskImage: mask,
+        WebkitMaskImage: mask,
+      };
+    }
+
+    return {
+      textShadow: baseShadow,
+      maskImage: mask,
+      WebkitMaskImage: mask,
+    };
+  };
 
   const primarySubtitle =
     config.showPrimaryTranslation && primaryTranslationText ? (
@@ -905,15 +1341,15 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
           color: config.primaryTextColor,
           fontWeight: 500,
           lineHeight: 1.6,
-          textShadow: showContainer
-            ? '0 2px 8px rgba(0,0,0,0.7)'
-            : '0 2px 10px rgba(0,0,0,0.95), 0 0 16px rgba(0,0,0,0.8)',
+          direction: isPrimaryRtl ? 'rtl' : 'ltr',
           textAlign: textAlignment,
           margin: 0,
-          width: '100%',
+          width: subtitleTextEffect === 'glass-pill' ? 'fit-content' : '100%',
+          maxWidth: '100%',
           textRendering: 'geometricPrecision',
           WebkitFontSmoothing: 'antialiased',
           MozOsxFontSmoothing: 'grayscale',
+          ...getSubtitleEffectStyle(isPrimaryRtl),
         }}
       >
         {primaryTranslationText}
@@ -929,15 +1365,15 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
           fontSize: `${secondaryFontSize}px`,
           color: config.secondaryTextColor,
           lineHeight: 1.5,
-          textShadow: showContainer
-            ? '0 2px 8px rgba(0,0,0,0.7)'
-            : '0 2px 10px rgba(0,0,0,0.95), 0 0 16px rgba(0,0,0,0.8)',
+          direction: isSecondaryRtl ? 'rtl' : 'ltr',
           textAlign: textAlignment,
           margin: 0,
-          width: '100%',
+          width: subtitleTextEffect === 'glass-pill' ? 'fit-content' : '100%',
+          maxWidth: '100%',
           textRendering: 'geometricPrecision',
           WebkitFontSmoothing: 'antialiased',
           MozOsxFontSmoothing: 'grayscale',
+          ...getSubtitleEffectStyle(isSecondaryRtl),
         }}
       >
         {secondaryTranslationText}
@@ -979,8 +1415,14 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
         WebkitBackfaceVisibility: 'hidden',
         filter: subFilter,
         WebkitFilter: subFilter,
-        maskImage: activeChunk.chunkIndex === 0 ? subRtlMask : undefined,
-        WebkitMaskImage: activeChunk.chunkIndex === 0 ? subRtlMask : undefined,
+        maskImage:
+          activeChunk.chunkIndex === 0
+            ? subMask
+            : buildRtlExitMask(outValues.rtlOutMaskP),
+        WebkitMaskImage:
+          activeChunk.chunkIndex === 0
+            ? subMask
+            : buildRtlExitMask(outValues.rtlOutMaskP),
       }}
     >
       {englishFirst ? (
@@ -1050,7 +1492,7 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
           width: `${Math.min(540, Math.round(maxContentPx * 0.52))}px`,
           gap: '10px',
           opacity: Number((finalSubOpacity * 0.75).toFixed(4)),
-          margin: isSplit ? '4px 0' : '-10px 0',
+          margin: isSplit ? '4px 0' : plateStyle !== 'none' ? '0' : '-10px 0',
         }}
       >
         <div

@@ -38,7 +38,7 @@ export const SETTINGS_SEARCH_INDEX: SearchIndexEntry[] = [
     tabLabel: 'Typography',
     sectionId: 'arabic-font-family',
     title: 'Arabic Font, Scale & Karaoke Colors',
-    keywords: 'arabic font family quran size line spacing karaoke active color glow neon tint dim underline scale shadow scrim medallion ayah marker waqf preset mobile auto fit',
+    keywords: 'arabic font family quran size line spacing karaoke active color glow neon tint dim underline gold leaf spotlight pill warm halo double shimmer gilded luster embossed relief sacred bloom warm mist soft aura frosted glass gold ribbon royal cartouche scale shadow scrim medallion ayah marker waqf preset mobile auto fit',
   },
   {
     tab: 'typography',
@@ -52,7 +52,7 @@ export const SETTINGS_SEARCH_INDEX: SearchIndexEntry[] = [
     tabLabel: 'Typography',
     sectionId: 'arabic-motion',
     title: 'Verse Motion & Transitions',
-    keywords: 'entrance exit animation float blur fade scale duration stagger subtitles',
+    keywords: 'entrance exit animation float blur fade scale word cascade soft expand split curtain drift rtl ink dissolve duration stagger subtitles',
   },
   {
     tab: 'typography',
@@ -74,7 +74,7 @@ export const SETTINGS_SEARCH_INDEX: SearchIndexEntry[] = [
     tabLabel: 'Typography',
     sectionId: 'subtitle-box-styling',
     title: 'Subtitle Background Container Box',
-    keywords: 'subtitle box container backdrop blur card legibility',
+    keywords: 'subtitle box container backdrop blur card legibility shadow silk reveal glass pill translation effect',
   },
   {
     tab: 'typography',
@@ -105,6 +105,13 @@ export const SETTINGS_SEARCH_INDEX: SearchIndexEntry[] = [
     sectionId: 'visuals-transitions',
     title: 'Transitions & Cinematic Grading',
     keywords: 'transition zoom crossfade blur dip black slide cut dark overlay vignette ken burns grading',
+  },
+  {
+    tab: 'visuals',
+    tabLabel: 'Visuals',
+    sectionId: 'visuals-single-photo-effects',
+    title: 'Single-Photo Effects & Atmosphere',
+    keywords: 'single photo image motion breathing orbital pan drift zoom ken burns intensity ambient golden dust light rays aurora petals twilight stars rain bokeh lantern glow breathing light pulse progress bar ayah dots',
   },
   // Audio
   {

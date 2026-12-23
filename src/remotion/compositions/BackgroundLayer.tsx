@@ -1,6 +1,12 @@
 import React from 'react';
-import { AbsoluteFill, interpolate, useCurrentFrame, OffthreadVideo, Img, Sequence, Loop } from 'remotion';
-import { BackgroundClip, ColorGradePresetId, TransitionType } from '../../shared/types';
+import { AbsoluteFill, interpolate, Easing, useCurrentFrame, OffthreadVideo, Img, Sequence, Loop } from 'remotion';
+import {
+  BackgroundClip,
+  ColorGradePresetId,
+  KenBurnsIntensity,
+  KenBurnsMotionType,
+  TransitionType,
+} from '../../shared/types';
 import { getMediaUrl } from '../../shared/media-url';
 import { getColorGradePreset, resolveVideoClipPlayback } from '../../shared/visual-effects-utils';
 
@@ -11,6 +17,9 @@ interface BackgroundLayerProps {
   overlayOpacity: number;
   vignetteIntensity: number;
   kenBurnsEffect: boolean;
+  kenBurnsMotion?: KenBurnsMotionType;
+  kenBurnsIntensity?: KenBurnsIntensity;
+  bgBreathPulse?: boolean;
   totalDurationInFrames: number;
   fps?: number;
   recitationVideoPath?: string;
@@ -26,8 +35,86 @@ interface ClipItemProps {
   isFirst: boolean;
   fps: number;
   globalKenBurns: boolean;
+  kenBurnsMotion: KenBurnsMotionType;
+  kenBurnsIntensity: KenBurnsIntensity;
   baseCssFilter: string;
   blurPx: number;
+}
+
+function computePhotoCameraTransform(
+  frame: number,
+  durationInFrames: number,
+  fps: number,
+  motion: KenBurnsMotionType,
+  intensity: KenBurnsIntensity,
+  blurEdgeScale: number
+): { scale: number; txPct: number; tyPct: number } {
+  const safeDur = Math.max(1, durationInFrames);
+  const t = frame / Math.max(1, fps);
+
+  const preset =
+    intensity === 'subtle'
+      ? { zoomAmp: 0.06, panPct: 1.5, basePanScale: 1.05 }
+      : intensity === 'dramatic'
+      ? { zoomAmp: 0.16, panPct: 4.2, basePanScale: 1.11 }
+      : { zoomAmp: 0.11, panPct: 2.8, basePanScale: 1.08 };
+
+  const progress = interpolate(frame, [0, safeDur], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.inOut(Easing.sin),
+  });
+
+  let scale = 1.0;
+  let txPct = 0;
+  let tyPct = 0;
+
+  switch (motion) {
+    case 'zoom-out':
+      scale = 1.0 + preset.zoomAmp * (1 - progress);
+      break;
+    case 'pan-left':
+      scale = preset.basePanScale;
+      txPct = preset.panPct * (1 - 2 * progress);
+      break;
+    case 'pan-right':
+      scale = preset.basePanScale;
+      txPct = preset.panPct * (2 * progress - 1);
+      break;
+    case 'diagonal-drift':
+      scale = preset.basePanScale + preset.zoomAmp * 0.4 * progress;
+      txPct = preset.panPct * (2 * progress - 1) * 0.85;
+      tyPct = preset.panPct * (1 - 2 * progress) * 0.6;
+      break;
+    case 'breathing': {
+      // Seamless infinite slow breathing cycle (ideal for single photos on long recitations)
+      const wave = 0.5 + 0.5 * Math.sin((t * Math.PI * 2) / 14 - Math.PI / 2);
+      const sway = Math.sin((t * Math.PI * 2) / 23);
+      scale = 1.02 + wave * (preset.zoomAmp * 0.68);
+      tyPct = sway * preset.panPct * 0.28;
+      break;
+    }
+    case 'orbital': {
+      // Smooth continuous Lissajous float that never stalls or hits end bounds
+      const xWave = Math.sin((t * Math.PI * 2) / 26);
+      const yWave = Math.sin((t * Math.PI * 2) / 34 + 0.7);
+      const zWave = 0.5 + 0.5 * Math.cos((t * Math.PI * 2) / 20);
+      scale = preset.basePanScale + zWave * preset.zoomAmp * 0.4;
+      txPct = xWave * preset.panPct * 0.78;
+      tyPct = yWave * preset.panPct * 0.52;
+      break;
+    }
+    case 'zoom-in':
+    default:
+      scale = 1.0 + preset.zoomAmp * progress;
+      break;
+  }
+
+  return {
+    scale: scale * blurEdgeScale,
+    txPct,
+    tyPct,
+  };
 }
 
 const ClipItem: React.FC<ClipItemProps> = ({
@@ -36,6 +123,8 @@ const ClipItem: React.FC<ClipItemProps> = ({
   isFirst,
   fps,
   globalKenBurns,
+  kenBurnsMotion,
+  kenBurnsIntensity,
   baseCssFilter,
   blurPx,
 }) => {
@@ -69,20 +158,31 @@ const ClipItem: React.FC<ClipItemProps> = ({
   const blurEdgeScale = clampedBlur > 0.2 ? 1 + clampedBlur * 0.005 : 1.0;
   let filter = baseCssFilter;
 
-  // Ken Burns subtle zoom for images
+  // Ken Burns / living camera motion for single photos & image clips
   const shouldKenBurns = clip.kenBurns !== undefined ? clip.kenBurns : globalKenBurns;
-  const kbScale = (!isVideo && shouldKenBurns)
-    ? interpolate(frame, [0, Math.max(1, durationInFrames)], [1.0, 1.08], {
-        extrapolateRight: 'clamp',
-      }) * blurEdgeScale
-    : blurEdgeScale;
+  const camera = !isVideo && shouldKenBurns
+    ? computePhotoCameraTransform(
+        frame,
+        durationInFrames,
+        fps,
+        kenBurnsMotion,
+        kenBurnsIntensity,
+        blurEdgeScale
+      )
+    : { scale: blurEdgeScale, txPct: 0, tyPct: 0 };
+
+  const kbScale = camera.scale;
+  const kbTranslate =
+    Math.abs(camera.txPct) > 0.001 || Math.abs(camera.tyPct) > 0.001
+      ? `translate(${camera.txPct.toFixed(3)}%, ${camera.tyPct.toFixed(3)}%) `
+      : '';
 
   switch (transition) {
     case 'zoom-fade': {
       opacity = inProgress;
       const zoomScale = interpolate(inProgress, [0, 1], [1.12, 1.0]);
       if (clampedBlur > 0.2) filter += ` blur(${clampedBlur.toFixed(1)}px)`;
-      transform = `scale(${zoomScale * kbScale})`;
+      transform = `${kbTranslate}scale(${(zoomScale * kbScale).toFixed(4)})`;
       break;
     }
     case 'blur-fade': {
@@ -91,33 +191,33 @@ const ClipItem: React.FC<ClipItemProps> = ({
       // Combine with base blur using max() instead of stacking two blur() filters
       const effectiveBlur = Math.max(clampedBlur, blurAmount);
       if (effectiveBlur > 0.2) filter += ` blur(${effectiveBlur.toFixed(1)}px)`;
-      transform = `scale(${kbScale})`;
+      transform = `${kbTranslate}scale(${kbScale.toFixed(4)})`;
       break;
     }
     case 'slide-left': {
       opacity = inProgress;
       const translateX = interpolate(inProgress, [0, 1], [60, 0]);
       if (clampedBlur > 0.2) filter += ` blur(${clampedBlur.toFixed(1)}px)`;
-      transform = `translateX(${translateX}px) scale(${kbScale})`;
+      transform = `translateX(${translateX}px) ${kbTranslate}scale(${kbScale.toFixed(4)})`;
       break;
     }
     case 'dip-black': {
       opacity = inProgress < 0.4 ? 0 : interpolate(inProgress, [0.4, 1], [0, 1]);
       if (clampedBlur > 0.2) filter += ` blur(${clampedBlur.toFixed(1)}px)`;
-      transform = `scale(${kbScale})`;
+      transform = `${kbTranslate}scale(${kbScale.toFixed(4)})`;
       break;
     }
     case 'crossfade': {
       opacity = inProgress;
       if (clampedBlur > 0.2) filter += ` blur(${clampedBlur.toFixed(1)}px)`;
-      transform = `scale(${kbScale})`;
+      transform = `${kbTranslate}scale(${kbScale.toFixed(4)})`;
       break;
     }
     case 'cut':
     default: {
       opacity = 1;
       if (clampedBlur > 0.2) filter += ` blur(${clampedBlur.toFixed(1)}px)`;
-      transform = `scale(${kbScale})`;
+      transform = `${kbTranslate}scale(${kbScale.toFixed(4)})`;
       break;
     }
   }
@@ -207,6 +307,9 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
   overlayOpacity,
   vignetteIntensity,
   kenBurnsEffect,
+  kenBurnsMotion = 'zoom-in',
+  kenBurnsIntensity = 'medium',
+  bgBreathPulse = false,
   totalDurationInFrames,
   fps = 30,
   recitationVideoPath,
@@ -215,6 +318,11 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
   backgroundBlur = 0,
   backgroundFilmGrain = 0,
 }) => {
+  const globalFrame = useCurrentFrame();
+  const breathPulseOffset = bgBreathPulse
+    ? Math.sin((globalFrame / Math.max(1, fps)) * ((Math.PI * 2) / 9)) * 0.14
+    : 0;
+  const effectiveVignette = Math.max(0, Math.min(1.15, vignetteIntensity + breathPulseOffset));
   const gradePreset = getColorGradePreset(colorGrade);
   const clampedBlur = Math.max(0, Math.min(14, backgroundBlur || 0));
   const clampedGrain = Math.max(0, Math.min(10, backgroundFilmGrain || 0));
@@ -322,6 +430,8 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
                 isFirst={index === 0}
                 fps={fps}
                 globalKenBurns={kenBurnsEffect}
+                kenBurnsMotion={kenBurnsMotion}
+                kenBurnsIntensity={kenBurnsIntensity}
                 baseCssFilter={gradePreset.cssFilter}
                 blurPx={clampedBlur}
               />
@@ -349,6 +459,8 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
             isFirst={true}
             fps={fps}
             globalKenBurns={kenBurnsEffect}
+            kenBurnsMotion={kenBurnsMotion}
+            kenBurnsIntensity={kenBurnsIntensity}
             baseCssFilter={gradePreset.cssFilter}
             blurPx={clampedBlur}
           />
@@ -388,12 +500,12 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
         }}
       />
 
-      {/* Multi-Stop Cinematic Vignette */}
+      {/* Multi-Stop Cinematic Vignette (with optional slow breathing pulse) */}
       <AbsoluteFill
         style={{
-          background: `radial-gradient(ellipse at center, transparent 35%, rgba(0,0,0,${
-            0.5 * vignetteIntensity
-          }) 75%, rgba(0,0,0,${0.95 * vignetteIntensity}) 100%)`,
+          background: `radial-gradient(ellipse at center, transparent 34%, rgba(0,0,0,${
+            (0.5 * effectiveVignette).toFixed(3)
+          }) 74%, rgba(0,0,0,${Math.min(0.98, 0.95 * effectiveVignette).toFixed(3)}) 100%)`,
           width: '100%',
           height: '100%',
         }}

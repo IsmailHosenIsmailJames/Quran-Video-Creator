@@ -3,14 +3,24 @@ import { useShallow } from 'zustand/react/shallow';
 import { useStudioStore } from '../../store/studio-store';
 import { AccordionSection } from '../common/AccordionSection';
 import { ProFeatureNotice } from '../common/ProFeatureNotice';
-import { BACKGROUND_PRESETS } from '../../../shared/constants';
+import {
+  BACKGROUND_PRESETS,
+  KEN_BURNS_MOTION_OPTIONS,
+  AMBIENT_EFFECT_OPTIONS,
+  READING_PROGRESS_BAR_OPTIONS,
+} from '../../../shared/constants';
 import { getMediaUrl } from '../../../shared/media-url';
 import { COLOR_GRADE_PRESETS } from '../../../shared/visual-effects-utils';
+import { VIDEO_STYLE_PRESETS } from '../../../shared/video-presets';
 import {
   TransitionType,
   BackgroundClip,
   BackgroundGradientScrim,
   ColorGradePresetId,
+  KenBurnsIntensity,
+  KenBurnsMotionType,
+  AmbientEffectType,
+  ReadingProgressBarStyle,
   isSalatJammatManifest,
 } from '../../../shared/types';
 import { formatDurationMs } from '../../../shared/custom-timestamp-utils';
@@ -52,6 +62,8 @@ export const VisualsTab: React.FC = () => {
     updateBackgroundClip,
     resetBackgroundClips,
     setActiveTab,
+    applyVideoStylePreset,
+    activeVideoPresetId,
     customTimestamp,
     selectRecitationVideo,
     clearRecitationVideo,
@@ -69,6 +81,8 @@ export const VisualsTab: React.FC = () => {
       updateBackgroundClip: s.updateBackgroundClip,
       resetBackgroundClips: s.resetBackgroundClips,
       setActiveTab: s.setActiveTab,
+      applyVideoStylePreset: s.applyVideoStylePreset,
+      activeVideoPresetId: s.activeVideoPresetId,
       customTimestamp: s.customTimestamp,
       selectRecitationVideo: s.selectRecitationVideo,
       clearRecitationVideo: s.clearRecitationVideo,
@@ -965,6 +979,269 @@ export const VisualsTab: React.FC = () => {
         )}
 
         <ProFeatureNotice label="Edge vignette & per-clip transitions are in Pro Mode" />
+      </AccordionSection>
+
+      {/* 4. Single-Photo Living Motion & Atmosphere */}
+      <AccordionSection
+        id="visuals-single-photo-effects"
+        title="Single-Photo Effects & Atmosphere"
+        subtitle="Make a single image look cinematic with camera drift, light rays, dust, bokeh & pacing"
+        keywords="single photo image motion breathing orbital pan drift zoom ken burns intensity ambient golden dust light rays aurora petals twilight stars rain bokeh lantern glow progress bar ayah dots"
+        icon={Sparkles}
+        searchQuery={searchFilterQuery}
+        defaultOpen={true}
+        badge={
+          config.ambientEffect && config.ambientEffect !== 'none' ? (
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 capitalize">
+              {config.ambientEffect.replace(/-/g, ' ')}
+            </span>
+          ) : undefined
+        }
+      >
+        {/* 1-Click Single-Photo Masterpiece Looks */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-semibold text-gray-300">
+              1-Click Single-Photo Looks
+            </label>
+            <span className="text-[10px] text-gray-500">Sets motion + light + text style</span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {VIDEO_STYLE_PRESETS.filter((p) => p.id.startsWith('single-photo-')).map((preset) => {
+              const isSelected = activeVideoPresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyVideoStylePreset(preset.id)}
+                  title={preset.tagline}
+                  className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left transition ${
+                    isSelected
+                      ? 'bg-amber-500/20 border-amber-500/80 text-amber-200 ring-1 ring-amber-500/30'
+                      : 'bg-gray-950 border-gray-800 text-gray-300 hover:border-gray-700 hover:text-white'
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/30"
+                    style={{ backgroundColor: preset.color }}
+                  />
+                  <span className="text-[11px] font-semibold truncate">{preset.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Camera Motion Style & Intensity (for static photos) */}
+        <div className="space-y-2.5 pt-2 border-t border-gray-800/60">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-semibold text-gray-300">Photo Camera Motion</label>
+            <span className="text-[10px] text-amber-400 font-mono">
+              {config.kenBurnsEffect
+                ? KEN_BURNS_MOTION_OPTIONS.find(
+                    (m) => m.id === (config.kenBurnsMotion || 'zoom-in')
+                  )?.name || 'Slow Zoom In'
+                : 'Off (Static)'}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {KEN_BURNS_MOTION_OPTIONS.map((opt) => {
+              const isSelected =
+                config.kenBurnsEffect && (config.kenBurnsMotion || 'zoom-in') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    updateConfig({
+                      kenBurnsEffect: true,
+                      kenBurnsMotion: opt.id as KenBurnsMotionType,
+                    })
+                  }
+                  title={opt.description}
+                  className={`px-2.5 py-1.5 rounded-xl border text-left transition ${
+                    isSelected
+                      ? 'bg-amber-500/15 border-amber-500/70 text-amber-200'
+                      : 'bg-gray-950 border-gray-800 text-gray-400 hover:border-gray-700 hover:text-white'
+                  }`}
+                >
+                  <div className="text-[11px] font-semibold truncate">{opt.name}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {config.kenBurnsEffect && (
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'subtle', label: 'Subtle' },
+                  { id: 'medium', label: 'Medium' },
+                  { id: 'dramatic', label: 'Dramatic' },
+                ] as Array<{ id: KenBurnsIntensity; label: string }>
+              ).map((lvl) => {
+                const active = (config.kenBurnsIntensity || 'medium') === lvl.id;
+                return (
+                  <button
+                    key={lvl.id}
+                    type="button"
+                    onClick={() => updateConfig({ kenBurnsIntensity: lvl.id })}
+                    className={`py-1 rounded-lg border text-[10px] font-semibold transition ${
+                      active
+                        ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                        : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    {lvl.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Ambient Atmosphere Overlays */}
+        <div className="space-y-2.5 pt-2 border-t border-gray-800/60">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-semibold text-gray-300">Ambient Atmosphere Overlay</label>
+            <span className="text-[10px] text-amber-400 font-mono">
+              {AMBIENT_EFFECT_OPTIONS.find((e) => e.id === (config.ambientEffect || 'none'))?.name ||
+                'None'}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {AMBIENT_EFFECT_OPTIONS.map((opt) => {
+              const isSelected = (config.ambientEffect || 'none') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => updateConfig({ ambientEffect: opt.id as AmbientEffectType })}
+                  title={opt.description}
+                  className={`px-2.5 py-2 rounded-xl border text-left transition ${
+                    isSelected
+                      ? 'bg-amber-500/15 border-amber-500/70 text-amber-200'
+                      : 'bg-gray-950 border-gray-800 text-gray-400 hover:border-gray-700 hover:text-white'
+                  }`}
+                >
+                  <div className="text-[11px] font-semibold truncate">{opt.name}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {config.ambientEffect && config.ambientEffect !== 'none' && (
+            <div className="p-3 rounded-xl bg-gray-950/75 border border-gray-800/80 space-y-2.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-gray-400">
+                    <span>Intensity</span>
+                    <span className="text-amber-400 font-mono">
+                      {Math.round((config.ambientEffectIntensity ?? 0.55) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={1.0}
+                    step={0.05}
+                    value={config.ambientEffectIntensity ?? 0.55}
+                    onChange={(e) =>
+                      updateConfig({ ambientEffectIntensity: Number(e.target.value) })
+                    }
+                    className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-800 rounded-lg"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-gray-400">
+                    <span>Tempo</span>
+                    <span className="text-amber-400 font-mono">
+                      {(config.ambientEffectSpeed ?? 1.0).toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.4}
+                    max={1.8}
+                    step={0.1}
+                    value={config.ambientEffectSpeed ?? 1.0}
+                    onChange={(e) => updateConfig({ ambientEffectSpeed: Number(e.target.value) })}
+                    className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-800 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span className="text-[11px] text-gray-400">Atmosphere Tint</span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={config.ambientEffectColor || config.arabicActiveColor || '#F59E0B'}
+                    onChange={(e) => updateConfig({ ambientEffectColor: e.target.value })}
+                    className="w-7 h-6 rounded border border-gray-700 bg-transparent cursor-pointer"
+                  />
+                  {config.ambientEffectColor && (
+                    <button
+                      type="button"
+                      onClick={() => updateConfig({ ambientEffectColor: undefined })}
+                      className="text-[10px] text-gray-400 hover:text-amber-300 transition"
+                    >
+                      Match Accent
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Breathing Vignette Pulse & Reading Progress Indicator */}
+        <div className="space-y-2.5 pt-2 border-t border-gray-800/60">
+          <label className="flex items-center justify-between p-2.5 rounded-xl bg-gray-950/80 border border-gray-800/80 cursor-pointer">
+            <div>
+              <span className="text-xs text-gray-200 font-medium block">
+                Breathing Light Pulse
+              </span>
+              <span className="text-[10px] text-gray-500">
+                Subtle slow vignette luminance swell to keep still photos alive
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={Boolean(config.bgBreathPulse)}
+              onChange={(e) => updateConfig({ bgBreathPulse: e.target.checked })}
+              className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+            />
+          </label>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-gray-300 block">
+              Recitation Progress Bar
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              {READING_PROGRESS_BAR_OPTIONS.map((opt) => {
+                const active = (config.readingProgressBar || 'none') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      updateConfig({ readingProgressBar: opt.id as ReadingProgressBarStyle })
+                    }
+                    title={opt.description}
+                    className={`py-1.5 px-2 rounded-xl border text-[11px] font-semibold transition ${
+                      active
+                        ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                        : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       </AccordionSection>
 
       {/* Thumbnail Studio Shortcut */}

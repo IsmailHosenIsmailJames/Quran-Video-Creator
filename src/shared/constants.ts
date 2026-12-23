@@ -128,6 +128,8 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   arabicPauseBridgeMs: 650,
   arabicShadowStrength: 'crisp',
   arabicTextScrim: 0,
+  arabicSurfaceEffect: 'none',
+  arabicPlateStyle: 'none',
   ayahEndMarkerStyle: 'ornate',
   enableRecitedWordTrail: false,
   mushafFrameStyle: 'none',
@@ -157,6 +159,7 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   // Layout, Reordering, Alignment & Container
   scriptLayoutOrder: ['arabic', 'secondary', 'primary'],
   showTranslationContainer: true,
+  subtitleTextEffect: 'clean',
   textAlignment: 'center',
   verticalAlignment: 'middle',
   verticalCustomOffset: 0,
@@ -197,6 +200,14 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   overlayOpacity: 0.45,
   vignetteIntensity: 0.85,
   kenBurnsEffect: true,
+  kenBurnsMotion: 'zoom-in',
+  kenBurnsIntensity: 'medium',
+  ambientEffect: 'none',
+  ambientEffectIntensity: 0.55,
+  ambientEffectSpeed: 1.0,
+  ambientEffectColor: undefined,
+  bgBreathPulse: false,
+  readingProgressBar: 'none',
   backgroundColorGrade: 'natural',
   backgroundBlur: 0,
   backgroundFilmGrain: 0,
@@ -387,9 +398,74 @@ export const TYPOGRAPHY_LOOK_PRESETS: TypographyLookPreset[] = [
       arabicHighlightTransitionMs: 140,
       arabicShadowStrength: 'deep',
       arabicTextScrim: 0.12,
+      arabicSurfaceEffect: 'gilded-luster',
+      arabicPlateStyle: 'none',
       ayahEndMarkerStyle: 'ornate',
       enableRecitedWordTrail: true,
       mushafFrameStyle: 'hairline-divider',
+    },
+  },
+  {
+    id: 'golden-sunlit-halo',
+    name: 'Sunlit Halo Cinema',
+    description: 'Warm backlit aura on each recited word with gentle sentence breathing glow and soft aura backdrop',
+    accentColor: '#FCD34D',
+    config: {
+      arabicTextColor: '#FFFDF7',
+      arabicActiveColor: '#FCD34D',
+      arabicActiveGlow: false,
+      arabicHighlightStyle: 'warm-halo',
+      arabicActiveScale: 1.03,
+      arabicHighlightTransitionMs: 150,
+      arabicShadowStrength: 'deep',
+      arabicTextScrim: 0,
+      arabicSurfaceEffect: 'sacred-bloom',
+      arabicPlateStyle: 'soft-aura',
+      ayahEndMarkerStyle: 'ornate',
+      enableRecitedWordTrail: true,
+      mushafFrameStyle: 'hairline-divider',
+    },
+  },
+  {
+    id: 'modern-spotlight-pill',
+    name: 'Frosted Spotlight Pill',
+    description: 'Sleek glass spotlight pill glides across recited words over an embossed dark frosted plate',
+    accentColor: '#38BDF8',
+    config: {
+      arabicTextColor: '#FFFFFF',
+      arabicActiveColor: '#7DD3FC',
+      arabicActiveGlow: false,
+      arabicHighlightStyle: 'spotlight-pill',
+      arabicActiveScale: 1.0,
+      arabicHighlightTransitionMs: 120,
+      arabicShadowStrength: 'crisp',
+      arabicTextScrim: 0,
+      arabicSurfaceEffect: 'embossed-depth',
+      arabicPlateStyle: 'frosted-glass',
+      ayahEndMarkerStyle: 'ornate',
+      enableRecitedWordTrail: false,
+      mushafFrameStyle: 'none',
+    },
+  },
+  {
+    id: 'royal-cartouche-shimmer',
+    name: 'Royal Cartouche Shimmer',
+    description: 'Double-shimmer active calligrapher beams framed inside an illuminated Mushaf cartouche',
+    accentColor: '#F59E0B',
+    config: {
+      arabicTextColor: '#FFFBEB',
+      arabicActiveColor: '#FBBF24',
+      arabicActiveGlow: false,
+      arabicHighlightStyle: 'double-shimmer',
+      arabicActiveScale: 1.02,
+      arabicHighlightTransitionMs: 140,
+      arabicShadowStrength: 'deep',
+      arabicTextScrim: 0,
+      arabicSurfaceEffect: 'gilded-luster',
+      arabicPlateStyle: 'royal-cartouche',
+      ayahEndMarkerStyle: 'ornate',
+      enableRecitedWordTrail: true,
+      mushafFrameStyle: 'corner-arabesque',
     },
   },
 ];
@@ -514,6 +590,10 @@ export const TEXT_ANIMATION_IN_OPTIONS = [
   { id: 'blur-fade' as const, name: 'Defocus Blur', description: 'Cinematic blur transition into focus' },
   { id: 'scale-up' as const, name: 'Subtle Zoom In', description: 'Gentle depth scale from 92% to 100%' },
   { id: 'rtl-ink-reveal' as const, name: 'RTL Silk Ink Reveal', description: 'Gentle right-to-left brush reveal matching natural Arabic reading direction' },
+  { id: 'word-cascade' as const, name: 'RTL Word Cascade', description: 'Each Arabic word softly floats in sequentially from right to left' },
+  { id: 'soft-expand' as const, name: 'Cinematic Focus Expand', description: 'Refined soft blur-resolve with gentle scale & serene rise' },
+  { id: 'split-curtain' as const, name: 'Center Veil Reveal', description: 'Graceful curtain wipe opening outward from the center' },
+  { id: 'drift-rtl' as const, name: 'Right-to-Left Glide', description: 'Calm horizontal drift arriving from the Arabic reading origin' },
   { id: 'none' as const, name: 'Instant Cut', description: 'Instant appearance with zero delay' },
 ];
 
@@ -523,7 +603,61 @@ export const TEXT_ANIMATION_OUT_OPTIONS = [
   { id: 'float-down' as const, name: 'Float Down & Fade', description: 'Softly sinks downward while fading out' },
   { id: 'blur-fade' as const, name: 'Defocus Blur', description: 'Cinematic blur into transparency' },
   { id: 'scale-down' as const, name: 'Subtle Zoom Out', description: 'Gentle scale down while fading out' },
+  { id: 'rtl-ink-fade' as const, name: 'RTL Ink Dissolve', description: 'Softly wipes away right-to-left following Arabic reading flow' },
+  { id: 'drift-ltr' as const, name: 'Glide Left Exit', description: 'Serenely slides left while fading out for the next verse' },
   { id: 'none' as const, name: 'Instant Cut', description: 'Instant disappearance with zero delay' },
+];
+
+export const KEN_BURNS_MOTION_OPTIONS = [
+  { id: 'zoom-in' as const, name: 'Slow Zoom In', description: 'Classic gradual push into the image' },
+  { id: 'zoom-out' as const, name: 'Cinematic Reveal', description: 'Starts slightly close and pulls back' },
+  { id: 'pan-left' as const, name: 'Drift Left', description: 'Gentle horizontal pan toward the left' },
+  { id: 'pan-right' as const, name: 'Drift Right', description: 'Gentle horizontal pan toward the right' },
+  { id: 'diagonal-drift' as const, name: 'Diagonal Drift', description: 'Subtle corner-to-corner glide with push-in' },
+  { id: 'breathing' as const, name: 'Infinite Breathing', description: 'Continuous serene zoom pulse ideal for long single-photo recitations' },
+  { id: 'orbital' as const, name: 'Orbital Float', description: 'Smooth gimbal-like figure-eight drift that never hits the end' },
+];
+
+export const AMBIENT_EFFECT_OPTIONS = [
+  { id: 'none' as const, name: 'None', description: 'Clean backdrop with zero floating overlays' },
+  { id: 'golden-dust' as const, name: 'Golden Dust', description: 'Soft illuminated motes drifting peacefully upward' },
+  { id: 'light-rays' as const, name: 'Light Rays', description: 'Volumetric sunlit shafts angled through gentle mist' },
+  { id: 'aurora-halo' as const, name: 'Aurora Halo', description: 'Soft ambient color orbs glowing behind the verse' },
+  { id: 'falling-petals' as const, name: 'Drifting Petals', description: 'Delicate translucent light motes floating diagonally' },
+  { id: 'twilight-stars' as const, name: 'Starlight', description: 'Calm twinkling celestial stars for night & Tahajjud photos' },
+  { id: 'rain-bokeh' as const, name: 'Rain & Bokeh', description: 'Gentle mist rain streaks with warm defocused droplets' },
+  { id: 'lantern-glow' as const, name: 'Lantern Glow', description: 'Warm candlelit edge glow with rising golden embers' },
+];
+
+export const ARABIC_SURFACE_EFFECT_OPTIONS = [
+  { id: 'none' as const, name: 'Clean', description: 'Pure crisp Quranic glyph rendering' },
+  { id: 'gilded-luster' as const, name: 'Gilded Luster', description: 'Slow right-to-left golden sheen wave across the verse' },
+  { id: 'soft-breathe' as const, name: 'Living Halo', description: 'Calm breathing backlit luminance around the Arabic line' },
+  { id: 'embossed-depth' as const, name: 'Embossed Relief', description: 'Sculpted manuscript rim highlight with deep crisp shadow' },
+  { id: 'sacred-bloom' as const, name: 'Sacred Bloom', description: 'Soft dreamy atmospheric backlight separating text from busy photos' },
+  { id: 'golden-mist' as const, name: 'Warm Mist', description: 'Champagne backlit mist cushion behind the Arabic script' },
+];
+
+export const ARABIC_PLATE_STYLE_OPTIONS = [
+  { id: 'none' as const, name: 'Floating', description: 'Text floats directly over the scene' },
+  { id: 'soft-aura' as const, name: 'Soft Aura', description: 'Feathered dark atmospheric vignette cushion behind the verse' },
+  { id: 'frosted-glass' as const, name: 'Frosted Glass', description: 'Luxury dark glass card with luminous top specular rim' },
+  { id: 'manuscript-ribbon' as const, name: 'Gold Ribbon', description: 'Faded horizontal band bordered by hairline antique-gold rules' },
+  { id: 'royal-cartouche' as const, name: 'Royal Cartouche', description: 'Illuminated Mushaf frame with double-gold border & corner studs' },
+];
+
+export const SUBTITLE_TEXT_EFFECT_OPTIONS = [
+  { id: 'clean' as const, name: 'Clean', description: 'Standard crisp subtitle typography' },
+  { id: 'crisp-shadow' as const, name: 'Deep Shadow', description: 'High-contrast multi-layer shadow for boxless readability' },
+  { id: 'word-fade-in' as const, name: 'Silk Reveal', description: 'Feathered directional wipe matching reading flow on entry' },
+  { id: 'glass-pill' as const, name: 'Accent Glass', description: 'Individual subtle frosted pill capsule with accent side edge' },
+];
+
+export const READING_PROGRESS_BAR_OPTIONS = [
+  { id: 'none' as const, name: 'None', description: 'No pacing indicator' },
+  { id: 'bottom-line' as const, name: 'Bottom Line', description: 'Whisper-thin golden progress line along the bottom edge' },
+  { id: 'top-shimmer' as const, name: 'Top Shimmer', description: 'Delicate luminous beam along the very top edge' },
+  { id: 'ayah-dots' as const, name: 'Ayah Pips', description: 'Minimal sacred dots marking verse-by-verse progression' },
 ];
 
 export const PREAMBLE_ANIMATION_OPTIONS = [
