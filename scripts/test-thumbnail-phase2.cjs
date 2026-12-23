@@ -85,10 +85,10 @@ const presetsHaveMetadataAndGradients = THUMBNAIL_PRESET_OPTIONS.every(
     typeof p.bgGradientTo === 'string'
 );
 assert(
-  THUMBNAIL_PRESET_OPTIONS.length === 18 &&
+  THUMBNAIL_PRESET_OPTIONS.length === 25 &&
     THUMBNAIL_SCENE_OPTIONS.length === 8 &&
     presetsHaveMetadataAndGradients,
-  '18 curated presets + 8 procedural scenes define valid category, sceneStyle, tags, previewPalette, and offline gradients'
+  '25 curated presets + 8 procedural scenes define valid category, sceneStyle, tags, previewPalette, and offline gradients'
 );
 assert(
   Array.isArray(GLASS_EFFECT_OPTIONS) &&

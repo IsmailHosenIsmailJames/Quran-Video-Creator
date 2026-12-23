@@ -4326,39 +4326,58 @@ export async function renderThumbnailToCanvas(
     const hookT = getLayerTransform(config, 'hook-card');
     await renderReciterPortraitLayer(ctx, w, h, config, reciterInfo, themeColor, boundsOut, warningsOut);
 
-    if (config.directionalShadowRamp !== false && !isPortrait) {
-      const rampOpacity = Math.min(0.95, Math.max(0.2, config.directionalShadowOpacity ?? 0.88));
-      const rampW = w * Math.min(0.9, Math.max(0.4, config.directionalShadowWidth ?? 0.62));
-      const isRight = (config.reciterPortraitPosition || 'right') === 'right';
+    if (config.directionalShadowRamp !== false) {
+      const rampOpacity = Math.min(0.96, Math.max(0.2, config.directionalShadowOpacity ?? 0.88));
       ctx.save();
-      const grad = isRight
-        ? ctx.createLinearGradient(0, 0, rampW, 0)
-        : ctx.createLinearGradient(w, 0, w - rampW, 0);
-      grad.addColorStop(0, `rgba(5, 8, 16, ${rampOpacity})`);
-      grad.addColorStop(0.55, `rgba(5, 8, 16, ${(rampOpacity * 0.72).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(5, 8, 16, 0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(isRight ? 0 : w - rampW, 0, rampW, h);
+      if (isPortrait) {
+        // Bottom-up vertical contrast ramp for 9:16 Shorts so text below portrait stays razor legible
+        const grad = ctx.createLinearGradient(0, h * 0.36, 0, h * 0.72);
+        grad.addColorStop(0, 'rgba(5, 8, 16, 0)');
+        grad.addColorStop(0.55, `rgba(5, 8, 16, ${(rampOpacity * 0.82).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(5, 8, 16, ${Math.min(0.98, rampOpacity * 1.08).toFixed(3)})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, h * 0.36, w, h * 0.64);
+      } else {
+        const rampW = w * Math.min(0.9, Math.max(0.4, config.directionalShadowWidth ?? 0.62));
+        const isRight = (config.reciterPortraitPosition || 'right') === 'right';
+        const grad = isRight
+          ? ctx.createLinearGradient(0, 0, rampW, 0)
+          : ctx.createLinearGradient(w, 0, w - rampW, 0);
+        grad.addColorStop(0, `rgba(5, 8, 16, ${rampOpacity})`);
+        grad.addColorStop(0.55, `rgba(5, 8, 16, ${(rampOpacity * 0.72).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(5, 8, 16, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(isRight ? 0 : w - rampW, 0, rampW, h);
+      }
       ctx.restore();
     }
 
-    const anchorX = (isPortrait ? w * 0.08 : w * 0.065) + titleT.offsetX;
-    const maxW = isPortrait ? w * 0.82 : w * 0.50;
+    const anchorX = (isPortrait ? w * 0.095 : w * 0.07) + titleT.offsetX;
+    const maxW = isPortrait ? w * 0.81 : w * 0.50;
     const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
-    const titleLayout = layoutAutoFitText(ctx, resolvedTitle, Math.round((isPortrait ? 98 : 96) * fontScale), 800, titleFontSpec, maxW, 2, 38);
+    const titleLayout = layoutAutoFitText(ctx, resolvedTitle, Math.round((isPortrait ? 104 : 96) * fontScale), 800, titleFontSpec, maxW, 2, 38);
 
     const hasHook = Boolean(config.showHookTitle && config.hookTitleText && !hookT.hidden);
     const hasEyebrow = !badgeT.hidden && Boolean(eyebrowText);
     const stackH = (hasEyebrow ? 46 : 0) + titleLayout.height + 18 + (hasHook ? 54 : 0) + 38;
-    let cy = Math.max(54, (isPortrait ? h * 0.50 : (h - stackH) / 2)) + titleT.offsetY;
+    let cy = Math.max(54, (isPortrait ? h * 0.59 : (h - stackH) / 2)) + titleT.offsetY;
 
-    // Glowing vertical pillar alongside text stack
+    // Glowing vertical pillar alongside text stack (theme-aware metallic gradient)
     ctx.save();
-    const pillarGrad = createVerticalLiquidGold(ctx, cy, cy + stackH);
+    const isGoldTheme = /^#(f59e0b|fbbf24|eab308|d97706|f5b041)/i.test(themeColor);
+    const pillarGrad = isGoldTheme
+      ? createVerticalLiquidGold(ctx, cy, cy + stackH)
+      : (() => {
+          const g = ctx.createLinearGradient(0, cy, 0, cy + stackH);
+          g.addColorStop(0, '#FFFFFF');
+          g.addColorStop(0.45, themeColor);
+          g.addColorStop(1, colorWithAlpha(themeColor, 0.35));
+          return g;
+        })();
     ctx.fillStyle = pillarGrad;
     ctx.shadowColor = themeColor;
     ctx.shadowBlur = 16;
-    roundRect(ctx, anchorX - 22, cy + 4, 7, Math.min(stackH - 8, h * 0.55), 3.5);
+    roundRect(ctx, anchorX - 26, cy + 4, 6, Math.min(stackH - 8, h * 0.55), 3);
     ctx.fill();
     ctx.restore();
 
