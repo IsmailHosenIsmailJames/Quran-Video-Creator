@@ -959,11 +959,16 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
         textAlign: textAlignment,
         padding: showContainer ? '18px 36px' : '4px 16px',
         borderRadius: showContainer ? '20px' : '0px',
-        backgroundColor: showContainer ? 'rgba(0, 0, 0, 0.45)' : 'transparent',
-        backdropFilter: showContainer ? 'blur(16px)' : 'none',
-        WebkitBackdropFilter: showContainer ? 'blur(16px)' : 'none',
-        border: showContainer ? '1px solid rgba(255, 255, 255, 0.12)' : 'none',
-        boxShadow: showContainer ? '0 10px 25px -5px rgba(0, 0, 0, 0.5)' : 'none',
+        background: showContainer
+          ? 'linear-gradient(180deg, rgba(18, 24, 38, 0.62) 0%, rgba(6, 9, 17, 0.74) 100%)'
+          : 'transparent',
+        backdropFilter: showContainer ? 'blur(20px) saturate(1.32)' : 'none',
+        WebkitBackdropFilter: showContainer ? 'blur(20px) saturate(1.32)' : 'none',
+        border: showContainer ? '1px solid rgba(255, 255, 255, 0.14)' : 'none',
+        borderTopColor: showContainer ? 'rgba(255, 255, 255, 0.26)' : 'none',
+        boxShadow: showContainer
+          ? 'inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 12px 30px -6px rgba(0, 0, 0, 0.56)'
+          : 'none',
         flexShrink: 0,
         boxSizing: 'border-box',
         opacity: finalSubOpacity,
@@ -1096,13 +1101,14 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
             alignItems: 'center',
             gap: '16px',
             opacity: headerOpacity,
-            backgroundColor: 'rgba(0, 0, 0, 0.55)',
-            backdropFilter: 'blur(16px)',
-            WebkitBackdropFilter: 'blur(16px)',
-            border: '1px solid rgba(255, 255, 255, 0.2)',
+            background: 'linear-gradient(180deg, rgba(22, 29, 44, 0.68) 0%, rgba(8, 12, 22, 0.78) 100%)',
+            backdropFilter: 'blur(18px) saturate(1.35)',
+            WebkitBackdropFilter: 'blur(18px) saturate(1.35)',
+            border: '1px solid rgba(255, 255, 255, 0.18)',
+            borderTopColor: 'rgba(255, 255, 255, 0.30)',
             borderRadius: '9999px',
             padding: '10px 32px',
-            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)',
+            boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 20px 28px -6px rgba(0, 0, 0, 0.55)',
             flexShrink: 0,
           }}
         >

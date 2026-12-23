@@ -727,21 +727,25 @@ export const PreambleAnimationLayer: React.FC<PreambleAnimationLayerProps> = ({
               maxWidth: isPortrait ? '94%' : '820px',
               padding: config.showTranslationContainer !== false ? '14px 28px' : '4px 12px',
               borderRadius: config.showTranslationContainer !== false ? '18px' : '0px',
-              backgroundColor:
+              background:
                 config.showTranslationContainer !== false
-                  ? 'rgba(0, 0, 0, 0.45)'
+                  ? 'linear-gradient(180deg, rgba(20, 27, 42, 0.62) 0%, rgba(6, 10, 18, 0.72) 100%)'
                   : 'transparent',
               backdropFilter:
-                config.showTranslationContainer !== false ? 'blur(14px)' : 'none',
+                config.showTranslationContainer !== false ? 'blur(18px) saturate(1.28)' : 'none',
               WebkitBackdropFilter:
-                config.showTranslationContainer !== false ? 'blur(14px)' : 'none',
+                config.showTranslationContainer !== false ? 'blur(18px) saturate(1.28)' : 'none',
               border:
                 config.showTranslationContainer !== false
-                  ? '1px solid rgba(255, 255, 255, 0.12)'
+                  ? '1px solid rgba(255, 255, 255, 0.14)'
+                  : 'none',
+              borderTopColor:
+                config.showTranslationContainer !== false
+                  ? 'rgba(255, 255, 255, 0.24)'
                   : 'none',
               boxShadow:
                 config.showTranslationContainer !== false
-                  ? '0 10px 25px -5px rgba(0, 0, 0, 0.45)'
+                  ? 'inset 0 1px 0 rgba(255,255,255,0.12), 0 10px 25px -5px rgba(0, 0, 0, 0.5)'
                   : 'none',
             }}
           >

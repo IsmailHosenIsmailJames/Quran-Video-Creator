@@ -291,52 +291,66 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   });
 
   ipcMain.handle('thumbnail:save-image', async (_, dataUrl: string, defaultFileName: string) => {
-    try {
-      const lastExportDir = settingsService.getLastDirectory('export');
-      let defaultPath = defaultFileName || 'Quran_Thumbnail.png';
-      if (lastExportDir && fs.existsSync(lastExportDir)) {
-        defaultPath = path.join(lastExportDir, path.basename(defaultPath));
-      }
+    if (
+      typeof dataUrl !== 'string' ||
+      !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)
+    ) {
+      throw new Error('Thumbnail image data is empty or corrupted (canvas export failed).');
+    }
 
-      const isJpg = defaultFileName.toLowerCase().endsWith('.jpg') || defaultFileName.toLowerCase().endsWith('.jpeg');
-      const filters = isJpg
-        ? [{ name: 'JPEG Image', extensions: ['jpg', 'jpeg'] }]
-        : [{ name: 'PNG Image', extensions: ['png'] }];
+    const lastExportDir = settingsService.getLastDirectory('export');
+    let defaultPath = defaultFileName || 'Quran_Thumbnail.png';
+    if (lastExportDir && fs.existsSync(lastExportDir)) {
+      defaultPath = path.join(lastExportDir, path.basename(defaultPath));
+    }
 
-      const result = await dialog.showSaveDialog(mainWindow, {
-        title: 'Save YouTube Thumbnail',
-        defaultPath,
-        filters,
-      });
+    const isJpg = defaultFileName.toLowerCase().endsWith('.jpg') || defaultFileName.toLowerCase().endsWith('.jpeg');
+    const filters = isJpg
+      ? [{ name: 'JPEG Image', extensions: ['jpg', 'jpeg'] }]
+      : [{ name: 'PNG Image', extensions: ['png'] }];
 
-      if (result.canceled || !result.filePath) {
-        return null;
-      }
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Save YouTube Thumbnail',
+      defaultPath,
+      filters,
+    });
 
-      const base64Data = dataUrl.replace(/^data:image\/\w+;base64,/, '');
-      const buffer = Buffer.from(base64Data, 'base64');
-      await fs.promises.writeFile(result.filePath, buffer);
-
-      const chosenDir = path.dirname(result.filePath);
-      if (chosenDir && fs.existsSync(chosenDir)) {
-        settingsService.setLastDirectory('export', chosenDir);
-      }
-
-      return result.filePath;
-    } catch (err: any) {
-      console.error('Failed to save thumbnail image:', err);
+    if (result.canceled || !result.filePath) {
       return null;
     }
+
+    const base64Data = dataUrl.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+    const buffer = Buffer.from(base64Data, 'base64');
+    if (buffer.length < 64) {
+      throw new Error('Generated thumbnail image buffer is empty.');
+    }
+    await fs.promises.writeFile(result.filePath, buffer);
+
+    const chosenDir = path.dirname(result.filePath);
+    if (chosenDir && fs.existsSync(chosenDir)) {
+      settingsService.setLastDirectory('export', chosenDir);
+    }
+
+    return result.filePath;
   });
 
   ipcMain.handle('clipboard:write-image', async (_, dataUrl: string) => {
     try {
+      if (
+        typeof dataUrl !== 'string' ||
+        !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)
+      ) {
+        return { success: false, error: 'Image data is empty or invalid.' };
+      }
       const img = nativeImage.createFromDataURL(dataUrl);
+      if (img.isEmpty()) {
+        return { success: false, error: 'Could not decode rendered thumbnail image.' };
+      }
       clipboard.writeImage(img);
       return { success: true };
     } catch (err: any) {
       console.error('Failed to copy thumbnail image to clipboard:', err);
-      return { success: false, error: err.message };
+      return { success: false, error: err?.message || 'Clipboard write failed' };
     }
   });
 
@@ -410,46 +424,50 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       bundleFolderName: string,
       files: Array<{ fileName: string; content: string; encoding?: 'utf8' | 'dataUrl' }>
     ) => {
-      try {
-        const lastExportDir = settingsService.getLastDirectory('export');
-        const result = await dialog.showOpenDialog(mainWindow, {
-          title: 'Choose Folder for YouTube Publish Bundle',
-          defaultPath: lastExportDir && fs.existsSync(lastExportDir) ? lastExportDir : undefined,
-          properties: ['openDirectory', 'createDirectory'],
-        });
+      const lastExportDir = settingsService.getLastDirectory('export');
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Choose Folder for YouTube Publish Bundle',
+        defaultPath: lastExportDir && fs.existsSync(lastExportDir) ? lastExportDir : undefined,
+        properties: ['openDirectory', 'createDirectory'],
+      });
 
-        if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
-          return null;
-        }
-
-        const parentDir = result.filePaths[0];
-        const safeFolderName = (bundleFolderName || 'YouTube_SEO_Bundle')
-          .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
-          .trim() || 'YouTube_SEO_Bundle';
-        const targetFolder = path.join(parentDir, safeFolderName);
-        await fs.promises.mkdir(targetFolder, { recursive: true });
-
-        const filesWritten: string[] = [];
-        for (const f of files || []) {
-          const safeName = path.basename(f.fileName || '').trim();
-          if (!safeName) continue;
-          const destPath = path.join(targetFolder, safeName);
-          if (f.encoding === 'dataUrl') {
-            const base64Data = (f.content || '').replace(/^data:[^;]+;base64,/, '');
-            const buffer = Buffer.from(base64Data, 'base64');
-            await fs.promises.writeFile(destPath, buffer);
-          } else {
-            await fs.promises.writeFile(destPath, f.content ?? '', 'utf-8');
-          }
-          filesWritten.push(destPath);
-        }
-
-        settingsService.setLastDirectory('export', parentDir);
-        return { folderPath: targetFolder, filesWritten };
-      } catch (err) {
-        console.error('Failed to export SEO bundle:', err);
+      if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
         return null;
       }
+
+      const parentDir = result.filePaths[0];
+      const safeFolderName = (bundleFolderName || 'YouTube_SEO_Bundle')
+        .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+        .trim() || 'YouTube_SEO_Bundle';
+      const targetFolder = path.join(parentDir, safeFolderName);
+      await fs.promises.mkdir(targetFolder, { recursive: true });
+
+      const filesWritten: string[] = [];
+      for (const f of files || []) {
+        const safeName = path.basename(f.fileName || '').trim();
+        if (!safeName) continue;
+        const destPath = path.join(targetFolder, safeName);
+        if (f.encoding === 'dataUrl') {
+          if (
+            typeof f.content !== 'string' ||
+            !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(f.content)
+          ) {
+            throw new Error(`Invalid image data for bundle file "${safeName}".`);
+          }
+          const base64Data = f.content.replace(/^data:[^;]+;base64,/, '');
+          const buffer = Buffer.from(base64Data, 'base64');
+          if (buffer.length < 64) {
+            throw new Error(`Empty image buffer for bundle file "${safeName}".`);
+          }
+          await fs.promises.writeFile(destPath, buffer);
+        } else {
+          await fs.promises.writeFile(destPath, f.content ?? '', 'utf-8');
+        }
+        filesWritten.push(destPath);
+      }
+
+      settingsService.setLastDirectory('export', parentDir);
+      return { folderPath: targetFolder, filesWritten };
     }
   );
 
@@ -589,6 +607,24 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     settingsService.saveThumbnailSettings(settings);
     return { success: true };
   });
+
+  ipcMain.handle('settings:load-thumbnail-variants', async () => {
+    return settingsService.loadThumbnailVariants();
+  });
+
+  ipcMain.handle(
+    'settings:save-thumbnail-variants',
+    async (
+      _,
+      payload: {
+        activeSlot: 'A' | 'B' | 'C';
+        variants: Partial<Record<'A' | 'B' | 'C', Partial<ThumbnailConfig>>>;
+      }
+    ) => {
+      settingsService.saveThumbnailVariants(payload);
+      return { success: true };
+    }
+  );
 
   ipcMain.handle('settings:load-channel-seo-profile', async () => {
     return settingsService.loadChannelSeoProfile();

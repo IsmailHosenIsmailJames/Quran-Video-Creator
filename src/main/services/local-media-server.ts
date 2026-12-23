@@ -31,7 +31,12 @@ class LocalMediaServer {
           let filePath = parsedUrl.searchParams.get('path');
 
           if (!filePath && parsedUrl.pathname.startsWith('/media/')) {
-            filePath = decodeURIComponent(parsedUrl.pathname.slice('/media/'.length));
+            const rawSeg = parsedUrl.pathname.slice('/media/'.length);
+            try {
+              filePath = decodeURIComponent(rawSeg);
+            } catch {
+              filePath = rawSeg;
+            }
           }
 
           if (!filePath) {
@@ -40,7 +45,8 @@ class LocalMediaServer {
             return;
           }
 
-          filePath = decodeURIComponent(filePath);
+          // Note: URL.searchParams.get() already URL-decodes once; do NOT decodeURIComponent again
+          // or filenames containing literal '%' will throw URIError / HTTP 500.
 
           // If file does not exist yet or is incomplete, check if it's a known recitation audio path
           let fileExists = false;
@@ -55,14 +61,16 @@ class LocalMediaServer {
             }
           }
 
-          if (!fs.existsSync(filePath)) {
+          if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
             const clean = filePath.replace(/^\/+/, '');
             const candidates = [
               path.join(process.resourcesPath, clean),
               path.join(process.resourcesPath, filePath),
               path.join(app.getAppPath(), 'dist', clean),
+              path.join(app.getAppPath(), 'public', clean),
               path.join(app.getAppPath(), clean),
               path.join(__dirname, '../../dist', clean),
+              path.join(process.cwd(), 'public', clean),
               path.join(process.cwd(), clean),
             ];
             for (const cand of candidates) {
@@ -75,7 +83,7 @@ class LocalMediaServer {
             }
           }
 
-          if (!fs.existsSync(filePath)) {
+          if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
             res.writeHead(404, { 'Content-Type': 'text/plain' });
             res.end(`File not found: ${filePath}`);
             return;
@@ -100,6 +108,9 @@ class LocalMediaServer {
           else if (ext === '.jpg' || ext === '.jpeg') contentType = 'image/jpeg';
           else if (ext === '.webp') contentType = 'image/webp';
           else if (ext === '.svg') contentType = 'image/svg+xml';
+          else if (ext === '.woff2') contentType = 'font/woff2';
+          else if (ext === '.ttf') contentType = 'font/ttf';
+          else if (ext === '.otf') contentType = 'font/otf';
 
           if (req.method === 'HEAD') {
             res.writeHead(200, {
@@ -204,15 +215,20 @@ class LocalMediaServer {
     }
 
     let cleanPath = absoluteFilePath;
+    const decodeOnce = (v: string) => {
+      try {
+        return decodeURIComponent(v);
+      } catch {
+        return v;
+      }
+    };
     if (cleanPath.startsWith('app-media://local/')) {
-      cleanPath = cleanPath.slice('app-media://local'.length);
+      cleanPath = decodeOnce(cleanPath.slice('app-media://local'.length));
     } else if (cleanPath.startsWith('app-media://local')) {
-      cleanPath = cleanPath.slice('app-media://local'.length);
+      cleanPath = decodeOnce(cleanPath.slice('app-media://local'.length));
     } else if (cleanPath.startsWith('app-media://')) {
-      cleanPath = cleanPath.replace(/^app-media:\/\/(\/)?/, '/');
+      cleanPath = decodeOnce(cleanPath.replace(/^app-media:\/\/(\/)?/, '/'));
     }
-
-    cleanPath = decodeURIComponent(cleanPath);
 
     // On Windows, if path begins with /C:, remove the leading slash.
     // On Unix (macOS/Linux), ensure it begins with a slash.

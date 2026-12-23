@@ -476,6 +476,8 @@ export interface ThumbnailPresetOption {
   showGoldenSparks: boolean;
   goldGradientText: boolean;
   titleMaterialFinish?: TextMaterialFinish;
+  /** Optional rich PBR TextStyleConfig applied directly instead of legacy material finish mapping */
+  titleTextStyle?: TextStyleConfig;
   titleFontFamily?: string;
   arabicFontFamily?: string;
   titleFontSizeMultiplier?: number;
@@ -3211,17 +3213,39 @@ export function extractReusableTemplateConfig(config: ThumbnailConfig): Partial<
     ayahQuoteIndex: _quoteIdx,
     surahCalligraphySurahNumber: _calligSurah,
     surahCalligraphyCustomText: _calligCustom,
+    bgCustomUrl: _customBg,
+    reciterPortraitCustomUrl: _customPortrait,
     ...rest
   } = config;
 
+  const isLocalMachinePath = (p?: string) =>
+    Boolean(p && (/^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('app-media://') || (p.startsWith('/') && !p.startsWith('/reciter_images/') && !p.startsWith('/calligraphy/') && !p.startsWith('/icon'))));
+
+  const nextBgType: ThumbnailConfig['bgType'] =
+    config.bgType === 'captured-frame'
+      ? config.bgPresetUrl
+        ? 'preset'
+        : 'gradient'
+      : config.bgType === 'custom'
+      ? config.bgPresetUrl
+        ? 'preset'
+        : 'gradient'
+      : config.bgType;
+
   const cloned: Partial<ThumbnailConfig> = {
     ...rest,
-    bgType: config.bgType === 'captured-frame' ? 'preset' : config.bgType,
+    bgType: nextBgType,
+    reciterPortraitSource:
+      config.reciterPortraitSource === 'custom' || config.reciterPortraitSource === 'captured-frame'
+        ? 'auto'
+        : config.reciterPortraitSource,
     customLayers: Array.isArray(config.customLayers)
-      ? config.customLayers.map((l) => ({
-          ...l,
-          textStyle: l.textStyle ? cloneTextStyleConfig(l.textStyle) : undefined,
-        }))
+      ? config.customLayers
+          .filter((l) => !(l.kind === 'image' && isLocalMachinePath(l.imageUrl)))
+          .map((l) => ({
+            ...l,
+            textStyle: l.textStyle ? cloneTextStyleConfig(l.textStyle) : undefined,
+          }))
       : [],
     titleTextStyle: config.titleTextStyle ? cloneTextStyleConfig(config.titleTextStyle) : undefined,
     calligraphyTextStyle: config.calligraphyTextStyle

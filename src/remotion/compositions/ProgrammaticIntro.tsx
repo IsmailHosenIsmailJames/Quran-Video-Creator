@@ -230,11 +230,13 @@ export const ProgrammaticIntro: React.FC<ProgrammaticIntroProps> = ({
                 background: `linear-gradient(135deg, #FFFFFF 0%, ${themeColor} 50%, #F59E0B 100%)`,
                 WebkitBackgroundClip: 'text',
                 WebkitTextFillColor: 'transparent',
-                textShadow: `0 4px 25px ${themeColor}44`,
                 margin: '0 0 16px 0',
                 opacity: textProgress,
                 transform: `translateY(${textTranslateY}px)`,
-                filter: textBlur > 0.5 ? `blur(${textBlur}px)` : undefined,
+                filter: [
+                  textBlur > 0.5 ? `blur(${textBlur}px)` : '',
+                  `drop-shadow(0 4px 18px ${themeColor}55)`,
+                ].filter(Boolean).join(' '),
               }}
             >
               {title}

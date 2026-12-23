@@ -5,66 +5,77 @@
 @font-face {
   font-family: 'surah-name-v1';
   src: url('/Quran fonts/surah-name-v1.ttf') format('truetype');
+  font-weight: 400;
   font-display: block;
 }
 
 @font-face {
   font-family: 'KFGQPC Uthmanic Script HAFS';
   src: url('/Quran fonts/KFGQPC Uthmanic Script HAFS Regular.otf') format('opentype');
+  font-weight: 400;
   font-display: block;
 }
 
 @font-face {
   font-family: 'KFGQPC HAFS Uthmanic Script';
   src: url('/Quran fonts/QPC Hafs font.ttf') format('truetype');
+  font-weight: 400;
   font-display: block;
 }
 
 @font-face {
   font-family: 'me_quran';
   src: url('/Quran fonts/me_quran_volt_newmet.ttf') format('truetype');
+  font-weight: 400;
   font-display: block;
 }
 
 @font-face {
   font-family: 'AlQuran Neo v5x1';
   src: url('/Quran fonts/AlQuranNeov5x1.ttf') format('truetype');
+  font-weight: 400;
   font-display: block;
 }
 
 @font-face {
   font-family: 'AlQuran IndoPak by QuranWBW';
   src: url('/Quran fonts/Indopak Nastaleeq font.ttf') format('truetype');
+  font-weight: 400;
   font-display: block;
 }
 
 @font-face {
   font-family: 'Al Qalam Quran Majeed Web';
   src: url('/Quran fonts/Al Qalam Quran Majeed Web Regular.ttf') format('truetype');
+  font-weight: 400;
   font-display: block;
 }
 
 @font-face {
   font-family: 'noorehira';
   src: url('/Quran fonts/noorehira Regular.ttf') format('truetype');
+  font-weight: 400;
   font-display: block;
 }
 
 @font-face {
   font-family: 'noorehuda';
   src: url('/Quran fonts/noorehuda Regular.ttf') format('truetype');
+  font-weight: 400;
   font-display: block;
 }
 
 @font-face {
   font-family: 'Amiri';
   src: url('/Quran fonts/Amiri Regular.ttf') format('truetype');
+  font-weight: 400;
   font-display: block;
 }
 
 @font-face {
   font-family: 'Lateef';
   src: url('/Quran fonts/Lateef Regular.ttf') format('truetype');
+  font-weight: 400;
   font-display: block;
 }
 

@@ -310,7 +310,7 @@ export class SettingsService {
       const db = this.getDb();
       const placeholders = PERSISTABLE_CONFIG_KEYS.map(() => '?').join(',');
       db.prepare(`DELETE FROM settings WHERE key IN (${placeholders})`).run(...PERSISTABLE_CONFIG_KEYS);
-      db.prepare(`DELETE FROM settings WHERE key IN ('__active_custom_timestamp_content', '__thumbnail_config', '__seo_options')`).run();
+      db.prepare(`DELETE FROM settings WHERE key IN ('__active_custom_timestamp_content', '__thumbnail_config', '__thumbnail_variants', '__seo_options')`).run();
     } catch (err) {
       console.error('Failed to reset settings in database:', err);
     }
@@ -370,6 +370,39 @@ export class SettingsService {
       `).run(JSON.stringify(settings), now);
     } catch (err) {
       console.error('Failed to save thumbnail settings:', err);
+    }
+  }
+
+  public loadThumbnailVariants(): {
+    activeSlot?: 'A' | 'B' | 'C';
+    variants?: Partial<Record<'A' | 'B' | 'C', Partial<ThumbnailConfig>>>;
+  } {
+    try {
+      const db = this.getDb();
+      const row = db.prepare("SELECT value FROM settings WHERE key = '__thumbnail_variants'").get() as
+        | { value: string }
+        | undefined;
+      return row ? JSON.parse(row.value) : {};
+    } catch (err) {
+      console.warn('Failed to load thumbnail variants:', err);
+      return {};
+    }
+  }
+
+  public saveThumbnailVariants(payload: {
+    activeSlot: 'A' | 'B' | 'C';
+    variants: Partial<Record<'A' | 'B' | 'C', Partial<ThumbnailConfig>>>;
+  }): void {
+    if (!payload || typeof payload !== 'object') return;
+    try {
+      const db = this.getDb();
+      const now = Date.now();
+      db.prepare(`
+        INSERT OR REPLACE INTO settings (key, value, updated_at)
+        VALUES ('__thumbnail_variants', ?, ?)
+      `).run(JSON.stringify(payload), now);
+    } catch (err) {
+      console.error('Failed to save thumbnail variants:', err);
     }
   }
 

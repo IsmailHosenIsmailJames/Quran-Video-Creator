@@ -173,6 +173,15 @@ const api = {
     ipcRenderer.invoke('settings:load-thumbnail'),
   saveThumbnailSettings: (settings: Partial<ThumbnailConfig>): Promise<{ success: boolean }> =>
     ipcRenderer.invoke('settings:save-thumbnail', settings),
+  loadThumbnailVariants: (): Promise<{
+    activeSlot?: 'A' | 'B' | 'C';
+    variants?: Partial<Record<'A' | 'B' | 'C', Partial<ThumbnailConfig>>>;
+  }> => ipcRenderer.invoke('settings:load-thumbnail-variants'),
+  saveThumbnailVariants: (payload: {
+    activeSlot: 'A' | 'B' | 'C';
+    variants: Partial<Record<'A' | 'B' | 'C', Partial<ThumbnailConfig>>>;
+  }): Promise<{ success: boolean }> =>
+    ipcRenderer.invoke('settings:save-thumbnail-variants', payload),
   loadChannelSeoProfile: (): Promise<Partial<ChannelSeoProfile>> =>
     ipcRenderer.invoke('settings:load-channel-seo-profile'),
   saveChannelSeoProfile: (profile: Partial<ChannelSeoProfile>): Promise<{ success: boolean }> =>

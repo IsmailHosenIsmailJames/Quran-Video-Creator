@@ -48,7 +48,7 @@ export interface ExportVariantsBatchParams {
 
 export async function exportThumbnailVariantsBatch(
   params: ExportVariantsBatchParams
-): Promise<{ folderPath?: string; filesWritten: string[]; variantSizes: Record<string, number> } | null> {
+): Promise<{ folderPath?: string; filesWritten: string[]; variantSizes: Record<string, number>; failedVariants?: string[] } | null> {
   const {
     activeSlot,
     activeConfig,
@@ -63,30 +63,47 @@ export async function exportThumbnailVariantsBatch(
   const list = resolveEffectiveVariants(activeSlot, activeConfig, variants);
   const files: Array<{ fileName: string; content: string; encoding: 'dataUrl' }> = [];
   const variantSizes: Record<string, number> = {};
+  const failedVariants: string[] = [];
 
   for (const item of list) {
-    const rendered = await renderSmartUnder2MbJpeg({
-      config: item.config,
-      videoConfig,
-      reciterInfo,
-      customTimestamp,
-      ayahs,
-      exportResolution: resolution,
-    });
-    const fileName = `Thumbnail_Variant_${item.slot}.jpg`;
-    files.push({ fileName, content: rendered.dataUrl, encoding: 'dataUrl' });
-    variantSizes[item.slot] = rendered.sizeBytes;
+    try {
+      const rendered = await renderSmartUnder2MbJpeg({
+        config: item.config,
+        videoConfig,
+        reciterInfo,
+        customTimestamp,
+        ayahs,
+        exportResolution: resolution,
+        isExport: true,
+      });
+      const fileName = `Thumbnail_Variant_${item.slot}.jpg`;
+      files.push({ fileName, content: rendered.dataUrl, encoding: 'dataUrl' });
+      variantSizes[item.slot] = rendered.sizeBytes;
+    } catch (err: any) {
+      console.error(`Failed to render Variant ${item.slot}:`, err);
+      failedVariants.push(`${item.slot}: ${err?.message || 'render error'}`);
+    }
+  }
+
+  if (files.length === 0) {
+    throw new Error(`All variants failed to render (${failedVariants.join('; ')})`);
   }
 
   const surah = getSurahByNumber(videoConfig.surahNumber);
   const safeSurah = (surah?.nameTransliterated || `Surah_${videoConfig.surahNumber}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-  const folderName = `Thumbnails_AB_Surah_${videoConfig.surahNumber}_${safeSurah}`;
+  const ayahSuffix = `${videoConfig.fromAyah || 1}-${videoConfig.toAyah || 1}`;
+  const folderName = `Thumbnails_AB_Surah_${videoConfig.surahNumber}_${safeSurah}_${ayahSuffix}`;
 
   const api = window.electronAPI;
   if (api?.exportSeoBundle) {
     const res = await api.exportSeoBundle(folderName, files);
     if (!res) return null;
-    return { folderPath: res.folderPath, filesWritten: res.filesWritten, variantSizes };
+    return {
+      folderPath: res.folderPath,
+      filesWritten: res.filesWritten,
+      variantSizes,
+      failedVariants: failedVariants.length ? failedVariants : undefined,
+    };
   }
 
   // Browser fallback
@@ -98,7 +115,11 @@ export async function exportThumbnailVariantsBatch(
     a.click();
     document.body.removeChild(a);
   }
-  return { filesWritten: files.map((f) => f.fileName), variantSizes };
+  return {
+    filesWritten: files.map((f) => f.fileName),
+    variantSizes,
+    failedVariants: failedVariants.length ? failedVariants : undefined,
+  };
 }
 
 export interface ExportPublishBundleParams extends ExportVariantsBatchParams {
@@ -140,22 +161,29 @@ export async function exportUnifiedPublishBundle(
 
   const files: Array<{ fileName: string; content: string; encoding?: 'utf8' | 'dataUrl' }> = [];
 
-  // 1. Thumbnails A / B / C (< 2 MB JPEGs)
+  // 1. Thumbnails A / B / C (< 2 MB JPEGs) with per-variant error isolation
   const variantList = resolveEffectiveVariants(activeSlot, activeConfig, variants);
+  let exportedThumbCount = 0;
   for (const v of variantList) {
-    const rendered = await renderSmartUnder2MbJpeg({
-      config: v.config,
-      videoConfig,
-      reciterInfo,
-      customTimestamp,
-      ayahs,
-      exportResolution: resolution,
-    });
-    files.push({
-      fileName: `Thumbnail_Variant_${v.slot}.jpg`,
-      content: rendered.dataUrl,
-      encoding: 'dataUrl',
-    });
+    try {
+      const rendered = await renderSmartUnder2MbJpeg({
+        config: v.config,
+        videoConfig,
+        reciterInfo,
+        customTimestamp,
+        ayahs,
+        exportResolution: resolution,
+        isExport: true,
+      });
+      files.push({
+        fileName: `Thumbnail_Variant_${v.slot}.jpg`,
+        content: rendered.dataUrl,
+        encoding: 'dataUrl',
+      });
+      exportedThumbCount++;
+    } catch (err: any) {
+      console.error(`Publish bundle failed to render Thumbnail Variant ${v.slot}:`, err);
+    }
   }
 
   // 2. SEO Kit (.txt + .json)
@@ -239,7 +267,8 @@ export async function exportUnifiedPublishBundle(
 
   const surah = getSurahByNumber(videoConfig.surahNumber);
   const safeSurah = (surah?.nameTransliterated || `Surah_${videoConfig.surahNumber}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-  const folderName = `YouTube_Publish_Bundle_Surah_${videoConfig.surahNumber}_${safeSurah}`;
+  const ayahSuffix = `${videoConfig.fromAyah || 1}-${videoConfig.toAyah || 1}`;
+  const folderName = `YouTube_Publish_Bundle_Surah_${videoConfig.surahNumber}_${safeSurah}_${ayahSuffix}`;
 
   const api = window.electronAPI;
   if (api?.exportSeoBundle) {
@@ -248,18 +277,20 @@ export async function exportUnifiedPublishBundle(
     return {
       folderPath: res.folderPath,
       filesWritten: res.filesWritten,
-      variantCount: variantList.length,
+      variantCount: exportedThumbCount,
     };
   }
 
-  // Browser fallback: trigger download of Kit + first Thumbnail
+  // Browser fallback: trigger download of Kit + first Thumbnail and revoke Object URL cleanly
   const textBlob = new Blob([kitText], { type: 'text/plain;charset=utf-8' });
+  const textUrl = URL.createObjectURL(textBlob);
   const a1 = document.createElement('a');
-  a1.href = URL.createObjectURL(textBlob);
+  a1.href = textUrl;
   a1.download = 'YouTube_SEO_Kit.txt';
   document.body.appendChild(a1);
   a1.click();
   document.body.removeChild(a1);
+  setTimeout(() => URL.revokeObjectURL(textUrl), 1500);
 
   if (files[0]?.encoding === 'dataUrl') {
     const a2 = document.createElement('a');
@@ -271,7 +302,7 @@ export async function exportUnifiedPublishBundle(
   }
 
   return {
-    filesWritten: ['YouTube_SEO_Kit.txt', files[0]?.fileName || 'Thumbnail_Variant_A.jpg'],
-    variantCount: variantList.length,
+    filesWritten: ['YouTube_SEO_Kit.txt', ...(files[0]?.encoding === 'dataUrl' ? [files[0].fileName] : [])],
+    variantCount: exportedThumbCount,
   };
 }

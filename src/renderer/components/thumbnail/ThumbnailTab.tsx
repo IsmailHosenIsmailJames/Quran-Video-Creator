@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStudioStore } from '../../store/studio-store';
 import {
@@ -34,9 +34,7 @@ import {
   Upload,
   Image as ImageIcon,
   Type,
-  Sliders,
   Check,
-  Star,
   Columns,
   Maximize,
   Compass,
@@ -44,7 +42,6 @@ import {
   UserCheck,
   User,
   RotateCcw,
-  Award,
   Loader2,
   Layers,
   Eye,
@@ -67,11 +64,24 @@ import {
   ChevronRight,
   RefreshCw,
   Move,
+  Search,
 } from 'lucide-react';
+import { InspectorShell } from './inspector/InspectorShell';
+import {
+  ThumbnailPrimaryTab,
+  getLayerDisplayLabel,
+  isBuiltinLayerId,
+  isThumbnailLayerHidden,
+  isThumbnailLayerLocked,
+} from './thumbnail-shortcuts';
 import { getBengaliSurahTitle, getBengaliReciterName } from '../../../shared/surah-localization';
 import { isSalatJammatManifest, ColorGradePresetId } from '../../../shared/types';
 import { extractSalatMetadata } from '../../../shared/youtube-seo-generator';
-import { captureBackgroundFrameForThumbnail } from '../../utils/capture-video-frame';
+import {
+  captureBackgroundFrameWithStatus,
+  sampleVideoFramesForPicker,
+  SampledVideoFrame,
+} from '../../utils/capture-video-frame';
 
 const PRESET_CATEGORY_TABS: Array<{ id: 'all' | ThumbnailPresetCategory; label: string }> = [
   { id: 'all', label: 'All' },
@@ -314,6 +324,16 @@ export const ThumbnailTab: React.FC = () => {
     syncThumbnailFromVideo,
     selectedThumbnailLayerId,
     setSelectedThumbnailLayerId,
+    sidebarAutoFollowSelection,
+    setSidebarAutoFollowSelection,
+    thumbnailFocusField,
+    setThumbnailFocusField,
+    removeOrHideThumbnailLayer,
+    toggleThumbnailLayerVisibility,
+    toggleThumbnailLayerLock,
+    duplicateThumbnailLayer,
+    resetThumbnailLayerTransform,
+    centerThumbnailLayer,
     addThumbnailCustomLayer,
     updateThumbnailCustomLayer,
     removeThumbnailCustomLayer,
@@ -335,6 +355,16 @@ export const ThumbnailTab: React.FC = () => {
       syncThumbnailFromVideo: s.syncThumbnailFromVideo,
       selectedThumbnailLayerId: s.selectedThumbnailLayerId,
       setSelectedThumbnailLayerId: s.setSelectedThumbnailLayerId,
+      sidebarAutoFollowSelection: s.sidebarAutoFollowSelection,
+      setSidebarAutoFollowSelection: s.setSidebarAutoFollowSelection,
+      thumbnailFocusField: s.thumbnailFocusField,
+      setThumbnailFocusField: s.setThumbnailFocusField,
+      removeOrHideThumbnailLayer: s.removeOrHideThumbnailLayer,
+      toggleThumbnailLayerVisibility: s.toggleThumbnailLayerVisibility,
+      toggleThumbnailLayerLock: s.toggleThumbnailLayerLock,
+      duplicateThumbnailLayer: s.duplicateThumbnailLayer,
+      resetThumbnailLayerTransform: s.resetThumbnailLayerTransform,
+      centerThumbnailLayer: s.centerThumbnailLayer,
       addThumbnailCustomLayer: s.addThumbnailCustomLayer,
       updateThumbnailCustomLayer: s.updateThumbnailCustomLayer,
       removeThumbnailCustomLayer: s.removeThumbnailCustomLayer,
@@ -367,9 +397,89 @@ export const ThumbnailTab: React.FC = () => {
   const [activeSection, setActiveSection] = useState<
     'presets' | 'layers' | 'reciter' | 'layout' | 'background' | 'scripture' | 'hook' | 'badges'
   >('presets');
+  const [lastPrimaryTab, setLastPrimaryTab] = useState<ThumbnailPrimaryTab>('design');
+  const [menuSearch, setMenuSearch] = useState('');
   const [presetCategory, setPresetCategory] = useState<'all' | ThumbnailPresetCategory>('all');
   const [isCapturingFrame, setIsCapturingFrame] = useState(false);
+  const [captureError, setCaptureError] = useState<string | null>(null);
+  const [isSamplingFilmstrip, setIsSamplingFilmstrip] = useState(false);
+  const [sampledFrames, setSampledFrames] = useState<SampledVideoFrame[]>([]);
   const [newTemplateName, setNewTemplateName] = useState('');
+  const customTextInputRef = useRef<HTMLInputElement | null>(null);
+  const primaryTitleInputRef = useRef<HTMLDivElement | null>(null);
+
+  const openPrimaryTab = (tab: ThumbnailPrimaryTab) => {
+    setLastPrimaryTab(tab);
+    if (tab === 'design') setActiveSection('presets');
+    else if (tab === 'elements') setActiveSection('layers');
+    else if (tab === 'background') setActiveSection('background');
+    else setActiveSection('reciter');
+  };
+
+  // AUTO-FOLLOW CANVAS SELECTION: Clicking any component on the canvas immediately jumps to its inspector!
+  useEffect(() => {
+    if (!sidebarAutoFollowSelection) return;
+    if (!selectedThumbnailLayerId) return;
+
+    if (selectedThumbnailLayerId === 'title-block' || selectedThumbnailLayerId === 'calligraphy') {
+      setActiveSection('scripture');
+    } else if (selectedThumbnailLayerId === 'reciter-portrait') {
+      setActiveSection('reciter');
+    } else if (selectedThumbnailLayerId === 'badge') {
+      setActiveSection('badges');
+    } else if (selectedThumbnailLayerId === 'hook-card') {
+      setActiveSection('hook');
+    } else if (
+      selectedThumbnailLayerId === 'ayah-quote' ||
+      selectedThumbnailLayerId === 'channel-logo' ||
+      selectedThumbnailLayerId.startsWith('layer_')
+    ) {
+      setActiveSection('layers');
+    }
+  }, [selectedThumbnailLayerId, sidebarAutoFollowSelection]);
+
+  // Double-click text auto-focus support
+  useEffect(() => {
+    if (thumbnailFocusField === 'text') {
+      const t = setTimeout(() => {
+        if (selectedThumbnailLayerId?.startsWith('layer_')) {
+          customTextInputRef.current?.focus();
+          customTextInputRef.current?.select();
+        } else {
+          primaryTitleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        setThumbnailFocusField(null);
+      }, 60);
+      return () => clearTimeout(t);
+    }
+  }, [thumbnailFocusField, selectedThumbnailLayerId, setThumbnailFocusField]);
+
+  const QUICK_JUMP_ITEMS: Array<{ label: string; keywords: string; section: typeof activeSection; tab: ThumbnailPrimaryTab }> = [
+    { label: 'Templates & Presets', keywords: 'template preset look design style starter', section: 'presets', tab: 'design' },
+    { label: 'Layout & Glass Blur', keywords: 'layout glass blur frosted liquid deep hero card', section: 'layout', tab: 'design' },
+    { label: 'Reciter Name & Portrait', keywords: 'reciter portrait photo qari face feather warmth rim', section: 'reciter', tab: 'brand' },
+    { label: 'Surah Title, Font & 3D Gold', keywords: 'title surah font arabic bengali english pbr gold metal 3d shadow', section: 'scripture', tab: 'elements' },
+    { label: 'Reflection Banner / Hook', keywords: 'banner hook subtitle quote card', section: 'hook', tab: 'elements' },
+    { label: 'Background Photo & Grading', keywords: 'background backdrop photo filmstrip grain blur exposure contrast saturation gradient tint', section: 'background', tab: 'background' },
+    { label: 'Badges, Arch & Atmosphere', keywords: 'badge status arch frame border corner watermark rays sparks decor', section: 'badges', tab: 'background' },
+    { label: 'Layers & Custom Elements', keywords: 'layer add text image svg ayah logo stack order', section: 'layers', tab: 'elements' },
+  ];
+
+  const matchingJumps = menuSearch.trim()
+    ? QUICK_JUMP_ITEMS.filter((item) => {
+        const q = menuSearch.trim().toLowerCase();
+        return item.label.toLowerCase().includes(q) || item.keywords.includes(q);
+      })
+    : [];
+
+  const activePrimaryTab: ThumbnailPrimaryTab =
+    activeSection === 'presets' || activeSection === 'layout'
+      ? 'design'
+      : activeSection === 'background' || activeSection === 'badges'
+      ? 'background'
+      : activeSection === 'reciter'
+      ? 'brand'
+      : 'elements';
 
   const positiveAyahs = useMemo(
     () => (ayahs || []).filter((a) => !a.isInterstitial && a.ayah > 0),
@@ -426,18 +536,40 @@ export const ThumbnailTab: React.FC = () => {
   // Capture current video player frame or active background at playhead
   const handleCaptureVideoFrame = async () => {
     setIsCapturingFrame(true);
+    setCaptureError(null);
     try {
       const currentFrame = useStudioStore.getState().currentFrame;
-      const captured = await captureBackgroundFrameForThumbnail(
+      const result = await captureBackgroundFrameWithStatus(
         config,
         currentFrame,
         totalDurationInFrames
       );
-      if (captured) {
-        updateThumbnailConfig(captured);
+      if (result.patch) {
+        updateThumbnailConfig(result.patch);
+      } else {
+        setCaptureError(result.error || 'Could not capture a video frame at playhead.');
       }
+    } catch (err: any) {
+      setCaptureError(err?.message || 'Frame capture failed.');
     } finally {
       setIsCapturingFrame(false);
+    }
+  };
+
+  const handleSampleFilmstrip = async () => {
+    setIsSamplingFilmstrip(true);
+    setCaptureError(null);
+    try {
+      const result = await sampleVideoFramesForPicker(config, totalDurationInFrames, 6);
+      if (result.frames.length > 0) {
+        setSampledFrames(result.frames);
+      } else {
+        setCaptureError(result.error || 'No video frames could be sampled.');
+      }
+    } catch (err: any) {
+      setCaptureError(err?.message || 'Failed to sample video frames.');
+    } finally {
+      setIsSamplingFilmstrip(false);
     }
   };
 
@@ -559,25 +691,57 @@ export const ThumbnailTab: React.FC = () => {
         </div>
       )}
 
-      {/* Sub-Section Navigation Pills (4x2 Grid) */}
-      <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-gray-950 border border-gray-800 text-[10px] font-medium">
-        {[
-          { id: 'presets', label: 'Templates', title: '1-click full thumbnail designs & saved looks', icon: Star },
-          { id: 'reciter', label: 'Reciter', title: 'Edit Reciter Name, Subtitle & Portrait Photo', icon: UserCheck },
-          { id: 'scripture', label: 'Title & Text', title: 'Edit Surah Title, Subtitle, Font & 3D Gold Style', icon: Type },
-          { id: 'hook', label: 'Banner', title: 'Optional reflection banner & subtitle card', icon: Sliders },
-          { id: 'background', label: 'Backdrop', title: 'Background photo, procedural scene & color grade', icon: ImageIcon },
-          { id: 'layout', label: 'Layout', title: 'Hero arrangement & Glass Blur effects', icon: LayoutGrid },
-          { id: 'badges', label: 'Decor', title: 'Status chips, Arch frames & light overlays', icon: Award },
-          { id: 'layers', label: 'Layers', title: 'Drag/arrange layers & add custom text or images', icon: Layers },
-        ].map((item) => {
+      {/* Quick-Jump Search */}
+      <div className="relative">
+        <Search className="w-3.5 h-3.5 text-gray-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={menuSearch}
+          onChange={(e) => setMenuSearch(e.target.value)}
+          placeholder="Jump to setting (blur, gold, portrait, badge, font...)"
+          className="w-full bg-gray-950/90 border border-gray-800 rounded-xl pl-8 pr-3 py-1.5 text-[11px] text-white placeholder-gray-500 focus:outline-none focus:border-amber-500/60"
+        />
+        {matchingJumps.length > 0 && (
+          <div className="absolute left-0 right-0 mt-1 rounded-xl bg-gray-950/95 backdrop-blur-xl border border-gray-700 shadow-2xl z-30 py-1">
+            {matchingJumps.map((item) => (
+              <button
+                key={item.section}
+                type="button"
+                onClick={() => {
+                  setLastPrimaryTab(item.tab);
+                  setActiveSection(item.section);
+                  setMenuSearch('');
+                }}
+                className="w-full text-left px-3 py-1.5 text-[11px] text-gray-200 hover:bg-amber-500/20 hover:text-amber-200 flex items-center justify-between transition"
+              >
+                <span className="font-medium">{item.label}</span>
+                <span className="text-[9px] uppercase text-gray-500">{item.tab}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Clean 4-Tab Primary Navigation */}
+      <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-gray-950 border border-gray-800 text-[11px] font-semibold">
+        {(
+          [
+            { id: 'design', label: 'Design', title: 'Templates, Layout & Global Glass Blur', icon: LayoutGrid },
+            { id: 'elements', label: 'Elements', title: 'Add Elements, Title, Banner & Layer Tree', icon: Layers },
+            { id: 'background', label: 'Backdrop', title: 'Background Photo, Filmstrip, Grading & Frames', icon: ImageIcon },
+            { id: 'brand', label: 'Brand', title: 'Reciter Identity, Portrait & Channel Logo', icon: UserCheck },
+          ] as Array<{ id: ThumbnailPrimaryTab; label: string; title: string; icon: any }>
+        ).map((item) => {
           const Icon = item.icon;
-          const isActive = activeSection === item.id;
+          const isActive = activePrimaryTab === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveSection(item.id as typeof activeSection)}
+              onClick={() => {
+                setSelectedThumbnailLayerId(null);
+                openPrimaryTab(item.id);
+              }}
               title={item.title}
               className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-lg transition ${
                 isActive
@@ -585,12 +749,128 @@ export const ThumbnailTab: React.FC = () => {
                   : 'text-gray-400 hover:text-white hover:bg-gray-900'
               }`}
             >
-              <Icon className="w-3 h-3 shrink-0" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{item.label}</span>
             </button>
           );
         })}
       </div>
+
+      {/* Contextual Sub-Bar inside active primary tab (keeps every setting 1 click away with zero clutter) */}
+      {!selectedThumbnailLayerId && activePrimaryTab === 'design' && (
+        <div className="grid grid-cols-2 gap-1 bg-gray-900/70 p-0.5 rounded-lg border border-gray-800/80 text-[10px] font-semibold">
+          <button
+            type="button"
+            onClick={() => setActiveSection('presets')}
+            className={`py-1 rounded-md transition ${activeSection === 'presets' ? 'bg-gray-800 text-amber-300' : 'text-gray-400 hover:text-white'}`}
+          >
+            Templates & Saved Looks
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSection('layout')}
+            className={`py-1 rounded-md transition ${activeSection === 'layout' ? 'bg-gray-800 text-amber-300' : 'text-gray-400 hover:text-white'}`}
+          >
+            Layout & Glass Blur
+          </button>
+        </div>
+      )}
+
+      {!selectedThumbnailLayerId && activePrimaryTab === 'background' && (
+        <div className="grid grid-cols-2 gap-1 bg-gray-900/70 p-0.5 rounded-lg border border-gray-800/80 text-[10px] font-semibold">
+          <button
+            type="button"
+            onClick={() => setActiveSection('background')}
+            className={`py-1 rounded-md transition ${activeSection === 'background' ? 'bg-gray-800 text-amber-300' : 'text-gray-400 hover:text-white'}`}
+          >
+            Scene, Photo & Grade
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSection('badges')}
+            className={`py-1 rounded-md transition ${activeSection === 'badges' ? 'bg-gray-800 text-amber-300' : 'text-gray-400 hover:text-white'}`}
+          >
+            Frames, Badges & Glow
+          </button>
+        </div>
+      )}
+
+      {!selectedThumbnailLayerId && activePrimaryTab === 'elements' && (
+        <div className="grid grid-cols-3 gap-1 bg-gray-900/70 p-0.5 rounded-lg border border-gray-800/80 text-[10px] font-semibold">
+          <button
+            type="button"
+            onClick={() => setActiveSection('layers')}
+            className={`py-1 rounded-md transition ${activeSection === 'layers' ? 'bg-gray-800 text-amber-300' : 'text-gray-400 hover:text-white'}`}
+          >
+            Layers & Add
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSection('scripture')}
+            className={`py-1 rounded-md transition ${activeSection === 'scripture' ? 'bg-gray-800 text-amber-300' : 'text-gray-400 hover:text-white'}`}
+          >
+            Title & 3D Text
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSection('hook')}
+            className={`py-1 rounded-md transition ${activeSection === 'hook' ? 'bg-gray-800 text-amber-300' : 'text-gray-400 hover:text-white'}`}
+          >
+            Banner
+          </button>
+        </div>
+      )}
+
+      {/* Sticky Auto-Inspector Header whenever a Canvas Component is Selected */}
+      {selectedThumbnailLayerId && (
+        <InspectorShell
+          title={getLayerDisplayLabel(selectedThumbnailLayerId, thumbnailConfig.customLayers)}
+          subtitle={
+            selectedThumbnailLayerId.startsWith('layer_')
+              ? 'Custom Layer • Double-click text or use keyboard shortcuts'
+              : 'Built-in Component • Press Del to hide, Ctrl+Z to undo'
+          }
+          isCustom={selectedThumbnailLayerId.startsWith('layer_')}
+          isLocked={isThumbnailLayerLocked(thumbnailConfig, selectedThumbnailLayerId)}
+          isHidden={isThumbnailLayerHidden(thumbnailConfig, selectedThumbnailLayerId)}
+          autoFollow={sidebarAutoFollowSelection}
+          onToggleAutoFollow={() => setSidebarAutoFollowSelection(!sidebarAutoFollowSelection)}
+          onBack={() => {
+            setSelectedThumbnailLayerId(null);
+            openPrimaryTab(lastPrimaryTab);
+          }}
+          onCenter={() => centerThumbnailLayer(selectedThumbnailLayerId, 'both')}
+          onDuplicate={() => duplicateThumbnailLayer(selectedThumbnailLayerId)}
+          canDuplicate={
+            selectedThumbnailLayerId.startsWith('layer_') ||
+            ['title-block', 'badge', 'hook-card'].includes(selectedThumbnailLayerId)
+          }
+          onToggleLock={() => toggleThumbnailLayerLock(selectedThumbnailLayerId)}
+          onToggleHide={() => toggleThumbnailLayerVisibility(selectedThumbnailLayerId)}
+          onReset={() => resetThumbnailLayerTransform(selectedThumbnailLayerId)}
+          onDelete={() => removeOrHideThumbnailLayer(selectedThumbnailLayerId)}
+        >
+          {isBuiltinLayerId(selectedThumbnailLayerId) && (
+            <div className="flex flex-wrap gap-1">
+              {selectedThumbnailLayerId === 'title-block' && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] text-amber-200">
+                  Editing Surah Title & 3D PBR
+                </span>
+              )}
+              {selectedThumbnailLayerId === 'calligraphy' && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] text-amber-200">
+                  Editing Arabic Calligraphy
+                </span>
+              )}
+              {selectedThumbnailLayerId === 'reciter-portrait' && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] text-amber-200">
+                  Editing Reciter Portrait & Lighting
+                </span>
+              )}
+            </div>
+          )}
+        </InspectorShell>
+      )}
 
       {/* ========================================================= */}
       {/* 0. INTERACTIVE LAYER STACK & ADD ELEMENTS                 */}
@@ -880,9 +1160,10 @@ export const ThumbnailTab: React.FC = () => {
                   {custom.kind === 'text' && (
                     <div className="space-y-2">
                       <input
+                        ref={customTextInputRef}
                         value={custom.text || ''}
                         onChange={(e) => updateThumbnailCustomLayer(custom.id, { text: e.target.value })}
-                        className="w-full bg-gray-900 border border-gray-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                        className="w-full bg-gray-900 border border-gray-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
                       />
                         <select
                           value={custom.fontFamily || 'Hind Siliguri'}
@@ -920,7 +1201,54 @@ export const ThumbnailTab: React.FC = () => {
                           }
                         />
                       </div>
-                      <div className="flex items-center justify-between text-[11px]">
+                      <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                        <div>
+                          <span className="text-gray-400 block">Size ({custom.fontSize || 34}px)</span>
+                          <input
+                            type="range"
+                            min={14}
+                            max={140}
+                            step={2}
+                            value={custom.fontSize || 34}
+                            onChange={(e) =>
+                              updateThumbnailCustomLayer(custom.id, { fontSize: parseInt(e.target.value, 10) })
+                            }
+                            className="w-full accent-amber-500"
+                          />
+                        </div>
+                        <div>
+                          <span className="text-gray-400 block">Weight</span>
+                          <select
+                            value={custom.fontWeight || 700}
+                            onChange={(e) =>
+                              updateThumbnailCustomLayer(custom.id, { fontWeight: parseInt(e.target.value, 10) })
+                            }
+                            className="w-full bg-gray-900 border border-gray-800 rounded px-1 py-0.5 text-[10px] text-white"
+                          >
+                            <option value={400}>Regular</option>
+                            <option value={600}>SemiBold</option>
+                            <option value={700}>Bold</option>
+                            <option value={800}>ExtraBold</option>
+                          </select>
+                        </div>
+                        <div>
+                          <span className="text-gray-400 block">Align</span>
+                          <select
+                            value={custom.align || 'center'}
+                            onChange={(e) =>
+                              updateThumbnailCustomLayer(custom.id, {
+                                align: e.target.value as 'left' | 'center' | 'right',
+                              })
+                            }
+                            className="w-full bg-gray-900 border border-gray-800 rounded px-1 py-0.5 text-[10px] text-white"
+                          >
+                            <option value="left">Left</option>
+                            <option value="center">Center</option>
+                            <option value="right">Right</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] gap-2">
                         <label className="flex items-center gap-1.5 cursor-pointer">
                           <input
                             type="checkbox"
@@ -929,6 +1257,15 @@ export const ThumbnailTab: React.FC = () => {
                             className="accent-amber-500"
                           />
                           <span>Backdrop Pill</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(custom.isRtl)}
+                            onChange={(e) => updateThumbnailCustomLayer(custom.id, { isRtl: e.target.checked })}
+                            className="accent-amber-500"
+                          />
+                          <span>RTL</span>
                         </label>
                       </div>
                     </div>
@@ -1007,6 +1344,14 @@ export const ThumbnailTab: React.FC = () => {
             }
 
             if (selectedThumbnailLayerId === 'ayah-quote') {
+              const qt = thumbnailConfig.layerTransforms?.['ayah-quote'] || { offsetX: 0, offsetY: 0, scale: 1 };
+              const updateQuoteT = (patch: Partial<typeof qt>) =>
+                updateThumbnailConfig({
+                  layerTransforms: {
+                    ...(thumbnailConfig.layerTransforms || {}),
+                    'ayah-quote': { ...qt, ...patch },
+                  },
+                });
               return (
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between">
@@ -1062,11 +1407,39 @@ export const ThumbnailTab: React.FC = () => {
                       className="accent-amber-500"
                     />
                   </label>
+                  <div className="pt-2 border-t border-amber-500/20 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-amber-200 font-semibold">Position & Scale</span>
+                      <button type="button" onClick={() => updateQuoteT({ offsetX: 0, offsetY: 0, scale: 1 })} className="text-amber-300 hover:underline">Reset</button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-[10px]">
+                      <div>
+                        <span className="text-gray-400 block">X ({qt.offsetX}px)</span>
+                        <input type="range" min={-300} max={300} step={4} value={qt.offsetX} onChange={(e) => updateQuoteT({ offsetX: parseInt(e.target.value, 10) })} className="w-full accent-amber-500" />
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block">Y ({qt.offsetY}px)</span>
+                        <input type="range" min={-250} max={250} step={4} value={qt.offsetY} onChange={(e) => updateQuoteT({ offsetY: parseInt(e.target.value, 10) })} className="w-full accent-amber-500" />
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block">Scale ({Math.round((qt.scale ?? 1) * 100)}%)</span>
+                        <input type="range" min={0.45} max={2.2} step={0.05} value={qt.scale ?? 1} onChange={(e) => updateQuoteT({ scale: parseFloat(e.target.value) })} className="w-full accent-amber-500" />
+                      </div>
+                    </div>
+                  </div>
                 </div>
               );
             }
 
             if (selectedThumbnailLayerId === 'channel-logo') {
+              const lt = thumbnailConfig.layerTransforms?.['channel-logo'] || { offsetX: 0, offsetY: 0, scale: 1 };
+              const updateLogoT = (patch: Partial<typeof lt>) =>
+                updateThumbnailConfig({
+                  layerTransforms: {
+                    ...(thumbnailConfig.layerTransforms || {}),
+                    'channel-logo': { ...lt, ...patch },
+                  },
+                });
               return (
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
@@ -1116,6 +1489,26 @@ export const ThumbnailTab: React.FC = () => {
                       onChange={(e) => updateThumbnailConfig({ channelLogoShowHandle: e.target.checked })}
                       className="accent-amber-500"
                     />
+                  </div>
+                  <div className="pt-2 border-t border-amber-500/20 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-amber-200 font-semibold">Position & Scale</span>
+                      <button type="button" onClick={() => updateLogoT({ offsetX: 0, offsetY: 0, scale: 1 })} className="text-amber-300 hover:underline">Reset</button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-[10px]">
+                      <div>
+                        <span className="text-gray-400 block">X ({lt.offsetX}px)</span>
+                        <input type="range" min={-300} max={300} step={4} value={lt.offsetX} onChange={(e) => updateLogoT({ offsetX: parseInt(e.target.value, 10) })} className="w-full accent-amber-500" />
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block">Y ({lt.offsetY}px)</span>
+                        <input type="range" min={-250} max={250} step={4} value={lt.offsetY} onChange={(e) => updateLogoT({ offsetY: parseInt(e.target.value, 10) })} className="w-full accent-amber-500" />
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block">Scale ({Math.round((lt.scale ?? 1) * 100)}%)</span>
+                        <input type="range" min={0.45} max={2.2} step={0.05} value={lt.scale ?? 1} onChange={(e) => updateLogoT({ scale: parseFloat(e.target.value) })} className="w-full accent-amber-500" />
+                      </div>
+                    </div>
                   </div>
                 </div>
               );
@@ -2583,6 +2976,42 @@ export const ThumbnailTab: React.FC = () => {
                 <span>Upload Custom</span>
               </button>
             </div>
+            <button
+              type="button"
+              onClick={handleSampleFilmstrip}
+              disabled={isSamplingFilmstrip}
+              className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-gray-900/90 border border-gray-800 hover:border-amber-500/40 text-[11px] text-amber-300 font-semibold transition disabled:opacity-60"
+            >
+              {isSamplingFilmstrip ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Camera className="w-3 h-3" />
+              )}
+              <span>{isSamplingFilmstrip ? 'Sampling 6 frames...' : 'Pick from 6 Video Frames (Filmstrip)'}</span>
+            </button>
+            {captureError && (
+              <p className="text-[10px] text-red-300 bg-red-950/60 border border-red-500/35 rounded-lg px-2 py-1">
+                {captureError}
+              </p>
+            )}
+            {sampledFrames.length > 0 && (
+              <div className="grid grid-cols-3 gap-1.5 pt-1">
+                {sampledFrames.map((f, idx) => (
+                  <button
+                    key={`${f.timeSec}-${idx}`}
+                    type="button"
+                    onClick={() => updateThumbnailConfig({ bgType: 'captured-frame', bgCapturedDataUrl: f.dataUrl })}
+                    className="relative aspect-video rounded-md overflow-hidden border border-gray-800 hover:border-amber-400 transition group"
+                    title={`Use frame at ${f.timeSec}s`}
+                  >
+                    <img src={f.dataUrl} alt={`Frame ${f.timeSec}s`} className="w-full h-full object-cover" />
+                    <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/75 text-[9px] font-mono text-white">
+                      {f.timeSec}s
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Built-in Presets Carousel */}
@@ -2663,6 +3092,69 @@ export const ThumbnailTab: React.FC = () => {
                 onChange={(e) => updateThumbnailConfig({ bgBlur: parseInt(e.target.value, 10) })}
                 className="w-full accent-amber-500 cursor-pointer"
               />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-xs text-gray-300">
+                <span>Saturation</span>
+                <span className="font-mono text-amber-400 font-semibold">
+                  {Math.round((thumbnailConfig.bgSaturation ?? 1.0) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={2}
+                step={0.05}
+                value={thumbnailConfig.bgSaturation ?? 1.0}
+                onChange={(e) => updateThumbnailConfig({ bgSaturation: parseFloat(e.target.value) })}
+                className="w-full accent-amber-500 cursor-pointer"
+              />
+            </div>
+
+            <div className="pt-2 border-t border-gray-850 space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-gray-300">
+                <span>Scene Gradient & Tint</span>
+                <span className="font-mono text-amber-400">{thumbnailConfig.bgGradientAngle ?? 135}°</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={360}
+                step={5}
+                value={thumbnailConfig.bgGradientAngle ?? 135}
+                onChange={(e) => updateThumbnailConfig({ bgGradientAngle: parseInt(e.target.value, 10) })}
+                className="w-full accent-amber-500 cursor-pointer"
+              />
+              <div className="grid grid-cols-3 gap-2 text-[10px] text-gray-400">
+                <label className="flex items-center justify-between bg-gray-900 border border-gray-800 rounded px-1.5 py-1">
+                  <span>Start</span>
+                  <input
+                    type="color"
+                    value={thumbnailConfig.bgGradientFrom || '#0b0907'}
+                    onChange={(e) => updateThumbnailConfig({ bgGradientFrom: e.target.value })}
+                    className="w-4 h-4 bg-transparent cursor-pointer"
+                  />
+                </label>
+                <label className="flex items-center justify-between bg-gray-900 border border-gray-800 rounded px-1.5 py-1">
+                  <span>End</span>
+                  <input
+                    type="color"
+                    value={thumbnailConfig.bgGradientTo || '#1c150c'}
+                    onChange={(e) => updateThumbnailConfig({ bgGradientTo: e.target.value })}
+                    className="w-4 h-4 bg-transparent cursor-pointer"
+                  />
+                </label>
+                <label className="flex items-center justify-between bg-gray-900 border border-gray-800 rounded px-1.5 py-1">
+                  <span>Tint</span>
+                  <input
+                    type="color"
+                    value={thumbnailConfig.bgOverlayColor || '#050403'}
+                    onChange={(e) => updateThumbnailConfig({ bgOverlayColor: e.target.value })}
+                    className="w-4 h-4 bg-transparent cursor-pointer"
+                  />
+                </label>
+              </div>
             </div>
 
             <div className="pt-2 border-t border-gray-850 flex items-center justify-between">
@@ -3066,7 +3558,13 @@ export const ThumbnailTab: React.FC = () => {
           {/* 3. Bundled Font, Text Style, Gradients & Metallic Reflection Controls */}
           <div className="p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 space-y-3">
             <TextStyleStudioPanel
-              sampleText={langMode === 'english' || langMode === 'calligraphy-english' ? 'Surah' : 'সূরা'}
+              sampleText={
+                langMode === 'arabic'
+                  ? 'سورة'
+                  : langMode === 'english' || langMode === 'calligraphy-english'
+                  ? 'Surah'
+                  : 'সূরা'
+              }
               value={
                 thumbnailConfig.titleTextStyle ||
                 resolveLegacyFinishToTextStyle(

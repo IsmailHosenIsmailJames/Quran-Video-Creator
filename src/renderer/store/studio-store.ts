@@ -31,9 +31,12 @@ import {
   ThumbnailPresetId,
   ThumbnailCustomLayer,
   ThumbnailVariantSlot,
+  ThumbnailExportResolution,
+  TextStyleConfig,
   SavedThumbnailTemplate,
   extractReusableTemplateConfig,
   resolveLegacyFinishToTextStyle,
+  cloneTextStyleConfig,
   DEFAULT_THUMBNAIL_CONFIG,
   resolveThumbnailPresetOption,
 } from '../../shared/thumbnail-types';
@@ -189,10 +192,16 @@ interface StudioState {
   canUndoThumbnail: boolean;
   canRedoThumbnail: boolean;
   selectedThumbnailLayerId: string | null;
+  sidebarAutoFollowSelection: boolean;
+  thumbnailFocusField: 'text' | null;
+  copiedThumbnailLayer: ThumbnailCustomLayer | null;
+  copiedThumbnailTextStyle: TextStyleConfig | null;
+  thumbnailActionToast: { id: number; message: string; undoable?: boolean } | null;
 
   // Phase 3: A/B/C Thumbnail Variants & Saved Channel Templates
   activeThumbnailVariantSlot: ThumbnailVariantSlot;
   thumbnailVariants: Partial<Record<ThumbnailVariantSlot, ThumbnailConfig>>;
+  thumbnailExportResolution: ThumbnailExportResolution;
   savedThumbnailTemplates: SavedThumbnailTemplate[];
   savedCustomReciters: SavedCustomReciter[];
 
@@ -234,6 +243,21 @@ interface StudioState {
   undoThumbnailConfig: () => void;
   redoThumbnailConfig: () => void;
   setSelectedThumbnailLayerId: (id: string | null) => void;
+  setSidebarAutoFollowSelection: (follow: boolean) => void;
+  setThumbnailFocusField: (field: 'text' | null) => void;
+  showThumbnailActionToast: (message: string, undoable?: boolean) => void;
+  clearThumbnailActionToast: () => void;
+  removeOrHideThumbnailLayer: (id: string) => void;
+  toggleThumbnailLayerVisibility: (id: string) => void;
+  toggleThumbnailLayerLock: (id: string) => void;
+  duplicateThumbnailLayer: (id: string) => string | null;
+  resetThumbnailLayerTransform: (id: string) => void;
+  centerThumbnailLayer: (id: string, axis?: 'x' | 'y' | 'both') => void;
+  setThumbnailLayerZOrder: (id: string, action: 'front' | 'back' | 'forward' | 'backward') => void;
+  copyThumbnailLayer: (id: string) => void;
+  pasteThumbnailLayer: () => void;
+  copyThumbnailTextStyle: (id: string) => void;
+  pasteThumbnailTextStyle: (id: string) => void;
   syncThumbnailFromVideo: (mode?: 'all' | 'look' | 'content') => void;
   addThumbnailCustomLayer: (layer: ThumbnailCustomLayer) => void;
   updateThumbnailCustomLayer: (id: string, partial: Partial<ThumbnailCustomLayer>) => void;
@@ -242,6 +266,7 @@ interface StudioState {
   switchThumbnailVariant: (slot: ThumbnailVariantSlot) => void;
   duplicateThumbnailToVariant: (targetSlot: ThumbnailVariantSlot) => void;
   deleteThumbnailVariant: (slot: 'B' | 'C') => void;
+  setThumbnailExportResolution: (res: ThumbnailExportResolution) => void;
   saveCurrentThumbnailAsTemplate: (name: string) => void;
   applySavedThumbnailTemplate: (templateId: string) => void;
   deleteSavedThumbnailTemplate: (templateId: string) => void;
@@ -527,8 +552,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   canUndoThumbnail: false,
   canRedoThumbnail: false,
   selectedThumbnailLayerId: null,
+  sidebarAutoFollowSelection: true,
+  thumbnailFocusField: null,
+  copiedThumbnailLayer: null,
+  copiedThumbnailTextStyle: null,
+  thumbnailActionToast: null,
   activeThumbnailVariantSlot: 'A',
   thumbnailVariants: {},
+  thumbnailExportResolution: '1080p',
   savedThumbnailTemplates: [],
   savedCustomReciters: [],
 
@@ -720,6 +751,305 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     });
   },
   setSelectedThumbnailLayerId: (selectedThumbnailLayerId) => set({ selectedThumbnailLayerId }),
+  setSidebarAutoFollowSelection: (sidebarAutoFollowSelection) => set({ sidebarAutoFollowSelection }),
+  setThumbnailFocusField: (thumbnailFocusField) => set({ thumbnailFocusField }),
+  showThumbnailActionToast: (message, undoable = false) => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    set({ thumbnailActionToast: { id, message, undoable } });
+    setTimeout(() => {
+      const cur = get().thumbnailActionToast;
+      if (cur && cur.id === id) set({ thumbnailActionToast: null });
+    }, 3600);
+  },
+  clearThumbnailActionToast: () => set({ thumbnailActionToast: null }),
+  removeOrHideThumbnailLayer: (id) => {
+    const { thumbnailConfig, pastThumbnailConfigs } = get();
+    if (id.startsWith('layer_')) {
+      const custom = (thumbnailConfig.customLayers || []).find((l) => l.id === id);
+      const label = custom?.name || 'Custom Layer';
+      get().removeThumbnailCustomLayer(id);
+      get().showThumbnailActionToast(`Deleted "${label}"`, true);
+      return;
+    }
+    const nextPast = [...pastThumbnailConfigs, thumbnailConfig].slice(-30);
+    const prevT = thumbnailConfig.layerTransforms?.[id] || { offsetX: 0, offsetY: 0, scale: 1 };
+    const patch: Partial<ThumbnailConfig> = {
+      layerTransforms: {
+        ...(thumbnailConfig.layerTransforms || {}),
+        [id]: { ...prevT, hidden: true },
+      },
+    };
+    if (id === 'calligraphy') patch.showSurahCalligraphy = false;
+    else if (id === 'reciter-portrait') patch.showReciterPortrait = false;
+    else if (id === 'hook-card') patch.showHookTitle = false;
+    else if (id === 'ayah-quote') patch.showAyahQuote = false;
+    else if (id === 'channel-logo') patch.showChannelLogo = false;
+    else if (id === 'badge') {
+      patch.activeBadge = 'none';
+      patch.badgeCustomText = '';
+    }
+    set({
+      thumbnailConfig: { ...thumbnailConfig, ...patch },
+      selectedThumbnailLayerId: null,
+      pastThumbnailConfigs: nextPast,
+      futureThumbnailConfigs: [],
+      canUndoThumbnail: nextPast.length > 0,
+      canRedoThumbnail: false,
+    });
+    const nameMap: Record<string, string> = {
+      'title-block': 'Surah Title',
+      calligraphy: 'Arabic Calligraphy',
+      'reciter-portrait': 'Reciter Portrait',
+      badge: 'Status Badge',
+      'hook-card': 'Reflection Banner',
+      'ayah-quote': 'Ayah Quote',
+      'channel-logo': 'Channel Logo',
+    };
+    get().showThumbnailActionToast(`Hidden ${nameMap[id] || id}`, true);
+  },
+  toggleThumbnailLayerVisibility: (id) => {
+    const { thumbnailConfig, pastThumbnailConfigs } = get();
+    const nextPast = [...pastThumbnailConfigs, thumbnailConfig].slice(-30);
+    if (id.startsWith('layer_')) {
+      const updated = (thumbnailConfig.customLayers || []).map((l) =>
+        l.id === id ? { ...l, visible: !l.visible } : l
+      );
+      set({
+        thumbnailConfig: { ...thumbnailConfig, customLayers: updated },
+        pastThumbnailConfigs: nextPast,
+        futureThumbnailConfigs: [],
+        canUndoThumbnail: nextPast.length > 0,
+        canRedoThumbnail: false,
+      });
+      return;
+    }
+    const prevT = thumbnailConfig.layerTransforms?.[id] || { offsetX: 0, offsetY: 0, scale: 1 };
+    const nextHidden = !prevT.hidden;
+    const patch: Partial<ThumbnailConfig> = {
+      layerTransforms: {
+        ...(thumbnailConfig.layerTransforms || {}),
+        [id]: { ...prevT, hidden: nextHidden },
+      },
+    };
+    if (id === 'calligraphy') patch.showSurahCalligraphy = !nextHidden;
+    else if (id === 'reciter-portrait') patch.showReciterPortrait = !nextHidden;
+    else if (id === 'hook-card') patch.showHookTitle = !nextHidden;
+    else if (id === 'ayah-quote') patch.showAyahQuote = !nextHidden;
+    else if (id === 'channel-logo') patch.showChannelLogo = !nextHidden;
+    set({
+      thumbnailConfig: { ...thumbnailConfig, ...patch },
+      pastThumbnailConfigs: nextPast,
+      futureThumbnailConfigs: [],
+      canUndoThumbnail: nextPast.length > 0,
+      canRedoThumbnail: false,
+    });
+  },
+  toggleThumbnailLayerLock: (id) => {
+    const { thumbnailConfig } = get();
+    if (id.startsWith('layer_')) {
+      const target = (thumbnailConfig.customLayers || []).find((l) => l.id === id);
+      if (!target) return;
+      const nextLocked = !target.locked;
+      get().updateThumbnailCustomLayer(id, { locked: nextLocked });
+      get().showThumbnailActionToast(nextLocked ? `Locked "${target.name}"` : `Unlocked "${target.name}"`);
+      return;
+    }
+    const prevT = thumbnailConfig.layerTransforms?.[id] || { offsetX: 0, offsetY: 0, scale: 1 };
+    const nextLocked = !prevT.locked;
+    get().updateThumbnailConfig({
+      layerTransforms: {
+        ...(thumbnailConfig.layerTransforms || {}),
+        [id]: { ...prevT, locked: nextLocked },
+      },
+    });
+    get().showThumbnailActionToast(nextLocked ? 'Layer locked' : 'Layer unlocked');
+  },
+  duplicateThumbnailLayer: (id) => {
+    const { thumbnailConfig } = get();
+    if (id.startsWith('layer_')) {
+      const src = (thumbnailConfig.customLayers || []).find((l) => l.id === id);
+      if (!src) return null;
+      const newId = `layer_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const cloned: ThumbnailCustomLayer = {
+        ...src,
+        id: newId,
+        name: `${src.name || 'Layer'} Copy`,
+        x: Math.min(0.94, (src.x ?? 0.5) + 0.025),
+        y: Math.min(0.94, (src.y ?? 0.5) + 0.03),
+        locked: false,
+        visible: true,
+        textStyle: src.textStyle ? cloneTextStyleConfig(src.textStyle) : undefined,
+      };
+      get().addThumbnailCustomLayer(cloned);
+      get().showThumbnailActionToast(`Duplicated "${src.name}"`, true);
+      return newId;
+    }
+    // Clone built-in text elements into an editable custom text layer
+    if (id === 'title-block' || id === 'badge' || id === 'hook-card') {
+      const textVal =
+        id === 'badge'
+          ? thumbnailConfig.badgeCustomText || 'New Badge'
+          : id === 'hook-card'
+          ? thumbnailConfig.hookTitleText || 'Reflection'
+          : thumbnailConfig.bengaliSurahTitleText || thumbnailConfig.englishSurahNameText || 'Surah Title';
+      const newId = `layer_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const cloned: ThumbnailCustomLayer = {
+        id: newId,
+        name: `${id === 'badge' ? 'Badge' : id === 'hook-card' ? 'Banner' : 'Title'} Copy`,
+        kind: 'text',
+        visible: true,
+        x: 0.5,
+        y: 0.54,
+        scale: 1,
+        opacity: 1,
+        text: textVal,
+        fontFamily: thumbnailConfig.titleFontFamily || 'Hind Siliguri',
+        fontSize: id === 'title-block' ? 56 : 26,
+        fontWeight: 700,
+        color: '#FFFFFF',
+        bgPill: id !== 'title-block',
+        textStyle: thumbnailConfig.titleTextStyle && id === 'title-block'
+          ? cloneTextStyleConfig(thumbnailConfig.titleTextStyle)
+          : undefined,
+      };
+      get().addThumbnailCustomLayer(cloned);
+      get().showThumbnailActionToast('Cloned to custom text layer', true);
+      return newId;
+    }
+    get().showThumbnailActionToast('Built-in element cannot be duplicated');
+    return null;
+  },
+  resetThumbnailLayerTransform: (id) => {
+    const { thumbnailConfig } = get();
+    if (id.startsWith('layer_')) {
+      get().updateThumbnailCustomLayer(id, { x: 0.5, y: 0.5, scale: 1 });
+      get().showThumbnailActionToast('Reset layer position & scale', true);
+      return;
+    }
+    const prevT = thumbnailConfig.layerTransforms?.[id] || { offsetX: 0, offsetY: 0, scale: 1 };
+    get().updateThumbnailConfig({
+      layerTransforms: {
+        ...(thumbnailConfig.layerTransforms || {}),
+        [id]: { ...prevT, offsetX: 0, offsetY: 0, scale: 1 },
+      },
+    });
+    get().showThumbnailActionToast('Reset position & scale', true);
+  },
+  centerThumbnailLayer: (id, axis = 'both') => {
+    const { thumbnailConfig } = get();
+    if (id.startsWith('layer_')) {
+      const patch: Partial<ThumbnailCustomLayer> = {};
+      if (axis === 'x' || axis === 'both') patch.x = 0.5;
+      if (axis === 'y' || axis === 'both') patch.y = 0.5;
+      get().updateThumbnailCustomLayer(id, patch);
+      get().showThumbnailActionToast('Centered layer', true);
+      return;
+    }
+    const prevT = thumbnailConfig.layerTransforms?.[id] || { offsetX: 0, offsetY: 0, scale: 1 };
+    const patch = { ...prevT };
+    if (axis === 'x' || axis === 'both') patch.offsetX = 0;
+    if (axis === 'y' || axis === 'both') patch.offsetY = 0;
+    get().updateThumbnailConfig({
+      layerTransforms: {
+        ...(thumbnailConfig.layerTransforms || {}),
+        [id]: patch,
+      },
+    });
+    get().showThumbnailActionToast('Reset offset to center anchor', true);
+  },
+  setThumbnailLayerZOrder: (id, action) => {
+    if (!id.startsWith('layer_')) return;
+    const { thumbnailConfig, pastThumbnailConfigs } = get();
+    const list = [...(thumbnailConfig.customLayers || [])];
+    const idx = list.findIndex((l) => l.id === id);
+    if (idx === -1) return;
+    let targetIdx = idx;
+    if (action === 'forward') targetIdx = Math.min(list.length - 1, idx + 1);
+    else if (action === 'backward') targetIdx = Math.max(0, idx - 1);
+    else if (action === 'front') targetIdx = list.length - 1;
+    else if (action === 'back') targetIdx = 0;
+    if (targetIdx === idx) return;
+    const [moved] = list.splice(idx, 1);
+    list.splice(targetIdx, 0, moved);
+    const nextPast = [...pastThumbnailConfigs, thumbnailConfig].slice(-30);
+    set({
+      thumbnailConfig: { ...thumbnailConfig, customLayers: list },
+      pastThumbnailConfigs: nextPast,
+      futureThumbnailConfigs: [],
+      canUndoThumbnail: nextPast.length > 0,
+      canRedoThumbnail: false,
+    });
+  },
+  copyThumbnailLayer: (id) => {
+    const { thumbnailConfig } = get();
+    if (id.startsWith('layer_')) {
+      const src = (thumbnailConfig.customLayers || []).find((l) => l.id === id);
+      if (!src) return;
+      set({
+        copiedThumbnailLayer: {
+          ...src,
+          textStyle: src.textStyle ? cloneTextStyleConfig(src.textStyle) : undefined,
+        },
+      });
+      get().showThumbnailActionToast(`Copied "${src.name}"`);
+      return;
+    }
+    get().copyThumbnailTextStyle(id);
+  },
+  pasteThumbnailLayer: () => {
+    const { copiedThumbnailLayer, copiedThumbnailTextStyle, selectedThumbnailLayerId } = get();
+    if (copiedThumbnailLayer) {
+      const newId = `layer_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      get().addThumbnailCustomLayer({
+        ...copiedThumbnailLayer,
+        id: newId,
+        name: `${copiedThumbnailLayer.name} Copy`,
+        x: Math.min(0.94, copiedThumbnailLayer.x + 0.025),
+        y: Math.min(0.94, copiedThumbnailLayer.y + 0.03),
+        locked: false,
+        textStyle: copiedThumbnailLayer.textStyle ? cloneTextStyleConfig(copiedThumbnailLayer.textStyle) : undefined,
+      });
+      get().showThumbnailActionToast('Pasted layer', true);
+      return;
+    }
+    if (copiedThumbnailTextStyle && selectedThumbnailLayerId) {
+      get().pasteThumbnailTextStyle(selectedThumbnailLayerId);
+    }
+  },
+  copyThumbnailTextStyle: (id) => {
+    const { thumbnailConfig } = get();
+    let style: TextStyleConfig | undefined;
+    if (id.startsWith('layer_')) {
+      style = (thumbnailConfig.customLayers || []).find((l) => l.id === id)?.textStyle;
+    } else if (id === 'calligraphy') {
+      style = thumbnailConfig.calligraphyTextStyle || thumbnailConfig.titleTextStyle;
+    } else {
+      style = thumbnailConfig.titleTextStyle;
+    }
+    if (!style) {
+      style = resolveLegacyFinishToTextStyle(thumbnailConfig.titleMaterialFinish || 'liquid-gold');
+    }
+    set({ copiedThumbnailTextStyle: cloneTextStyleConfig(style) });
+    get().showThumbnailActionToast('Copied text PBR style');
+  },
+  pasteThumbnailTextStyle: (id) => {
+    const { copiedThumbnailTextStyle } = get();
+    if (!copiedThumbnailTextStyle) {
+      get().showThumbnailActionToast('No copied style yet (Ctrl+Alt+C)');
+      return;
+    }
+    const cloned = cloneTextStyleConfig(copiedThumbnailTextStyle);
+    if (id.startsWith('layer_')) {
+      get().updateThumbnailCustomLayer(id, { textStyle: cloned });
+      get().showThumbnailActionToast('Applied PBR style to text layer', true);
+    } else if (id === 'calligraphy') {
+      get().updateThumbnailConfig({ calligraphyInheritTitleStyle: false, calligraphyTextStyle: cloned });
+      get().showThumbnailActionToast('Applied PBR style to calligraphy', true);
+    } else if (id === 'title-block') {
+      get().updateThumbnailConfig({ titleTextStyle: cloned });
+      get().showThumbnailActionToast('Applied PBR style to Surah title', true);
+    }
+  },
   syncThumbnailFromVideo: (mode = 'all') => {
     const { config, thumbnailConfig, pastThumbnailConfigs } = get();
     const nextPast = [...pastThumbnailConfigs, thumbnailConfig].slice(-30);
@@ -738,7 +1068,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             height: config.aspectRatio === '9:16' ? 1920 : config.aspectRatio === '1:1' ? 1080 : 720,
             bgColorGrade: config.backgroundColorGrade || 'natural',
             bgBlur: Math.min(16, config.backgroundBlur ?? thumbnailConfig.bgBlur ?? 0),
-            bgFilmGrain: config.backgroundFilmGrain ?? 0,
+            // Video backgroundFilmGrain is 0..10 (percent), thumbnail bgFilmGrain is 0..0.25 (fraction)
+            bgFilmGrain: Math.min(0.25, Math.max(0, (config.backgroundFilmGrain ?? 0) / 100)),
             geometricLatticeOpacity: config.geometricWatermarkOpacity ?? 0,
             mushafBorderStyle: mappedBorder,
             accentThemeColor: config.titleCardThemeColor || config.arabicActiveColor || thumbnailConfig.accentThemeColor,
@@ -873,7 +1204,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     });
   },
   switchThumbnailVariant: (slot) => {
-    const { activeThumbnailVariantSlot, thumbnailConfig, thumbnailVariants } = get();
+    const {
+      activeThumbnailVariantSlot,
+      thumbnailConfig,
+      thumbnailVariants,
+      pastThumbnailConfigs,
+      futureThumbnailConfigs,
+    } = get();
+    if (slot === activeThumbnailVariantSlot) return;
+    variantHistoryStacks[activeThumbnailVariantSlot] = {
+      past: pastThumbnailConfigs,
+      future: futureThumbnailConfigs,
+    };
     const updatedVariants: Partial<Record<ThumbnailVariantSlot, ThumbnailConfig>> = {
       ...thumbnailVariants,
       [activeThumbnailVariantSlot]: thumbnailConfig,
@@ -882,22 +1224,40 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       ? updatedVariants[slot]!
       : { ...thumbnailConfig };
     updatedVariants[slot] = nextConfig;
+    const nextHistory = variantHistoryStacks[slot] || { past: [], future: [] };
     set({
       activeThumbnailVariantSlot: slot,
       thumbnailVariants: updatedVariants,
       thumbnailConfig: nextConfig,
+      pastThumbnailConfigs: nextHistory.past,
+      futureThumbnailConfigs: nextHistory.future,
+      canUndoThumbnail: nextHistory.past.length > 0,
+      canRedoThumbnail: nextHistory.future.length > 0,
       selectedThumbnailLayerId: null,
     });
   },
   duplicateThumbnailToVariant: (targetSlot) => {
-    const { activeThumbnailVariantSlot, thumbnailConfig, thumbnailVariants } = get();
+    const {
+      activeThumbnailVariantSlot,
+      thumbnailConfig,
+      thumbnailVariants,
+      pastThumbnailConfigs,
+      futureThumbnailConfigs,
+    } = get();
+    variantHistoryStacks[activeThumbnailVariantSlot] = {
+      past: pastThumbnailConfigs,
+      future: futureThumbnailConfigs,
+    };
     const cloned: ThumbnailConfig = {
       ...thumbnailConfig,
       customLayers: thumbnailConfig.customLayers ? thumbnailConfig.customLayers.map((l) => ({ ...l })) : [],
+      titleTextStyle: thumbnailConfig.titleTextStyle ? cloneTextStyleConfig(thumbnailConfig.titleTextStyle) : undefined,
+      calligraphyTextStyle: thumbnailConfig.calligraphyTextStyle ? cloneTextStyleConfig(thumbnailConfig.calligraphyTextStyle) : undefined,
       layerTransforms: thumbnailConfig.layerTransforms
         ? Object.fromEntries(Object.entries(thumbnailConfig.layerTransforms).map(([k, v]) => [k, { ...v }]))
         : {},
     };
+    variantHistoryStacks[targetSlot] = { past: [], future: [] };
     set({
       activeThumbnailVariantSlot: targetSlot,
       thumbnailVariants: {
@@ -906,26 +1266,49 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         [targetSlot]: cloned,
       },
       thumbnailConfig: cloned,
+      pastThumbnailConfigs: [],
+      futureThumbnailConfigs: [],
+      canUndoThumbnail: false,
+      canRedoThumbnail: false,
       selectedThumbnailLayerId: null,
       statusMessage: `Cloned Thumbnail ${activeThumbnailVariantSlot} to Variant ${targetSlot}`,
     });
   },
   deleteThumbnailVariant: (slot) => {
-    const { activeThumbnailVariantSlot, thumbnailConfig, thumbnailVariants } = get();
+    const { activeThumbnailVariantSlot, thumbnailVariants } = get();
     const nextVariants = { ...thumbnailVariants };
     delete nextVariants[slot];
+    delete variantHistoryStacks[slot];
     if (activeThumbnailVariantSlot === slot) {
-      const nextActive = nextVariants.A || thumbnailConfig;
+      const fallbackSlot: ThumbnailVariantSlot = nextVariants.A
+        ? 'A'
+        : nextVariants.B
+        ? 'B'
+        : nextVariants.C
+        ? 'C'
+        : 'A';
+      const nextActive = nextVariants[fallbackSlot]
+        ? nextVariants[fallbackSlot]!
+        : { ...DEFAULT_THUMBNAIL_CONFIG };
+      if (!nextVariants[fallbackSlot]) {
+        nextVariants[fallbackSlot] = nextActive;
+      }
+      const nextHistory = variantHistoryStacks[fallbackSlot] || { past: [], future: [] };
       set({
-        activeThumbnailVariantSlot: 'A',
+        activeThumbnailVariantSlot: fallbackSlot,
         thumbnailVariants: nextVariants,
         thumbnailConfig: nextActive,
+        pastThumbnailConfigs: nextHistory.past,
+        futureThumbnailConfigs: nextHistory.future,
+        canUndoThumbnail: nextHistory.past.length > 0,
+        canRedoThumbnail: nextHistory.future.length > 0,
         selectedThumbnailLayerId: null,
       });
     } else {
       set({ thumbnailVariants: nextVariants });
     }
   },
+  setThumbnailExportResolution: (thumbnailExportResolution) => set({ thumbnailExportResolution }),
   saveCurrentThumbnailAsTemplate: (name) => {
     const clean = name.trim();
     if (!clean) return;
@@ -1098,9 +1481,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           titleMetallicGold: preset.goldGradientText,
           titleMaterialFinish:
             preset.titleMaterialFinish ?? (preset.goldGradientText ? 'liquid-gold' : 'pure-white'),
-          titleTextStyle: resolveLegacyFinishToTextStyle(
-            preset.titleMaterialFinish ?? (preset.goldGradientText ? 'liquid-gold' : 'pure-white')
-          ),
+          titleTextStyle: preset.titleTextStyle
+            ? cloneTextStyleConfig(preset.titleTextStyle)
+            : resolveLegacyFinishToTextStyle(
+                preset.titleMaterialFinish ?? (preset.goldGradientText ? 'liquid-gold' : 'pure-white')
+              ),
           titleFontFamily: preset.titleFontFamily ?? 'Hind Siliguri',
           arabicFontFamily: preset.arabicFontFamily ?? 'Amiri',
           titleFontSizeMultiplier: preset.titleFontSizeMultiplier ?? 1.0,
@@ -1146,10 +1531,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           glassHeroFrame: preset.glassHeroFrame ?? false,
           showCornerCalligraphyWatermark: preset.showCornerCalligraphyWatermark ?? false,
           cornerWatermarkOpacity: preset.cornerWatermarkOpacity ?? 0.14,
-          showAyahRangeBadge:
-            preset.layoutMode === 'reciter-focus' ? false : state.thumbnailConfig.showAyahRangeBadge,
-          showTranslationBadge:
-            preset.layoutMode === 'reciter-focus' ? false : state.thumbnailConfig.showTranslationBadge,
+          showAyahRangeBadge: preset.layoutMode !== 'reciter-focus',
+          showTranslationBadge: preset.layoutMode !== 'reciter-focus',
         },
       };
     });
@@ -1200,11 +1583,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         partial.customReciterImagePath !== undefined ||
         partial.reciterIndex !== undefined;
       const touchesSurahIdentity = partial.surahNumber !== undefined;
+      const touchesAspectRatio = partial.aspectRatio !== undefined;
 
       let nextThumb = state.thumbnailConfig;
-      if (state.thumbnailConfig.autoSyncWithVideo !== false && (touchesReciterIdentity || touchesSurahIdentity)) {
+      if (state.thumbnailConfig.autoSyncWithVideo !== false && (touchesReciterIdentity || touchesSurahIdentity || touchesAspectRatio)) {
         nextThumb = {
           ...state.thumbnailConfig,
+          ...(touchesAspectRatio && partial.aspectRatio
+            ? {
+                aspectRatio: partial.aspectRatio,
+                width: partial.aspectRatio === '9:16' ? 1080 : partial.aspectRatio === '1:1' ? 1080 : 1280,
+                height: partial.aspectRatio === '9:16' ? 1920 : partial.aspectRatio === '1:1' ? 1080 : 720,
+              }
+            : {}),
           ...(touchesReciterIdentity
             ? {
                 reciterNameText: undefined,
@@ -1377,16 +1768,37 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     ) {
       mergedConfig.recitationSourceMode = 'custom-file';
     }
+    const mergeThumbSafe = (raw?: Partial<ThumbnailConfig>): ThumbnailConfig => ({
+      ...DEFAULT_THUMBNAIL_CONFIG,
+      ...(raw || {}),
+      customLayers: Array.isArray(raw?.customLayers) ? raw!.customLayers : [],
+      layerTransforms: raw?.layerTransforms ? { ...raw.layerTransforms } : {},
+      titleTextStyle: raw?.titleTextStyle ? cloneTextStyleConfig(raw.titleTextStyle) : undefined,
+      calligraphyTextStyle: raw?.calligraphyTextStyle ? cloneTextStyleConfig(raw.calligraphyTextStyle) : undefined,
+    });
     const mergedThumb = opened.data.thumbnailConfig
-      ? { ...DEFAULT_THUMBNAIL_CONFIG, ...opened.data.thumbnailConfig }
+      ? mergeThumbSafe(opened.data.thumbnailConfig)
       : get().thumbnailConfig;
+    const rawVariants = (opened.data.thumbnailVariants || {}) as Partial<Record<ThumbnailVariantSlot, Partial<ThumbnailConfig>>>;
+    const mergedVariants: Partial<Record<ThumbnailVariantSlot, ThumbnailConfig>> = {};
+    for (const slot of ['A', 'B', 'C'] as ThumbnailVariantSlot[]) {
+      if (rawVariants[slot]) mergedVariants[slot] = mergeThumbSafe(rawVariants[slot]);
+    }
+    variantHistoryStacks.A = { past: [], future: [] };
+    variantHistoryStacks.B = { past: [], future: [] };
+    variantHistoryStacks.C = { past: [], future: [] };
     const seoDraft = opened.data.seoDraft;
 
     set((state) => ({
       config: mergedConfig,
       thumbnailConfig: mergedThumb,
       activeThumbnailVariantSlot: opened.data.activeThumbnailVariantSlot || 'A',
-      thumbnailVariants: opened.data.thumbnailVariants || {},
+      thumbnailVariants: mergedVariants,
+      pastThumbnailConfigs: [],
+      futureThumbnailConfigs: [],
+      canUndoThumbnail: false,
+      canRedoThumbnail: false,
+      selectedThumbnailLayerId: null,
       seoTitle: seoDraft?.seoTitle ?? opened.data.seoTitle ?? state.seoTitle,
       seoTitleManuallyEdited: seoDraft?.seoTitleManuallyEdited ?? false,
       seoAltTitles: Array.isArray(seoDraft?.seoAltTitles) ? seoDraft.seoAltTitles.slice(0, 3) : [],
@@ -3477,6 +3889,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         }
       }
 
+      let savedVariantState: {
+        activeSlot?: ThumbnailVariantSlot;
+        variants?: Partial<Record<ThumbnailVariantSlot, Partial<ThumbnailConfig>>>;
+      } = {};
+      if (api.loadThumbnailVariants) {
+        try {
+          savedVariantState = await api.loadThumbnailVariants();
+        } catch (err) {
+          console.error('Failed to load saved thumbnail variants:', err);
+        }
+      }
+
       let savedCustomReciters: SavedCustomReciter[] = [];
       if (api.loadSavedCustomReciters) {
         try {
@@ -3722,10 +4146,60 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         resolvedConfig.secondaryTranslationFile = secondaryTranslators[0];
       }
 
+      const sanitizeThumbPaths = async (cfg: Partial<ThumbnailConfig>): Promise<Partial<ThumbnailConfig>> => {
+        if (!api.fileExists) return cfg;
+        const out = { ...cfg };
+        const isLocalAbsPath = (p?: string) =>
+          Boolean(p && (/^[a-zA-Z]:[\\/]/.test(p) || (p.startsWith('/') && !p.startsWith('/reciter_images/') && !p.startsWith('/calligraphy/') && !p.startsWith('/icon'))));
+        if (isLocalAbsPath(out.bgCustomUrl)) {
+          try {
+            if (!(await api.fileExists(out.bgCustomUrl!))) {
+              out.bgCustomUrl = undefined;
+              if (out.bgType === 'custom') out.bgType = out.bgPresetUrl ? 'preset' : 'gradient';
+            }
+          } catch {}
+        }
+        if (isLocalAbsPath(out.reciterPortraitCustomUrl)) {
+          try {
+            if (!(await api.fileExists(out.reciterPortraitCustomUrl!))) {
+              out.reciterPortraitCustomUrl = undefined;
+              if (out.reciterPortraitSource === 'custom') out.reciterPortraitSource = 'auto';
+            }
+          } catch {}
+        }
+        return out;
+      };
+
+      const cleanSavedThumb = await sanitizeThumbPaths(savedThumbnailSettings);
       const initialThumbnailConfig: ThumbnailConfig = {
         ...DEFAULT_THUMBNAIL_CONFIG,
-        ...savedThumbnailSettings,
+        ...cleanSavedThumb,
+        customLayers: Array.isArray(cleanSavedThumb.customLayers) ? cleanSavedThumb.customLayers : [],
+        layerTransforms: cleanSavedThumb.layerTransforms ? { ...cleanSavedThumb.layerTransforms } : {},
+        titleTextStyle: cleanSavedThumb.titleTextStyle ? cloneTextStyleConfig(cleanSavedThumb.titleTextStyle) : undefined,
+        calligraphyTextStyle: cleanSavedThumb.calligraphyTextStyle ? cloneTextStyleConfig(cleanSavedThumb.calligraphyTextStyle) : undefined,
       };
+      const initialVariants: Partial<Record<ThumbnailVariantSlot, ThumbnailConfig>> = {};
+      if (savedVariantState.variants) {
+        for (const slot of ['A', 'B', 'C'] as ThumbnailVariantSlot[]) {
+          const rawV = savedVariantState.variants[slot];
+          if (rawV) {
+            const cleanV = await sanitizeThumbPaths(rawV);
+            initialVariants[slot] = {
+              ...DEFAULT_THUMBNAIL_CONFIG,
+              ...cleanV,
+              customLayers: Array.isArray(cleanV.customLayers) ? cleanV.customLayers : [],
+              layerTransforms: cleanV.layerTransforms ? { ...cleanV.layerTransforms } : {},
+              titleTextStyle: cleanV.titleTextStyle ? cloneTextStyleConfig(cleanV.titleTextStyle) : undefined,
+              calligraphyTextStyle: cleanV.calligraphyTextStyle ? cloneTextStyleConfig(cleanV.calligraphyTextStyle) : undefined,
+            };
+          }
+        }
+      }
+      const initialActiveSlot: ThumbnailVariantSlot =
+        savedVariantState.activeSlot && ['A', 'B', 'C'].includes(savedVariantState.activeSlot)
+          ? savedVariantState.activeSlot
+          : 'A';
 
       const initialChannelSeoProfile: ChannelSeoProfile = {
         ...DEFAULT_CHANNEL_SEO_PROFILE,
@@ -3742,6 +4216,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       set({
         config: resolvedConfig,
         thumbnailConfig: initialThumbnailConfig,
+        activeThumbnailVariantSlot: initialActiveSlot,
+        thumbnailVariants: initialVariants,
         savedThumbnailTemplates: savedTemplates,
         savedCustomReciters,
         channelSeoProfile: initialChannelSeoProfile,
@@ -3816,9 +4292,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       defaultTimestampPath = resolved.customTimestampPath;
       if (resolved.statusMessage) defaultStatus = resolved.statusMessage;
 
+      variantHistoryStacks.A = { past: [], future: [] };
+      variantHistoryStacks.B = { past: [], future: [] };
+      variantHistoryStacks.C = { past: [], future: [] };
+
       set({
         config: resolvedDefault,
         thumbnailConfig: { ...DEFAULT_THUMBNAIL_CONFIG },
+        activeThumbnailVariantSlot: 'A',
+        thumbnailVariants: {},
         pastThumbnailConfigs: [],
         futureThumbnailConfigs: [],
         canUndoThumbnail: false,
@@ -3857,6 +4339,11 @@ let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let autoSaveThumbnailTimer: ReturnType<typeof setTimeout> | null = null;
 let autoSaveSeoTimer: ReturnType<typeof setTimeout> | null = null;
 let isHydratingOrResetting = false;
+const variantHistoryStacks: Record<ThumbnailVariantSlot, { past: ThumbnailConfig[]; future: ThumbnailConfig[] }> = {
+  A: { past: [], future: [] },
+  B: { past: [], future: [] },
+  C: { past: [], future: [] },
+};
 
 export const triggerAutoSave = (config: VideoTemplateConfig) => {
   if (isHydratingOrResetting) return;
@@ -3872,13 +4359,20 @@ export const triggerAutoSave = (config: VideoTemplateConfig) => {
   }, 400);
 };
 
-export const triggerAutoSaveThumbnail = (thumbnailConfig: ThumbnailConfig) => {
+export const triggerAutoSaveThumbnail = (
+  thumbnailConfig: ThumbnailConfig,
+  activeSlot?: ThumbnailVariantSlot,
+  variants?: Partial<Record<ThumbnailVariantSlot, ThumbnailConfig>>
+) => {
   if (isHydratingOrResetting) return;
   if (autoSaveThumbnailTimer) clearTimeout(autoSaveThumbnailTimer);
   autoSaveThumbnailTimer = setTimeout(async () => {
     try {
       if (window.electronAPI?.saveThumbnailSettings) {
         await window.electronAPI.saveThumbnailSettings(thumbnailConfig);
+      }
+      if (window.electronAPI?.saveThumbnailVariants && activeSlot && variants) {
+        await window.electronAPI.saveThumbnailVariants({ activeSlot, variants });
       }
     } catch (err) {
       console.error('Failed to auto-save thumbnail settings:', err);
@@ -3906,12 +4400,49 @@ export const triggerAutoSaveSeo = (
   }, 500);
 };
 
+export const flushPendingAutoSaves = () => {
+  if (isHydratingOrResetting) return;
+  const s = useStudioStore.getState();
+  if (autoSaveTimer) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+    window.electronAPI?.saveSettings?.(s.config);
+  }
+  if (autoSaveThumbnailTimer) {
+    clearTimeout(autoSaveThumbnailTimer);
+    autoSaveThumbnailTimer = null;
+    window.electronAPI?.saveThumbnailSettings?.(s.thumbnailConfig);
+    window.electronAPI?.saveThumbnailVariants?.({
+      activeSlot: s.activeThumbnailVariantSlot,
+      variants: s.thumbnailVariants,
+    });
+  }
+  if (autoSaveSeoTimer) {
+    clearTimeout(autoSaveSeoTimer);
+    autoSaveSeoTimer = null;
+    window.electronAPI?.saveChannelSeoProfile?.(s.channelSeoProfile);
+    window.electronAPI?.saveSeoOptions?.(s.seoOptions);
+  }
+};
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', flushPendingAutoSaves);
+}
+
 useStudioStore.subscribe((state, prevState) => {
   if (state.config !== prevState.config) {
     triggerAutoSave(state.config);
   }
-  if (state.thumbnailConfig !== prevState.thumbnailConfig) {
-    triggerAutoSaveThumbnail(state.thumbnailConfig);
+  if (
+    state.thumbnailConfig !== prevState.thumbnailConfig ||
+    state.thumbnailVariants !== prevState.thumbnailVariants ||
+    state.activeThumbnailVariantSlot !== prevState.activeThumbnailVariantSlot
+  ) {
+    triggerAutoSaveThumbnail(
+      state.thumbnailConfig,
+      state.activeThumbnailVariantSlot,
+      state.thumbnailVariants
+    );
   }
   if (state.channelSeoProfile !== prevState.channelSeoProfile || state.seoOptions !== prevState.seoOptions) {
     triggerAutoSaveSeo(state.channelSeoProfile, state.seoOptions);

@@ -170,7 +170,7 @@ export const StudioLayout: React.FC = () => {
         reciterInfo: resolveActiveReciterInfo(config, reciters),
         customTimestamp,
         ayahs,
-        resolution: '1080p',
+        resolution: useStudioStore.getState().thumbnailExportResolution || '1080p',
         seoTitle,
         seoAltTitles,
         seoCustomDescription,

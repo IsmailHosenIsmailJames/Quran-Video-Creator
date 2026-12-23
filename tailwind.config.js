@@ -23,6 +23,7 @@ module.exports = {
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],
         bengali: ['Kalpurush', 'Hind Siliguri', 'Noto Sans Bengali', 'sans-serif'],
+        amiri: ['Amiri', 'Lateef', 'serif'],
         surah: ['surah-name-v1', 'sans-serif'],
       },
     },

@@ -358,7 +358,7 @@ export const LivePreview: React.FC = () => {
       <div className="flex items-center justify-between pb-2 px-1 z-10">
         <div className="flex items-center gap-1.5">
           {/* Quick Aspect Ratio Selector */}
-          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-gray-900/90 border border-gray-800 text-xs">
+          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-gray-900/75 backdrop-blur-md border border-white/10 text-xs shadow-sm">
             {[
               { id: '16:9' as const, label: '16:9', icon: Monitor },
               { id: '9:16' as const, label: '9:16', icon: Smartphone },
@@ -387,10 +387,10 @@ export const LivePreview: React.FC = () => {
           {/* Broadcast / Social Media Safe Zone Button */}
           <button
             onClick={toggleSafeZoneOverlay}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border backdrop-blur-md transition ${
               isSafeZoneOverlayEnabled
                 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-sm'
-                : 'bg-gray-900/80 text-gray-400 border-gray-800 hover:text-gray-200'
+                : 'bg-gray-900/75 text-gray-300 border-white/10 hover:text-white'
             }`}
             title={
               config.aspectRatio === '9:16'
@@ -415,7 +415,7 @@ export const LivePreview: React.FC = () => {
               onClick={() =>
                 navigateToTabSection(activePlayheadBadge.tab, activePlayheadBadge.sectionId)
               }
-              className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-[10px] font-semibold text-amber-300 transition"
+              className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 backdrop-blur-md border border-amber-500/35 text-[10px] font-semibold text-amber-300 transition"
               title="Click to inspect or customize active playhead item"
             >
               <Sparkles className="w-3 h-3 text-amber-400" />
@@ -426,10 +426,10 @@ export const LivePreview: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateToTabSection('audio', audioSyncBadge.sectionId)}
-            className={`hidden xl:flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-medium transition ${
+            className={`hidden xl:flex items-center gap-1 px-2 py-0.5 rounded-lg border backdrop-blur-md text-[10px] font-medium transition ${
               audioSyncBadge.isSynced
-                ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
-                : 'bg-gray-900/80 hover:bg-gray-800 border-gray-800 text-gray-300'
+                ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-300'
+                : 'bg-gray-900/75 hover:bg-gray-800/80 border-white/10 text-gray-300'
             }`}
             title="Click to configure recitation audio & alignment"
           >
@@ -442,7 +442,7 @@ export const LivePreview: React.FC = () => {
           </span>
           <button
             onClick={toggleFullscreen}
-            className="p-1.5 rounded-lg bg-gray-900/80 hover:bg-gray-850 border border-gray-800 text-gray-400 hover:text-white transition"
+            className="p-1.5 rounded-lg bg-gray-900/75 hover:bg-gray-800/80 backdrop-blur-md border border-white/10 text-gray-300 hover:text-white transition"
             title="Maximize Canvas Fullscreen (F)"
           >
             <Maximize2 className="w-3.5 h-3.5" />

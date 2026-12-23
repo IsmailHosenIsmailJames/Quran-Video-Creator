@@ -145,7 +145,7 @@ export const YouTubeFeedSimulatorModal: React.FC<YouTubeFeedSimulatorModalProps>
     }))
   );
 
-  const [viewMode, setViewMode] = useState<'home' | 'ab-compare' | 'search'>('home');
+  const [viewMode, setViewMode] = useState<'home' | 'ab-compare' | 'search' | 'watch-next'>('home');
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [heroIndex, setHeroIndex] = useState<number>(1);
@@ -154,6 +154,19 @@ export const YouTubeFeedSimulatorModal: React.FC<YouTubeFeedSimulatorModalProps>
   );
   const [isExportingBatch, setIsExportingBatch] = useState(false);
   const [batchMessage, setBatchMessage] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    setSelectedSlotForFeed(activeThumbnailVariantSlot);
+  }, [activeThumbnailVariantSlot]);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   const durationSeconds = totalDurationInFrames > 0 ? totalDurationInFrames / (config.fps || 30) : 268;
   const durationBadge = formatTimeCode(durationSeconds);
@@ -179,7 +192,7 @@ export const YouTubeFeedSimulatorModal: React.FC<YouTubeFeedSimulatorModalProps>
 
   const activeDisplayTitle =
     seoTitle?.trim() ||
-    `Surah ${surah.nameTransliterated} (${config.fromAyah}-${config.toAyah}) | Peaceful Quran Recitation`;
+    `Surah ${surah?.nameTransliterated || config.surahNumber} (${config.fromAyah}-${config.toAyah}) | Peaceful Quran Recitation`;
 
   const searchPreviewData = useMemo(() => {
     const desc =
@@ -219,20 +232,36 @@ export const YouTubeFeedSimulatorModal: React.FC<YouTubeFeedSimulatorModalProps>
         reciterInfo,
         customTimestamp,
         ayahs,
-        resolution: '1080p',
+        resolution: useStudioStore.getState().thumbnailExportResolution || '1080p',
       });
       if (res) {
         setBatchMessage(`Exported ${res.filesWritten.length} variant(s) < 2 MB`);
         setTimeout(() => setBatchMessage(null), 5000);
       }
+    } catch (err: any) {
+      console.error('Batch export failed in simulator:', err);
+      setBatchMessage(`Export failed: ${err?.message || 'Unknown error'}`);
+      setTimeout(() => setBatchMessage(null), 6000);
     } finally {
       setIsExportingBatch(false);
     }
   };
 
+  const feedAspectClass =
+    activeFeedConfig.aspectRatio === '9:16'
+      ? 'aspect-[9/16] max-h-[340px] mx-auto'
+      : activeFeedConfig.aspectRatio === '1:1'
+      ? 'aspect-square max-h-[280px] mx-auto'
+      : 'aspect-video';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 select-none">
-      <div className="w-full max-w-6xl h-[90vh] rounded-2xl bg-gray-950 border border-gray-800 shadow-2xl flex flex-col overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-6xl h-[90vh] rounded-2xl bg-gray-950/95 backdrop-blur-xl border border-white/10 shadow-2xl flex flex-col overflow-hidden">
         {/* Top Controls Bar */}
         <div className="px-4 py-3 border-b border-gray-800 bg-gray-950 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2.5">
@@ -242,6 +271,7 @@ export const YouTubeFeedSimulatorModal: React.FC<YouTubeFeedSimulatorModalProps>
             <div className="flex bg-gray-900 p-0.5 rounded-lg border border-gray-800 text-xs">
               {[
                 { id: 'home' as const, label: 'Home Feed Grid', icon: LayoutGrid },
+                { id: 'watch-next' as const, label: 'Watch Next Rail', icon: Smartphone },
                 { id: 'ab-compare' as const, label: 'A/B/C Test & Compare', icon: Columns },
                 { id: 'search' as const, label: 'Search Results', icon: Search },
               ].map((t) => {
@@ -365,7 +395,7 @@ export const YouTubeFeedSimulatorModal: React.FC<YouTubeFeedSimulatorModalProps>
                         : activeDisplayTitle;
                     return (
                       <div key="hero-video" className="space-y-2.5">
-                        <div className="relative aspect-video rounded-xl overflow-hidden bg-black ring-2 ring-amber-500/70 shadow-lg">
+                        <div className={`relative ${feedAspectClass} rounded-xl overflow-hidden bg-black ring-2 ring-amber-500/70 shadow-lg`}>
                           <ThumbnailCanvas
                             config={activeFeedConfig}
                             videoConfig={config}
@@ -474,7 +504,7 @@ export const YouTubeFeedSimulatorModal: React.FC<YouTubeFeedSimulatorModalProps>
                 {(['A', 'B', 'C'] as ThumbnailVariantSlot[]).map((slot, idx) => {
                   const slotConfig = effectiveVariantsMap[slot];
                   const isCurrent = activeThumbnailVariantSlot === slot;
-                  const pairedTitle = seoAltTitles[idx] || activeDisplayTitle;
+                  const pairedTitle = slot === 'A' ? activeDisplayTitle : seoAltTitles[idx - 1] || activeDisplayTitle;
                   return (
                     <div
                       key={slot}
@@ -518,7 +548,7 @@ export const YouTubeFeedSimulatorModal: React.FC<YouTubeFeedSimulatorModalProps>
 
                       {slotConfig ? (
                         <>
-                          <div className="relative aspect-video rounded-xl overflow-hidden bg-black">
+                          <div className={`relative ${slotConfig.aspectRatio === '9:16' ? 'aspect-[9/16] max-h-[280px] mx-auto' : slotConfig.aspectRatio === '1:1' ? 'aspect-square max-h-[240px] mx-auto' : 'aspect-video'} rounded-xl overflow-hidden bg-black`}>
                             <ThumbnailCanvas
                               config={slotConfig}
                               videoConfig={config}
@@ -568,6 +598,77 @@ export const YouTubeFeedSimulatorModal: React.FC<YouTubeFeedSimulatorModalProps>
                   );
                 })}
               </div>
+            </div>
+          )}
+
+          {/* VIEW 4: WATCH-NEXT COMPACT SIDEBAR RAIL (168×94px CTR Legibility Test) */}
+          {viewMode === 'watch-next' && (
+            <div className="max-w-md mx-auto space-y-2.5">
+              <p className={`text-[11px] text-center mb-3 ${isLight ? 'text-gray-600' : 'text-gray-400'}`}>
+                Actual desktop suggested sidebar scale (168×94px). Verify title clarity at a glance.
+              </p>
+              {OFFLINE_BENCHMARK_CARDS.slice(0, 4).map((b, idx) => (
+                <React.Fragment key={b.id}>
+                  {idx === 1 && (
+                    <div
+                      className={`flex gap-2.5 p-2 rounded-xl border-2 border-amber-500/70 ${
+                        isLight ? 'bg-amber-50' : 'bg-amber-500/10'
+                      }`}
+                    >
+                      <div className="relative w-[168px] h-[94px] rounded-lg overflow-hidden bg-black flex-shrink-0">
+                        <ThumbnailCanvas
+                          config={activeFeedConfig}
+                          videoConfig={config}
+                          reciterInfo={reciterInfo}
+                          customTimestamp={customTimestamp}
+                          ayahs={ayahs}
+                          durationSeconds={durationSeconds}
+                          className="w-full h-full"
+                        />
+                        <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/85 text-white text-[9px] font-mono font-bold">
+                          {durationBadge}
+                        </span>
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1 py-0.5">
+                        <h5
+                          dir={['ar', 'ur', 'fa', 'ps', 'ku'].includes(seoOptions.language) ? 'rtl' : 'ltr'}
+                          className="text-xs font-semibold leading-snug line-clamp-2"
+                        >
+                          {activeDisplayTitle}
+                        </h5>
+                        <p className={`text-[10px] truncate ${isLight ? 'text-gray-600' : 'text-gray-400'}`}>
+                          {channelLabel}
+                        </p>
+                        <p className={`text-[10px] ${isLight ? 'text-gray-500' : 'text-gray-500'}`}>
+                          Your Video • Var {selectedSlotForFeed}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  <div className={`flex gap-2.5 p-1.5 rounded-xl ${isLight ? 'bg-white' : 'bg-[#181818]/60'} opacity-85`}>
+                    <div
+                      className={`relative w-[168px] h-[94px] rounded-lg overflow-hidden flex-shrink-0 flex flex-col items-center justify-center text-center px-2 bg-gradient-to-br ${b.gradient}`}
+                    >
+                      <span
+                        className="font-amiri text-base font-bold leading-tight line-clamp-2"
+                        style={{ color: b.accent }}
+                      >
+                        {b.surahArabic}
+                      </span>
+                      <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/85 text-white text-[9px] font-mono">
+                        {b.duration}
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1 py-0.5">
+                      <h5 className="text-xs font-medium leading-snug line-clamp-2">{b.title}</h5>
+                      <p className={`text-[10px] truncate ${isLight ? 'text-gray-600' : 'text-gray-400'}`}>{b.channel}</p>
+                      <p className={`text-[10px] ${isLight ? 'text-gray-500' : 'text-gray-500'}`}>
+                        {b.views} • {b.age}
+                      </p>
+                    </div>
+                  </div>
+                </React.Fragment>
+              ))}
             </div>
           )}
 

@@ -245,13 +245,14 @@ export const SurahTitleCard: React.FC<SurahTitleCardProps> = ({
           style={{
             maxWidth: cardMaxWidth,
             width: '100%',
-            backgroundColor: cardBgColor,
-            backdropFilter: 'blur(28px)',
-            WebkitBackdropFilter: 'blur(28px)',
+            background: `linear-gradient(180deg, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0) 24%), ${cardBgColor}`,
+            backdropFilter: 'blur(28px) saturate(1.32)',
+            WebkitBackdropFilter: 'blur(28px) saturate(1.32)',
             border: `1px solid ${cardBorderColor}`,
+            borderTopColor: 'rgba(255, 255, 255, 0.24)',
             borderRadius: isPortrait ? '24px' : '32px',
             padding: `${paddingY} ${paddingX}`,
-            boxShadow: `0 25px 60px -15px rgba(0, 0, 0, 0.8), 0 0 50px ${themeColor}18`,
+            boxShadow: `inset 0 1px 0 rgba(255,255,255,0.16), 0 25px 60px -15px rgba(0, 0, 0, 0.82), 0 0 50px ${themeColor}22`,
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -377,7 +378,7 @@ export const SurahTitleCard: React.FC<SurahTitleCardProps> = ({
                 WebkitTextFillColor: 'transparent',
                 margin: '0 0 4px 0',
                 lineHeight: 1.2,
-                textShadow: `0 4px 20px ${themeColor}33`,
+                filter: `drop-shadow(0 4px 16px ${themeColor}44)`,
               }}
             >
               Surah {surahMeta?.nameTransliterated || localized.surahName}

@@ -39,6 +39,10 @@
       "to": "reciter_images"
     },
     {
+      "from": "public/calligraphy",
+      "to": "calligraphy"
+    },
+    {
       "from": "recitations.json",
       "to": "recitations.json"
     },

@@ -12,10 +12,33 @@ interface CachedPbrBitmap {
   originY: number;
   width: number;
   height: number;
+  resScale: number;
+  bytes: number;
 }
 
 const PBR_CACHE_MAX = 48;
+const PBR_CACHE_MAX_BYTES = 48 * 1024 * 1024;
+const MAX_PBR_CANVAS_DIM = 4096;
 const pbrBitmapCache = new Map<string, CachedPbrBitmap>();
+let pbrCacheBytes = 0;
+let fontLoadEpoch = 0;
+
+if (typeof document !== 'undefined' && 'fonts' in document) {
+  try {
+    document.fonts.addEventListener?.('loadingdone', () => {
+      fontLoadEpoch++;
+      pbrBitmapCache.clear();
+      pbrCacheBytes = 0;
+    });
+  } catch {
+    // Non-fatal in headless contexts
+  }
+}
+
+export function clearPbrBitmapCache(): void {
+  pbrBitmapCache.clear();
+  pbrCacheBytes = 0;
+}
 
 function getCachedBitmap(key: string): CachedPbrBitmap | undefined {
   const hit = pbrBitmapCache.get(key);
@@ -28,13 +51,25 @@ function getCachedBitmap(key: string): CachedPbrBitmap | undefined {
 }
 
 function setCachedBitmap(key: string, entry: CachedPbrBitmap): void {
-  if (pbrBitmapCache.size >= PBR_CACHE_MAX) {
-    const oldestKey = pbrBitmapCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      pbrBitmapCache.delete(oldestKey);
-    }
+  if (pbrBitmapCache.has(key)) {
+    const prev = pbrBitmapCache.get(key)!;
+    pbrCacheBytes -= prev.bytes;
+    pbrBitmapCache.delete(key);
   }
-  pbrBitmapCache.set(key, entry);
+  while (
+    pbrBitmapCache.size > 0 &&
+    (pbrBitmapCache.size >= PBR_CACHE_MAX || pbrCacheBytes + entry.bytes > PBR_CACHE_MAX_BYTES)
+  ) {
+    const oldestKey = pbrBitmapCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const old = pbrBitmapCache.get(oldestKey);
+    if (old) pbrCacheBytes -= old.bytes;
+    pbrBitmapCache.delete(oldestKey);
+  }
+  if (entry.bytes <= PBR_CACHE_MAX_BYTES) {
+    pbrBitmapCache.set(key, entry);
+    pbrCacheBytes += entry.bytes;
+  }
 }
 
 // =============================================================================
@@ -109,12 +144,12 @@ interface RgbLinear {
 }
 
 function parseHexToLinearRgb(hex: string): RgbLinear {
-  const clean = hex.trim();
+  const clean = (hex || '#FFFFFF').trim();
   let r = 255;
   let g = 255;
   let b = 255;
-  if (clean.startsWith('#') && (clean.length === 7 || clean.length === 4)) {
-    if (clean.length === 7) {
+  if (clean.startsWith('#') && (clean.length === 9 || clean.length === 7 || clean.length === 4)) {
+    if (clean.length === 7 || clean.length === 9) {
       r = parseInt(clean.slice(1, 3), 16) || 0;
       g = parseInt(clean.slice(3, 5), 16) || 0;
       b = parseInt(clean.slice(5, 7), 16) || 0;
@@ -414,15 +449,13 @@ export function renderPbrTextLine(
   const textBaseline = ctx.textBaseline || 'middle';
   const letterSpacingStr =
     typeof (ctx as any).letterSpacing === 'string' ? (ctx as any).letterSpacing : '0px';
+  const dirStr: CanvasDirection = ctx.direction === 'rtl' ? 'rtl' : ctx.direction === 'ltr' ? 'ltr' : 'inherit';
 
-  const cacheKey = `${text}|${fontStr}|${textAlign}|${textBaseline}|${letterSpacingStr}|${Math.round(fontSize)}|${fallbackGlowColor || ''}|${JSON.stringify(style)}`;
-  const cached = getCachedBitmap(cacheKey);
-  if (cached) {
-    ctx.drawImage(cached.canvas, x - cached.originX, centerY - cached.originY);
-    return;
-  }
+  // Detect canvas transform resolution (1x for 720p, 1.5x for 1080p, 3x for 4K) so PBR text stays razor sharp!
+  const matrix = typeof ctx.getTransform === 'function' ? ctx.getTransform() : { a: 1, b: 0 };
+  const rawResScale = Math.max(1, Math.min(3, Math.hypot(matrix.a, matrix.b) || 1));
 
-  // 1. Measure text glyph extents precisely
+  // 1. Measure text glyph extents precisely in logical space
   const m = ctx.measureText(text);
   const leftExt =
     typeof m.actualBoundingBoxLeft === 'number' && m.actualBoundingBoxLeft > 0
@@ -443,41 +476,87 @@ export function renderPbrTextLine(
   const ascentExt =
     typeof m.actualBoundingBoxAscent === 'number' && m.actualBoundingBoxAscent > 0
       ? m.actualBoundingBoxAscent
+      : textBaseline === 'middle'
+      ? fontSize * 0.62
       : fontSize * 0.82;
   const descentExt =
     typeof m.actualBoundingBoxDescent === 'number' && m.actualBoundingBoxDescent > 0
       ? m.actualBoundingBoxDescent
+      : textBaseline === 'middle'
+      ? fontSize * 0.58
       : fontSize * 0.42;
 
   const scaleFactor = Math.max(0.35, fontSize / 76);
-  const extrudePx = Math.min(20, Math.max(0, Math.round((style.extrudeDepth || 0) * scaleFactor)));
-  const glowBlurPx = style.glowEnabled ? Math.round((style.glowBlur || 0) * scaleFactor) : 0;
-  const shadowBlurPx = style.shadowEnabled ? Math.round((style.shadowBlur || 18) * scaleFactor) : 0;
+  const extrudeLogical = Math.min(20, Math.max(0, Math.round((style.extrudeDepth || 0) * scaleFactor)));
+  const glowBlurLogical = style.glowEnabled ? Math.round((style.glowBlur || 0) * scaleFactor) : 0;
+  const shadowBlurLogical = style.shadowEnabled ? Math.round((style.shadowBlur || 18) * scaleFactor) : 0;
+  const shadowOffMax = style.shadowEnabled
+    ? Math.max(Math.abs(style.shadowOffsetX ?? 0), Math.abs(style.shadowOffsetY ?? 5)) * scaleFactor
+    : 0;
+  const strokePadLogical =
+    (style.strokeEnabled ? (style.strokeWidth ?? 1.2) * scaleFactor : 0) +
+    (style.outerRimEnabled ? (style.outerRimWidth ?? 2) * scaleFactor * 2 : 0);
 
-  const pad = Math.ceil(
-    Math.max(30, fontSize * 0.48) + extrudePx * 1.6 + Math.max(glowBlurPx, shadowBlurPx) * 1.35
+  const padLogical = Math.ceil(
+    Math.max(30, fontSize * 0.48) +
+      extrudeLogical * 1.6 +
+      Math.max(glowBlurLogical, shadowBlurLogical) * 1.9 +
+      shadowOffMax +
+      strokePadLogical
   );
 
-  const W = Math.ceil(leftExt + rightExt + pad * 2);
-  const H = Math.ceil(ascentExt + descentExt + pad * 2);
-  const originX = Math.round(pad + leftExt);
-  const originY = Math.round(pad + ascentExt);
+  const logicalW = Math.ceil(leftExt + rightExt + padLogical * 2);
+  const logicalH = Math.ceil(ascentExt + descentExt + padLogical * 2);
 
-  // 2. Rasterize crisp white alpha mask
+  // Clamp physical scale if canvas would exceed MAX_PBR_CANVAS_DIM
+  const maxDimScale = Math.min(
+    rawResScale,
+    MAX_PBR_CANVAS_DIM / Math.max(1, logicalW),
+    MAX_PBR_CANVAS_DIM / Math.max(1, logicalH)
+  );
+  const effResScale = Math.max(0.5, Number(maxDimScale.toFixed(2)));
+  const originLogicalX = Math.round(padLogical + leftExt);
+  const originLogicalY = Math.round(padLogical + ascentExt);
+
+  const cacheKey = `${fontLoadEpoch}|${effResScale}|${dirStr}|${text}|${fontStr}|${textAlign}|${textBaseline}|${letterSpacingStr}|${Math.round(fontSize)}|${fallbackGlowColor || ''}|${JSON.stringify(style)}`;
+  const cached = getCachedBitmap(cacheKey);
+  if (cached) {
+    ctx.drawImage(
+      cached.canvas,
+      x - cached.originX / cached.resScale,
+      centerY - cached.originY / cached.resScale,
+      cached.width / cached.resScale,
+      cached.height / cached.resScale
+    );
+    return;
+  }
+
+  const extrudePx = Math.min(20, Math.max(0, Math.round(extrudeLogical)));
+  const glowBlurPx = Math.round(glowBlurLogical * effResScale);
+  const shadowBlurPx = Math.round(shadowBlurLogical * effResScale);
+
+  const W = Math.max(1, Math.min(MAX_PBR_CANVAS_DIM, Math.ceil(logicalW * effResScale)));
+  const H = Math.max(1, Math.min(MAX_PBR_CANVAS_DIM, Math.ceil(logicalH * effResScale)));
+  const originX = Math.round(originLogicalX * effResScale);
+  const originY = Math.round(originLogicalY * effResScale);
+
+  // 2. Rasterize crisp white alpha mask at full export resolution
   const maskCanvas = document.createElement('canvas');
   maskCanvas.width = W;
   maskCanvas.height = H;
   const mctx = maskCanvas.getContext('2d', { willReadFrequently: true });
   if (!mctx) return;
 
+  mctx.setTransform(effResScale, 0, 0, effResScale, 0, 0);
   mctx.font = fontStr;
   mctx.textAlign = textAlign;
   mctx.textBaseline = textBaseline;
+  mctx.direction = dirStr;
   if (typeof (mctx as any).letterSpacing === 'string') {
     (mctx as any).letterSpacing = letterSpacingStr;
   }
   mctx.fillStyle = '#FFFFFF';
-  mctx.fillText(text, originX, originY);
+  mctx.fillText(text, originLogicalX, originLogicalY);
 
   const maskData = mctx.getImageData(0, 0, W, H);
   const pixels = maskData.data;
@@ -636,6 +715,16 @@ export function renderPbrTextLine(
         const mag = Math.hypot(nx, ny);
         nx = mix(nx, Math.cos(snapAng) * mag, 0.55);
         ny = mix(ny, Math.sin(snapAng) * mag, 0.55);
+      } else if (surfaceTex === 'marble-vein') {
+        const invS = 1 / effResScale;
+        const wx = px * invS;
+        const wy = y * invS;
+        const warp = fbm2D(wx * 0.032, wy * 0.032) * 3.0;
+        const vein = Math.pow(1.0 - Math.abs(Math.sin(wx * 0.042 + wy * 0.056 + warp)), 6.0);
+        const subtleGrain = (valueNoise2D(wx * 0.09, wy * 0.09) - 0.5) * 0.12;
+        nx += (vein - 0.25) * 0.18 + subtleGrain;
+        ny += (vein - 0.25) * 0.12 - subtleGrain * 0.7;
+        microShade = 0.94 + vein * 0.22;
       }
 
       const nLen = Math.hypot(nx, ny, nz) || 1;
@@ -779,21 +868,27 @@ export function renderPbrTextLine(
   const extDx = Math.cos(extRad);
   const extDy = Math.sin(extRad);
 
-  // Layer A: Grounded 2-stage Studio Shadow (wide soft ambient + tight contact)
+  // Layer A: Grounded 2-stage Studio Shadow (honors user shadowColor, shadowBlur & offsets)
   if (style.shadowEnabled) {
+    const userShadowColor = style.shadowColor || 'rgba(0, 0, 0, 0.62)';
+    const userShadowBlur = Math.max(4, Math.round(shadowBlurPx || 22 * scaleFactor * effResScale));
+    const userOffX = Math.round((style.shadowOffsetX ?? 0) * scaleFactor * effResScale);
+    const userOffY = Math.round((style.shadowOffsetY ?? 5) * scaleFactor * effResScale);
+    const extStepPx = extrudePx * effResScale;
+
     octx.save();
-    octx.shadowColor = 'rgba(0, 0, 0, 0.58)';
-    octx.shadowBlur = Math.max(6, Math.round(22 * scaleFactor));
-    octx.shadowOffsetX = Math.round((style.shadowOffsetX ?? 0) * scaleFactor + extDx * extrudePx * 0.7);
-    octx.shadowOffsetY = Math.round(Math.max(4, (style.shadowOffsetY ?? 5) * scaleFactor) + extDy * extrudePx * 0.7);
+    octx.shadowColor = userShadowColor;
+    octx.shadowBlur = userShadowBlur;
+    octx.shadowOffsetX = Math.round(userOffX + extDx * extStepPx * 0.7);
+    octx.shadowOffsetY = Math.round(Math.max(3 * effResScale, userOffY) + extDy * extStepPx * 0.7);
     octx.drawImage(maskCanvas, 0, 0);
     octx.restore();
 
     octx.save();
-    octx.shadowColor = 'rgba(0, 0, 0, 0.86)';
-    octx.shadowBlur = Math.max(2, Math.round(5 * scaleFactor));
-    octx.shadowOffsetX = Math.round(extDx * extrudePx * 0.45);
-    octx.shadowOffsetY = Math.round(Math.max(2, 3 * scaleFactor) + extDy * extrudePx * 0.45);
+    octx.shadowColor = 'rgba(0, 0, 0, 0.84)';
+    octx.shadowBlur = Math.max(2, Math.round(Math.min(10, userShadowBlur * 0.28)));
+    octx.shadowOffsetX = Math.round(userOffX * 0.35 + extDx * extStepPx * 0.45);
+    octx.shadowOffsetY = Math.round(Math.max(2 * effResScale, userOffY * 0.45) + extDy * extStepPx * 0.45);
     octx.drawImage(maskCanvas, 0, 0);
     octx.restore();
   }
@@ -854,18 +949,20 @@ export function renderPbrTextLine(
         sctx.fillStyle = `rgb(${cr},${cg},${cb})`;
         sctx.fillRect(0, 0, W, H);
 
-        octx.drawImage(stepCanvas, extDx * i, extDy * i);
+        octx.drawImage(stepCanvas, extDx * i * effResScale, extDy * i * effResScale);
       }
     }
   }
 
-  // Layer D: Subtle Hairline Separation Stroke / Hollow Metallic Frame
+  // Layer D: Subtle Hairline Separation Stroke / Outer Rim / Hollow Metallic Frame
   const primaryStrokePx = style.strokeEnabled ? (style.strokeWidth ?? 1.2) * scaleFactor : 0;
   if (style.hollowFill) {
     octx.save();
+    octx.setTransform(effResScale, 0, 0, effResScale, 0, 0);
     octx.font = fontStr;
     octx.textAlign = textAlign;
     octx.textBaseline = textBaseline;
+    octx.direction = dirStr;
     if (typeof (octx as any).letterSpacing === 'string') {
       (octx as any).letterSpacing = letterSpacingStr;
     }
@@ -874,31 +971,42 @@ export function renderPbrTextLine(
     if (style.outerRimEnabled && (style.outerRimWidth ?? 0) > 0) {
       octx.strokeStyle = style.outerRimColor || 'rgba(0,0,0,0.85)';
       octx.lineWidth = Math.max(1.5, primaryStrokePx + (style.outerRimWidth || 1.6) * 2 * scaleFactor);
-      octx.strokeText(text, originX, originY);
+      octx.strokeText(text, originLogicalX, originLogicalY);
     }
     octx.strokeStyle = style.strokeColor || '#FBBF24';
     octx.lineWidth = Math.max(1.4, primaryStrokePx);
-    octx.strokeText(text, originX, originY);
+    octx.strokeText(text, originLogicalX, originLogicalY);
+    octx.restore();
+    octx.save();
     octx.globalAlpha = 0.14;
     octx.drawImage(faceCanvas, 0, 0);
     octx.restore();
   } else {
-    if (style.outerRimEnabled && (style.outerRimWidth ?? 0) > 0 && shaderMode === 'classic-gradient') {
+    // Outer Rim now works across ALL shaders (pbr-metal, pbr-crystal, framed-inlay, classic-gradient) and preserves letterSpacing!
+    if (style.outerRimEnabled && (style.outerRimWidth ?? 0) > 0) {
       octx.save();
+      octx.setTransform(effResScale, 0, 0, effResScale, 0, 0);
       octx.font = fontStr;
       octx.textAlign = textAlign;
       octx.textBaseline = textBaseline;
+      octx.direction = dirStr;
+      if (typeof (octx as any).letterSpacing === 'string') {
+        (octx as any).letterSpacing = letterSpacingStr;
+      }
       octx.lineJoin = 'round';
+      octx.lineCap = 'round';
       octx.strokeStyle = style.outerRimColor || '#F59E0B';
-      octx.lineWidth = Math.max(1.5, primaryStrokePx + (style.outerRimWidth || 2) * 2 * scaleFactor);
-      octx.strokeText(text, originX, originY);
+      octx.lineWidth = Math.max(1.5, primaryStrokePx * 2 + (style.outerRimWidth || 2) * 2 * scaleFactor);
+      octx.strokeText(text, originLogicalX, originLogicalY);
       octx.restore();
     }
     if (primaryStrokePx > 0.2) {
       octx.save();
+      octx.setTransform(effResScale, 0, 0, effResScale, 0, 0);
       octx.font = fontStr;
       octx.textAlign = textAlign;
       octx.textBaseline = textBaseline;
+      octx.direction = dirStr;
       if (typeof (octx as any).letterSpacing === 'string') {
         (octx as any).letterSpacing = letterSpacingStr;
       }
@@ -906,7 +1014,7 @@ export function renderPbrTextLine(
       octx.lineCap = 'round';
       octx.strokeStyle = style.strokeColor || 'rgba(10, 6, 2, 0.55)';
       octx.lineWidth = primaryStrokePx * 2; // Drawn behind face so only outer half shows as crisp hairline!
-      octx.strokeText(text, originX, originY);
+      octx.strokeText(text, originLogicalX, originLogicalY);
       octx.restore();
     }
 
@@ -919,7 +1027,8 @@ export function renderPbrTextLine(
   if (glintAmount > 0.05 && glintCandidates.length > 0 && !style.hollowFill) {
     glintCandidates.sort((a, b) => b.score - a.score);
     const chosen: Array<{ x: number; y: number }> = [];
-    const minSpacingSq = Math.pow(Math.max(26, fontSize * 0.95), 2);
+    const scaledFontPx = fontSize * effResScale;
+    const minSpacingSq = Math.pow(Math.max(26 * effResScale, scaledFontPx * 0.95), 2);
     for (const c of glintCandidates) {
       if (chosen.length >= 3) break;
       const tooClose = chosen.some(
@@ -932,7 +1041,7 @@ export function renderPbrTextLine(
       octx.save();
       octx.globalCompositeOperation = 'lighter';
       octx.globalAlpha = glintAmount * 0.72;
-      const rayLen = Math.max(7, fontSize * 0.14);
+      const rayLen = Math.max(7 * effResScale, scaledFontPx * 0.14);
       for (const pt of chosen) {
         // Core soft bloom
         const rad = octx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, rayLen * 0.65);
@@ -957,7 +1066,7 @@ export function renderPbrTextLine(
           rg.addColorStop(1, 'rgba(255,255,255,0)');
           octx.fillStyle = rg;
           octx.beginPath();
-          octx.ellipse(0, 0, len, Math.max(0.7, fontSize * 0.012), 0, 0, Math.PI * 2);
+          octx.ellipse(0, 0, len, Math.max(0.7 * effResScale, scaledFontPx * 0.012), 0, 0, Math.PI * 2);
           octx.fill();
           octx.restore();
         };
@@ -974,7 +1083,15 @@ export function renderPbrTextLine(
     originY,
     width: W,
     height: H,
+    resScale: effResScale,
+    bytes: W * H * 4,
   });
 
-  ctx.drawImage(outCanvas, x - originX, centerY - originY);
+  ctx.drawImage(
+    outCanvas,
+    x - originX / effResScale,
+    centerY - originY / effResScale,
+    W / effResScale,
+    H / effResScale
+  );
 }

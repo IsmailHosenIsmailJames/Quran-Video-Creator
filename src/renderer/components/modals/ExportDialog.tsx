@@ -80,6 +80,8 @@ export const ExportDialog: React.FC = () => {
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [elapsedRenderTime, setElapsedRenderTime] = useState<number | null>(null);
   const [hasCopiedDesc, setHasCopiedDesc] = useState<boolean>(false);
+  const [isExportingBundle, setIsExportingBundle] = useState<boolean>(false);
+  const [bundleMessage, setBundleMessage] = useState<string | null>(null);
   const [alsoExportShorts, setAlsoExportShorts] = useState<boolean>(false);
   const [hwInfo, setHwInfo] = useState<HardwareEncoderInfo | null>(null);
 
@@ -850,29 +852,70 @@ export const ExportDialog: React.FC = () => {
             </div>
           )}
 
-          {/* Quick YouTube Thumbnail Creator Shortcut */}
-          <div className="p-3.5 rounded-xl bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border border-amber-500/25 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
+          {/* Quick YouTube Thumbnail & Publish Bundle */}
+          <div className="p-3.5 rounded-xl bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border border-amber-500/25 flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
                 <Sparkles className="w-4 h-4" />
               </div>
-              <div>
-                <h4 className="text-xs font-semibold text-white">YouTube Thumbnail</h4>
-                <p className="text-[11px] text-gray-400">
-                  Generate matching 1280x720 thumbnail with calligraphy, ayah & reciter info
+              <div className="min-w-0">
+                <h4 className="text-xs font-semibold text-white">YouTube Thumbnail & Publish Kit</h4>
+                <p className="text-[11px] text-gray-400 truncate">
+                  {bundleMessage || 'Export matching A/B/C <2MB thumbnails, SEO kit & SRT subtitles'}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setExportModalOpen(false);
-                setActiveTab('thumbnail');
-              }}
-              className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-semibold transition shrink-0"
-            >
-              Open Thumbnail Studio
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isExportingBundle}
+                onClick={async () => {
+                  setIsExportingBundle(true);
+                  setBundleMessage(null);
+                  try {
+                    const s = useStudioStore.getState();
+                    const { exportUnifiedPublishBundle } = await import('../../utils/export-publish-bundle');
+                    const res = await exportUnifiedPublishBundle({
+                      activeSlot: s.activeThumbnailVariantSlot,
+                      activeConfig: s.thumbnailConfig,
+                      variants: s.thumbnailVariants,
+                      videoConfig: config,
+                      reciterInfo: reciter,
+                      customTimestamp,
+                      ayahs,
+                      resolution: s.thumbnailExportResolution || '1080p',
+                      seoTitle: s.seoTitle,
+                      seoAltTitles: s.seoAltTitles,
+                      seoCustomDescription: s.seoCustomDescription,
+                      seoCustomTags: s.seoCustomTags,
+                      seoChapterLabelOverrides: s.seoChapterLabelOverrides,
+                      seoOptions: s.seoOptions,
+                      channelSeoProfile: s.channelSeoProfile,
+                    });
+                    if (res) {
+                      setBundleMessage(`Exported ${res.filesWritten.length} files (${res.variantCount} thumbnails)`);
+                    }
+                  } catch (err: any) {
+                    setBundleMessage(`Bundle failed: ${err?.message || 'Error'}`);
+                  } finally {
+                    setIsExportingBundle(false);
+                  }
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition disabled:opacity-50"
+              >
+                {isExportingBundle ? 'Exporting...' : 'Export Bundle'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExportModalOpen(false);
+                  setActiveTab('thumbnail');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-semibold transition"
+              >
+                Open Studio
+              </button>
+            </div>
           </div>
 
           {/* Render Progress Bar Area */}

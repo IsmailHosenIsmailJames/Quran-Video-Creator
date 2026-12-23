@@ -411,12 +411,14 @@ export const YouTubeSeoTab: React.FC = () => {
       return;
     }
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const objUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = objUrl;
     a.download = fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
   };
 
   const handleDownloadTxt = () => {
@@ -443,86 +445,40 @@ export const YouTubeSeoTab: React.FC = () => {
   };
 
   const handleExportBundle = async () => {
-    const fullKitText = formatFullYouTubeKitText(
-      config,
-      ayahs,
-      reciterInfo,
-      activeTitle,
-      effectiveOptions,
-      customTimestamp,
-      {
-        customDescription: seoCustomDescription,
-        customTags: seoCustomTags,
-        altTitles: seoAltTitles,
-        pinnedComment,
-        includeLocalizedPack: true,
-      }
-    );
-    const arSrt = generateSubtitlesFromTimeline(config, ayahs, {
-      format: 'srt',
-      track: 'arabic',
-      includeAyahNumber: true,
-      includePreamble: true,
-    });
-    const primarySrt = generateSubtitlesFromTimeline(config, ayahs, {
-      format: 'srt',
-      track: 'primary',
-      includeAyahNumber: true,
-      includePreamble: true,
-    });
-    const bilingualSrt = generateSubtitlesFromTimeline(config, ayahs, {
-      format: 'srt',
-      track: 'bilingual-arabic-primary',
-      includeAyahNumber: true,
-      includePreamble: true,
-    });
-
-    const jsonPayload = JSON.stringify(
-      {
-        exportedAt: new Date().toISOString(),
-        surahNumber: config.surahNumber,
-        fromAyah: config.fromAyah,
-        toAyah: config.toAyah,
-        format: resolvedFormat,
-        language: lang,
-        selectedTitle: activeTitle,
-        abTitles: seoAltTitles,
-        description: displayedDescription,
-        tags: activeTags,
-        hashtags: hashtagsList,
-        pinnedComment,
-        chapters: timestamps,
-        localized: localizedPack,
-      },
-      null,
-      2
-    );
-
-    const safeSurah = (surahMeta?.nameTransliterated || `Surah_${config.surahNumber}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-    const folderName = `YouTube_Publish_Bundle_Surah_${config.surahNumber}_${safeSurah}`;
-    const bundleFiles: Array<{ fileName: string; content: string }> = [
-      { fileName: 'YouTube_SEO_Kit.txt', content: fullKitText },
-      { fileName: 'YouTube_Metadata.json', content: jsonPayload },
-    ];
-    if (arSrt.cueCount > 0) bundleFiles.push({ fileName: `Subtitles_Arabic.srt`, content: arSrt.content });
-    if (primarySrt.cueCount > 0) bundleFiles.push({ fileName: `Subtitles_Primary_Translation.srt`, content: primarySrt.content });
-    if (bilingualSrt.cueCount > 0) bundleFiles.push({ fileName: `Subtitles_Bilingual.srt`, content: bilingualSrt.content });
-
-    const api = window.electronAPI;
-    if (api?.exportSeoBundle) {
-      const res = await api.exportSeoBundle(folderName, bundleFiles);
+    try {
+      const store = useStudioStore.getState();
+      const { exportUnifiedPublishBundle } = await import('../../utils/export-publish-bundle');
+      const res = await exportUnifiedPublishBundle({
+        activeSlot: store.activeThumbnailVariantSlot,
+        activeConfig: store.thumbnailConfig,
+        variants: store.thumbnailVariants,
+        videoConfig: config,
+        reciterInfo,
+        customTimestamp,
+        ayahs,
+        resolution: store.thumbnailExportResolution || '1080p',
+        seoTitle: activeTitle,
+        seoAltTitles,
+        seoCustomDescription,
+        seoCustomTags,
+        seoChapterLabelOverrides,
+        seoOptions,
+        channelSeoProfile,
+      });
       if (res) {
         setBundleBanner({
-          message: `Exported ${res.filesWritten.length} files to bundle`,
+          message: `Exported ${res.filesWritten.length} files (${res.variantCount} thumbnail variant${res.variantCount === 1 ? '' : 's'} + SEO + SRT)`,
           folderPath: res.folderPath,
         });
         setTimeout(() => setBundleBanner(null), 6000);
       }
-      return;
+    } catch (err: any) {
+      console.error('Failed to export unified publish bundle:', err);
+      setBundleBanner({
+        message: `Bundle export failed: ${err?.message || 'Unknown error'}`,
+      });
+      setTimeout(() => setBundleBanner(null), 6000);
     }
-
-    // Browser fallback: download combined kit + active subtitle file
-    handleDownloadTxt();
   };
 
   // Interactive Tags helpers

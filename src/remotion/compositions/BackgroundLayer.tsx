@@ -66,8 +66,8 @@ const ClipItem: React.FC<ClipItemProps> = ({
   let opacity = 1;
   let transform = '';
   const clampedBlur = Math.max(0, Math.min(14, blurPx || 0));
-  const blurEdgeScale = clampedBlur > 0.2 ? 1 + clampedBlur * 0.008 : 1.0;
-  let filter = baseCssFilter + (clampedBlur > 0.2 ? ` blur(${clampedBlur.toFixed(1)}px)` : '');
+  const blurEdgeScale = clampedBlur > 0.2 ? 1 + clampedBlur * 0.005 : 1.0;
+  let filter = baseCssFilter;
 
   // Ken Burns subtle zoom for images
   const shouldKenBurns = clip.kenBurns !== undefined ? clip.kenBurns : globalKenBurns;
@@ -81,35 +81,42 @@ const ClipItem: React.FC<ClipItemProps> = ({
     case 'zoom-fade': {
       opacity = inProgress;
       const zoomScale = interpolate(inProgress, [0, 1], [1.12, 1.0]);
+      if (clampedBlur > 0.2) filter += ` blur(${clampedBlur.toFixed(1)}px)`;
       transform = `scale(${zoomScale * kbScale})`;
       break;
     }
     case 'blur-fade': {
       opacity = inProgress;
       const blurAmount = interpolate(inProgress, [0, 1], [14, 0]);
-      filter += ` blur(${blurAmount}px)`;
+      // Combine with base blur using max() instead of stacking two blur() filters
+      const effectiveBlur = Math.max(clampedBlur, blurAmount);
+      if (effectiveBlur > 0.2) filter += ` blur(${effectiveBlur.toFixed(1)}px)`;
       transform = `scale(${kbScale})`;
       break;
     }
     case 'slide-left': {
       opacity = inProgress;
       const translateX = interpolate(inProgress, [0, 1], [60, 0]);
+      if (clampedBlur > 0.2) filter += ` blur(${clampedBlur.toFixed(1)}px)`;
       transform = `translateX(${translateX}px) scale(${kbScale})`;
       break;
     }
     case 'dip-black': {
       opacity = inProgress < 0.4 ? 0 : interpolate(inProgress, [0.4, 1], [0, 1]);
+      if (clampedBlur > 0.2) filter += ` blur(${clampedBlur.toFixed(1)}px)`;
       transform = `scale(${kbScale})`;
       break;
     }
     case 'crossfade': {
       opacity = inProgress;
+      if (clampedBlur > 0.2) filter += ` blur(${clampedBlur.toFixed(1)}px)`;
       transform = `scale(${kbScale})`;
       break;
     }
     case 'cut':
     default: {
       opacity = 1;
+      if (clampedBlur > 0.2) filter += ` blur(${clampedBlur.toFixed(1)}px)`;
       transform = `scale(${kbScale})`;
       break;
     }
@@ -213,7 +220,7 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
   const clampedGrain = Math.max(0, Math.min(10, backgroundFilmGrain || 0));
   const recitationCssFilter =
     gradePreset.cssFilter + (clampedBlur > 0.2 ? ` blur(${clampedBlur.toFixed(1)}px)` : '');
-  const recitationBlurScale = clampedBlur > 0.2 ? 1 + clampedBlur * 0.008 : 1.0;
+  const recitationBlurScale = clampedBlur > 0.2 ? 1 + clampedBlur * 0.005 : 1.0;
   const activeClips = clips && clips.length > 0 ? clips : null;
 
   // Calculate mathematically robust proportional frame distribution for multi-media clips

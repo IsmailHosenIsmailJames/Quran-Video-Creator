@@ -26,6 +26,7 @@ import {
   getTranslationBookName,
   getBengaliSurahTitle,
   getBengaliReciterName,
+  getAyahLabelLocalized,
 } from '../../../shared/surah-localization';
 import { extractSalatMetadata } from '../../../shared/youtube-seo-generator';
 import { getColorGradePreset } from '../../../shared/visual-effects-utils';
@@ -39,11 +40,56 @@ export interface RenderThumbnailOptions {
   customTimestamp?: any;
   ayahs?: AyahSequenceData[];
   exportResolution?: ThumbnailExportResolution;
+  /** Optional cancellation token so newer renders prevent stale writes onto a shared canvas */
+  cancelToken?: { cancelled: boolean };
+  /** Optional collector for non-fatal asset/font fallback warnings */
+  warningsOut?: string[];
+  /** Hint for export mode (allows longer font loading wait) */
+  isExport?: boolean;
 }
 
+export function getThumbnailExportDimensions(
+  aspectRatio: ThumbnailConfig['aspectRatio'],
+  resolution: ThumbnailExportResolution = '720p'
+): { width: number; height: number; logicalW: number; logicalH: number; resMult: number } {
+  if (aspectRatio === '9:16') {
+    const logicalW = 1080;
+    const logicalH = 1920;
+    const width = resolution === '4k' ? 2160 : resolution === '1080p' ? 1080 : 720;
+    const height = resolution === '4k' ? 3840 : resolution === '1080p' ? 1920 : 1280;
+    return { width, height, logicalW, logicalH, resMult: width / logicalW };
+  }
+  if (aspectRatio === '1:1') {
+    const logicalW = 1080;
+    const logicalH = 1080;
+    const width = resolution === '4k' ? 2160 : resolution === '1080p' ? 1080 : 720;
+    return { width, height: width, logicalW, logicalH, resMult: width / logicalW };
+  }
+  const logicalW = 1280;
+  const logicalH = 720;
+  const width = resolution === '4k' ? 3840 : resolution === '1080p' ? 1920 : 1280;
+  const height = resolution === '4k' ? 2160 : resolution === '1080p' ? 1080 : 720;
+  return { width, height, logicalW, logicalH, resMult: width / logicalW };
+}
+
+const MAX_IMAGE_CACHE_ENTRIES = 40;
 const imageCache = new Map<string, HTMLImageElement>();
+const inFlightImageLoads = new Map<string, Promise<HTMLImageElement>>();
 let cachedGrainPattern: HTMLCanvasElement | null = null;
 let cachedLatticeTile: HTMLCanvasElement | null = null;
+let bgSceneCache: { key: string; canvas: HTMLCanvasElement } | null = null;
+
+function hashCacheKey(str: string): string {
+  if (str.length <= 220) return str;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0;
+  }
+  return `hash:${str.length}:${h1.toString(16)}:${h2.toString(16)}`;
+}
 
 // =============================================================================
 // 1. ASSET & FONT RESOLUTION
@@ -63,50 +109,130 @@ function resolveAssetUrl(url: string): string {
   return url;
 }
 
-function loadCachedImage(url: string): Promise<HTMLImageElement> {
-  const resolved = resolveAssetUrl(url);
-  if (imageCache.has(resolved)) {
-    const existing = imageCache.get(resolved)!;
-    if (existing.complete && existing.naturalWidth > 0) {
-      return Promise.resolve(existing);
-    }
-  }
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      imageCache.set(resolved, img);
-      resolve(img);
-    };
-    img.onerror = (err) => reject(err);
-    img.src = resolved;
-  });
+function getCachedImageEntry(key: string): HTMLImageElement | undefined {
+  const existing = imageCache.get(key);
+  if (!existing) return undefined;
+  // Refresh LRU order
+  imageCache.delete(key);
+  imageCache.set(key, existing);
+  return existing;
 }
 
-async function ensureThumbnailFontsLoaded(config: ThumbnailConfig): Promise<void> {
+function setCachedImageEntry(key: string, img: HTMLImageElement): void {
+  if (imageCache.has(key)) imageCache.delete(key);
+  imageCache.set(key, img);
+  while (imageCache.size > MAX_IMAGE_CACHE_ENTRIES) {
+    const oldest = imageCache.keys().next().value;
+    if (!oldest) break;
+    imageCache.delete(oldest);
+  }
+}
+
+function loadCachedImage(url: string, timeoutMs: number = 10000): Promise<HTMLImageElement> {
+  const resolved = resolveAssetUrl(url);
+  const key = hashCacheKey(resolved);
+  const existing = getCachedImageEntry(key);
+  if (existing && existing.complete && existing.naturalWidth > 0) {
+    return Promise.resolve(existing);
+  }
+  const inFlight = inFlightImageLoads.get(key);
+  if (inFlight) return inFlight;
+
+  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      inFlightImageLoads.delete(key);
+      img.onload = null;
+      img.onerror = null;
+      reject(new Error(`Timed out loading image: ${url.slice(0, 80)}`));
+    }, timeoutMs);
+
+    // Only request CORS for HTTP(S) URLs so packaged file:// local assets never hit Chromium file CORS taint/failures
+    if (/^https?:\/\//i.test(resolved)) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      inFlightImageLoads.delete(key);
+      setCachedImageEntry(key, img);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      inFlightImageLoads.delete(key);
+      reject(err instanceof Error ? err : new Error(`Failed to load image: ${url.slice(0, 80)}`));
+    };
+    img.src = resolved;
+  });
+
+  inFlightImageLoads.set(key, promise);
+  return promise;
+}
+
+async function ensureThumbnailFontsLoaded(
+  config: ThumbnailConfig,
+  isExport: boolean = false,
+  warningsOut?: string[]
+): Promise<void> {
   if (typeof document === 'undefined' || !('fonts' in document)) return;
   try {
-    const fontFamilies = [
+    const specs = new Set<string>([
       "100px 'surah-name-v1'",
       `700 48px '${config.titleFontFamily || 'Hind Siliguri'}'`,
+      `400 44px '${config.arabicFontFamily || 'Amiri'}'`,
       `700 44px '${config.arabicFontFamily || 'Amiri'}'`,
-      "800 48px 'Hind Siliguri'",
+      "700 48px 'Hind Siliguri'",
+      "700 48px 'Noto Sans Bengali'",
       "700 48px 'Tiro Bangla'",
+      "400 44px 'Lateef'",
+      "400 44px 'KFGQPC Uthmanic Script HAFS'",
+      "400 44px 'Al Qalam Quran Majeed Web'",
+      "400 44px 'AlQuran IndoPak by QuranWBW'",
       "700 48px 'Cinzel'",
       "700 48px 'Oswald'",
       "700 48px 'Barlow Condensed'",
       "700 48px 'Playfair Display'",
       "700 24px 'Inter'",
-    ];
+    ]);
+    if (config.ayahQuoteFontFamily) {
+      specs.add(`400 32px '${config.ayahQuoteFontFamily}'`);
+      specs.add(`700 32px '${config.ayahQuoteFontFamily}'`);
+    }
+    for (const layer of config.customLayers || []) {
+      if (layer.kind === 'text' && layer.fontFamily) {
+        specs.add(`${layer.fontWeight || 700} 36px '${layer.fontFamily}'`);
+      }
+    }
+
+    const specList = Array.from(specs);
+    const timeoutMs = isExport ? 3200 : 1200;
+    let timedOut = false;
     await Promise.race([
       Promise.allSettled([
         document.fonts.ready,
-        ...fontFamilies.map((spec) => document.fonts.load(spec)),
+        ...specList.map((spec) => document.fonts.load(spec)),
       ]),
-      new Promise((r) => setTimeout(r, 900)),
+      new Promise<void>((r) =>
+        setTimeout(() => {
+          timedOut = true;
+          r();
+        }, timeoutMs)
+      ),
     ]);
+    if (timedOut && warningsOut) {
+      warningsOut.push('Some fonts were still loading; preview will refresh automatically when ready.');
+    }
   } catch {
-    // Non-fatal in headless / restricted contexts
+    if (warningsOut) {
+      warningsOut.push('Font preloading skipped due to restricted context.');
+    }
   }
 }
 
@@ -179,10 +305,56 @@ function resolveTintHex(tintColor?: string, themeColor: string = '#F59E0B'): str
   }
 }
 
-function applyLetterSpacing(ctx: CanvasRenderingContext2D, spacingPx: number) {
+function containsComplexScript(text: string): boolean {
+  // Arabic, Hebrew, Syriac, Indic (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam)
+  return /[\u0590-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u0D7F]/.test(text || '');
+}
+
+function isRtlScriptText(text: string): boolean {
+  return /[\u0590-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(text || '');
+}
+
+function applyLetterSpacing(ctx: CanvasRenderingContext2D, spacingPx: number, textSample?: string) {
   if (typeof (ctx as any).letterSpacing === 'string') {
-    (ctx as any).letterSpacing = `${spacingPx}px`;
+    const safeSpacing =
+      spacingPx > 0 && textSample && containsComplexScript(textSample) ? 0 : spacingPx;
+    (ctx as any).letterSpacing = `${safeSpacing}px`;
   }
+}
+
+function parseColorRgbSafe(input: string): { r: number; g: number; b: number } {
+  const clean = (input || '#F59E0B').trim();
+  if (clean.startsWith('#')) {
+    if (clean.length === 7 || clean.length === 9) {
+      return {
+        r: parseInt(clean.slice(1, 3), 16) || 0,
+        g: parseInt(clean.slice(3, 5), 16) || 0,
+        b: parseInt(clean.slice(5, 7), 16) || 0,
+      };
+    }
+    if (clean.length === 4) {
+      return {
+        r: parseInt(clean[1] + clean[1], 16) || 0,
+        g: parseInt(clean[2] + clean[2], 16) || 0,
+        b: parseInt(clean[3] + clean[3], 16) || 0,
+      };
+    }
+  }
+  const m = clean.match(/[\d.]+/g);
+  if (m && m.length >= 3) {
+    return {
+      r: Math.min(255, Math.max(0, Math.round(Number(m[0]) || 0))),
+      g: Math.min(255, Math.max(0, Math.round(Number(m[1]) || 0))),
+      b: Math.min(255, Math.max(0, Math.round(Number(m[2]) || 0))),
+    };
+  }
+  return { r: 245, g: 158, b: 11 };
+}
+
+function colorWithAlpha(input: string, alpha: number): string {
+  const { r, g, b } = parseColorRgbSafe(input);
+  const a = Math.max(0, Math.min(1, alpha));
+  return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
 }
 
 /**
@@ -201,6 +373,14 @@ function drawHeroTextLine(
 ) {
   const baseStyle = textStyle || resolveLegacyFinishToTextStyle(finish, customColor);
   const isCalligraphyFont = ctx.font.includes('surah-name-v1');
+  const prevDir = ctx.direction;
+  const prevSpacing = typeof (ctx as any).letterSpacing === 'string' ? (ctx as any).letterSpacing : '';
+  if (isRtlScriptText(text)) {
+    ctx.direction = 'rtl';
+  }
+  if (containsComplexScript(text) && typeof (ctx as any).letterSpacing === 'string' && parseFloat(prevSpacing) > 0) {
+    (ctx as any).letterSpacing = '0px';
+  }
   const effectiveStyle = isCalligraphyFont
     ? {
         ...baseStyle,
@@ -208,6 +388,10 @@ function drawHeroTextLine(
       }
     : baseStyle;
   renderPbrTextLine(ctx, text, x, centerY, fontSize, effectiveStyle, glowColor);
+  if (prevDir !== ctx.direction) ctx.direction = prevDir;
+  if (typeof (ctx as any).letterSpacing === 'string' && prevSpacing) {
+    (ctx as any).letterSpacing = prevSpacing;
+  }
 }
 
 function drawVectorMicIcon(
@@ -305,26 +489,28 @@ function layoutAutoFitText(
   maxLines: number = 2,
   minFontSize: number = 18
 ): { lines: string[]; fontSize: number; lineHeight: number; width: number; height: number } {
-  const words = (text || '').trim().split(/\s+/).filter(Boolean);
+  const raw = (text || '').trim();
+  const words = raw.split(/\s+/).filter(Boolean);
+  const hasArabic = isRtlScriptText(raw);
+  const hasComplex = containsComplexScript(raw);
+  const lineHeightRatio = hasArabic ? 1.54 : hasComplex ? 1.38 : 1.2;
+
   if (words.length === 0) {
-    return { lines: [''], fontSize: baseFontSize, lineHeight: baseFontSize * 1.18, width: 0, height: baseFontSize };
+    return {
+      lines: [''],
+      fontSize: baseFontSize,
+      lineHeight: Math.round(baseFontSize * lineHeightRatio),
+      width: 0,
+      height: baseFontSize,
+    };
   }
 
-  let fontSize = baseFontSize;
-  let lines: string[] = [];
+  const prevSpacing = typeof (ctx as any).letterSpacing === 'string' ? (ctx as any).letterSpacing : '';
+  if (hasComplex && typeof (ctx as any).letterSpacing === 'string' && parseFloat(prevSpacing) > 0) {
+    (ctx as any).letterSpacing = '0px';
+  }
 
-  while (fontSize >= minFontSize) {
-    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
-    const fullWidth = ctx.measureText(words.join(' ')).width;
-    if (fullWidth <= maxWidth) {
-      lines = [words.join(' ')];
-      break;
-    }
-    if (maxLines <= 1) {
-      fontSize -= 2;
-      continue;
-    }
-
+  const wrapGreedy = (): { lines: string[]; overflowWord: boolean } => {
     const wrapped: string[] = [];
     let current = words[0];
     let overflowWord = ctx.measureText(current).width > maxWidth;
@@ -342,7 +528,25 @@ function layoutAutoFitText(
       }
     }
     wrapped.push(current);
+    return { lines: wrapped, overflowWord };
+  };
 
+  let fontSize = baseFontSize;
+  let lines: string[] = [];
+
+  while (fontSize >= minFontSize) {
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+    const fullWidth = ctx.measureText(words.join(' ')).width;
+    if (fullWidth <= maxWidth) {
+      lines = [words.join(' ')];
+      break;
+    }
+    if (maxLines <= 1) {
+      fontSize -= 2;
+      continue;
+    }
+
+    const { lines: wrapped, overflowWord } = wrapGreedy();
     if (wrapped.length <= maxLines && !overflowWord) {
       lines = wrapped;
       break;
@@ -353,13 +557,27 @@ function layoutAutoFitText(
   if (lines.length === 0) {
     fontSize = Math.max(minFontSize, fontSize);
     ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
-    lines = [words.join(' ')];
+    const { lines: wrapped } = wrapGreedy();
+    lines = wrapped.slice(0, Math.max(1, maxLines));
+    // Clamp final line with ellipsis so text never overflows silently off-canvas
+    const lastIdx = lines.length - 1;
+    let last = lines[lastIdx] || '';
+    if (wrapped.length > lines.length || ctx.measureText(last).width > maxWidth) {
+      while (last.length > 1 && ctx.measureText(`${last}…`).width > maxWidth) {
+        last = last.slice(0, -1).trimEnd();
+      }
+      lines[lastIdx] = `${last}…`;
+    }
   }
 
-  const lineHeight = Math.round(fontSize * 1.2);
+  const lineHeight = Math.round(fontSize * lineHeightRatio);
   let maxMeasuredW = 0;
   for (const l of lines) {
     maxMeasuredW = Math.max(maxMeasuredW, ctx.measureText(l).width);
+  }
+
+  if (typeof (ctx as any).letterSpacing === 'string' && prevSpacing) {
+    (ctx as any).letterSpacing = prevSpacing;
   }
 
   return {
@@ -498,8 +716,8 @@ function drawBokehLayer(
     const col = colors[Math.floor(rng() * colors.length)];
     const alpha = 0.03 + rng() * 0.11;
     const bGrad = ctx.createRadialGradient(bx, by, br * 0.15, bx, by, br);
-    bGrad.addColorStop(0, `${col}${Math.round(alpha * 255).toString(16).padStart(2, '0')}`);
-    bGrad.addColorStop(0.75, `${col}${Math.round(alpha * 0.45 * 255).toString(16).padStart(2, '0')}`);
+    bGrad.addColorStop(0, colorWithAlpha(col, alpha));
+    bGrad.addColorStop(0.75, colorWithAlpha(col, alpha * 0.45));
     bGrad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = bGrad;
     ctx.beginPath();
@@ -529,11 +747,14 @@ function renderProceduralScene(
       : w * 0.5;
   const focalY = isPortraitLayout ? h * 0.34 : h * 0.44;
 
-  // Base gradient
-  const angleRad = ((config.bgGradientAngle || 135) * Math.PI) / 180;
-  const x2 = Math.cos(angleRad) * w;
-  const y2 = Math.sin(angleRad) * h;
-  const baseGrad = ctx.createLinearGradient(0, 0, x2, y2);
+  // Base gradient centered across the canvas so 135°–165° angles never shoot off-canvas
+  const angleRad = ((config.bgGradientAngle ?? 135) * Math.PI) / 180;
+  const cxGrad = w * 0.5;
+  const cyGrad = h * 0.5;
+  const halfLen = (Math.abs(Math.cos(angleRad)) * w + Math.abs(Math.sin(angleRad)) * h) * 0.5;
+  const dxGrad = Math.cos(angleRad) * halfLen;
+  const dyGrad = Math.sin(angleRad) * halfLen;
+  const baseGrad = ctx.createLinearGradient(cxGrad - dxGrad, cyGrad - dyGrad, cxGrad + dxGrad, cyGrad + dyGrad);
   baseGrad.addColorStop(0, config.bgGradientFrom || '#0b0907');
   baseGrad.addColorStop(1, config.bgGradientTo || '#1c150c');
   ctx.fillStyle = baseGrad;
@@ -695,10 +916,8 @@ function renderProceduralScene(
     ];
     for (const orb of orbs) {
       const g = ctx.createRadialGradient(orb.x, orb.y, 10, orb.x, orb.y, orb.r);
-      const alphaHex = Math.round(orb.a * 255).toString(16).padStart(2, '0');
-      const midHex = Math.round(orb.a * 0.4 * 255).toString(16).padStart(2, '0');
-      g.addColorStop(0, `${orb.c}${alphaHex}`);
-      g.addColorStop(0.5, `${orb.c}${midHex}`);
+      g.addColorStop(0, colorWithAlpha(orb.c, orb.a));
+      g.addColorStop(0.5, colorWithAlpha(orb.c, orb.a * 0.4));
       g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w, h);
@@ -959,6 +1178,28 @@ function drawArchClipPath(ctx: CanvasRenderingContext2D, x: number, y: number, w
   ctx.closePath();
 }
 
+function resolveThumbnailPortraitUrl(
+  config: ThumbnailConfig,
+  reciterInfo: ReciterInfo | undefined
+): string | undefined {
+  if (config.reciterPortraitSource === 'custom' && config.reciterPortraitCustomUrl) {
+    return config.reciterPortraitCustomUrl;
+  }
+  if (config.reciterPortraitSource === 'local_img' && config.reciterPortraitCustomUrl) {
+    return config.reciterPortraitCustomUrl;
+  }
+  if (config.reciterPortraitSource === 'captured-frame' && config.bgCapturedDataUrl) {
+    return config.bgCapturedDataUrl;
+  }
+  if (reciterInfo?.local_img) {
+    return reciterInfo.local_img;
+  }
+  if (reciterInfo?.img) {
+    return reciterInfo.img;
+  }
+  return undefined;
+}
+
 async function renderReciterPortraitLayer(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -966,26 +1207,19 @@ async function renderReciterPortraitLayer(
   config: ThumbnailConfig,
   reciterInfo: ReciterInfo | undefined,
   themeColor: string,
-  boundsOut: CanvasLayerBounds[]
+  boundsOut: CanvasLayerBounds[],
+  warningsOut?: string[]
 ) {
-  if (config.showReciterPortrait === false) return;
+  if (config.showReciterPortrait === false || config.layerTransforms?.['reciter-portrait']?.hidden) return;
 
-  let portraitUrl: string | undefined;
-  if (config.reciterPortraitSource === 'custom' && config.reciterPortraitCustomUrl) {
-    portraitUrl = config.reciterPortraitCustomUrl;
-  } else if (config.reciterPortraitSource === 'captured-frame' && config.bgCapturedDataUrl) {
-    portraitUrl = config.bgCapturedDataUrl;
-  } else if (reciterInfo?.local_img) {
-    portraitUrl = reciterInfo.local_img;
-  } else if (reciterInfo?.img) {
-    portraitUrl = reciterInfo.img;
-  }
+  const portraitUrl = resolveThumbnailPortraitUrl(config, reciterInfo);
   if (!portraitUrl) return;
 
   let pImg: HTMLImageElement;
   try {
     pImg = await loadCachedImage(portraitUrl);
   } catch {
+    warningsOut?.push('Could not load reciter portrait image.');
     return;
   }
   if (!pImg.naturalWidth || !pImg.naturalHeight) return;
@@ -1021,11 +1255,14 @@ async function renderReciterPortraitLayer(
       ctx.restore();
     }
 
+    const matrix = ctx.getTransform();
+    const resScale = Math.max(1, Math.min(3, Math.hypot(matrix.a, matrix.b)));
     const offCanvas = document.createElement('canvas');
-    offCanvas.width = Math.max(1, boxW);
-    offCanvas.height = Math.max(1, boxH);
+    offCanvas.width = Math.max(1, Math.round(boxW * resScale));
+    offCanvas.height = Math.max(1, Math.round(boxH * resScale));
     const offCtx = offCanvas.getContext('2d');
     if (!offCtx) return;
+    offCtx.setTransform(resScale, 0, 0, resScale, 0, 0);
 
     // Apply user scale + offset cleanly inside the full-bleed stage
     const drawW = boxW * Math.max(1.0, scaleMod * 0.96);
@@ -1100,7 +1337,7 @@ async function renderReciterPortraitLayer(
     }
     offCtx.restore();
 
-    ctx.drawImage(offCanvas, boxX, boxY);
+    ctx.drawImage(offCanvas, boxX, boxY, boxW, boxH);
 
     boundsOut.push({
       id: 'reciter-portrait',
@@ -1244,8 +1481,8 @@ function drawEyebrowBadge(
   badgeId?: string,
   config?: ThumbnailConfig
 ): { x: number; y: number; width: number; height: number } {
-  // Clean leading emojis so vector crescent/dot renders crisply instead
-  const cleanText = text.replace(/^[\s●🌙🕌⭐🤲📿🎙️🎧💎]+/, '').trim() || text.trim();
+  // Clean leading emojis using Unicode flag so surrogate pairs & variation selectors never tear
+  const cleanText = text.replace(/^[\s●🌙🕌⭐🤲📿🎙🎧💎\uFE0F]+/u, '').trim() || text.trim();
   ctx.save();
   ctx.font = `700 ${fontSize}px ${fontFamily}`;
   const textW = ctx.measureText(cleanText).width;
@@ -1492,7 +1729,8 @@ function measureAndDrawColumnAyahQuote(
         { kind: 'rect', x: bx, y, width: boxW, height: boxH, radius: Math.min(18, config.glassCornerRadius ?? 14) },
         resolveGlassOptions(config, themeColor, {
           style: quoteStyle === 'mushaf-ribbon' ? 'deep-glass' : config.glassStyle,
-          accentStripe: align === 'left',
+          accentStripe: align === 'left' || isRtlScriptText(arLayout.lines[0] || ''),
+          accentStripeSide: isRtlScriptText(arLayout.lines[0] || '') ? 'right' : 'left',
           dropShadow: true,
         })
       );
@@ -1554,15 +1792,18 @@ async function drawOrnamentSvg(
     const drawW = baseW;
     const drawH = (img.naturalHeight / img.naturalWidth) * drawW;
 
+    const matrix = ctx.getTransform();
+    const resScale = Math.max(1, Math.min(3, Math.hypot(matrix.a, matrix.b)));
     const off = document.createElement('canvas');
-    off.width = Math.max(1, Math.round(drawW));
-    off.height = Math.max(1, Math.round(drawH));
+    off.width = Math.max(1, Math.round(drawW * resScale));
+    off.height = Math.max(1, Math.round(drawH * resScale));
     const octx = off.getContext('2d');
     if (octx) {
-      octx.drawImage(img, 0, 0, off.width, off.height);
+      octx.setTransform(resScale, 0, 0, resScale, 0, 0);
+      octx.drawImage(img, 0, 0, drawW, drawH);
       octx.globalCompositeOperation = 'source-in';
       octx.fillStyle = tintColor;
-      octx.fillRect(0, 0, off.width, off.height);
+      octx.fillRect(0, 0, drawW, drawH);
     }
 
     ctx.save();
@@ -1615,24 +1856,17 @@ function drawCornerCalligraphyWatermarks(
 
 async function resolveAndLoadPortraitImage(
   config: ThumbnailConfig,
-  reciterInfo: ReciterInfo | undefined
+  reciterInfo: ReciterInfo | undefined,
+  warningsOut?: string[]
 ): Promise<HTMLImageElement | null> {
-  let portraitUrl: string | undefined;
-  if (config.reciterPortraitSource === 'custom' && config.reciterPortraitCustomUrl) {
-    portraitUrl = config.reciterPortraitCustomUrl;
-  } else if (config.reciterPortraitSource === 'captured-frame' && config.bgCapturedDataUrl) {
-    portraitUrl = config.bgCapturedDataUrl;
-  } else if (reciterInfo?.local_img) {
-    portraitUrl = reciterInfo.local_img;
-  } else if (reciterInfo?.img) {
-    portraitUrl = reciterInfo.img;
-  }
+  const portraitUrl = resolveThumbnailPortraitUrl(config, reciterInfo);
   if (!portraitUrl) return null;
   try {
     const img = await loadCachedImage(portraitUrl);
     if (!img.naturalWidth || !img.naturalHeight) return null;
     return img;
   } catch {
+    warningsOut?.push('Could not load reciter portrait image.');
     return null;
   }
 }
@@ -1727,26 +1961,47 @@ export async function renderThumbnailToCanvas(
   options: RenderThumbnailOptions
 ): Promise<CanvasLayerBounds[]> {
   const {
-    config,
+    config: rawConfig,
     videoConfig,
     reciterInfo,
     customTimestamp,
     ayahs = [],
     exportResolution = '720p',
+    cancelToken,
+    warningsOut,
+    isExport = false,
   } = options;
 
-  await ensureThumbnailFontsLoaded(config);
+  // Normalize universal layerTransforms[id].hidden flags across all 10 layout modes
+  const ltMap = rawConfig.layerTransforms || {};
+  const config: ThumbnailConfig = {
+    ...rawConfig,
+    showSurahCalligraphy: ltMap['calligraphy']?.hidden ? false : rawConfig.showSurahCalligraphy,
+    showReciterPortrait: ltMap['reciter-portrait']?.hidden ? false : rawConfig.showReciterPortrait,
+    showHookTitle: ltMap['hook-card']?.hidden ? false : rawConfig.showHookTitle,
+    showAyahQuote: ltMap['ayah-quote']?.hidden ? false : rawConfig.showAyahQuote,
+    showChannelLogo: ltMap['channel-logo']?.hidden ? false : rawConfig.showChannelLogo,
+    activeBadge: ltMap['badge']?.hidden ? 'none' : rawConfig.activeBadge,
+    badgeCustomText: ltMap['badge']?.hidden ? '' : rawConfig.badgeCustomText,
+  };
+
+  await ensureThumbnailFontsLoaded(config, isExport, warningsOut);
+  if (cancelToken?.cancelled) return [];
 
   const boundsOut: CanvasLayerBounds[] = [];
-  const resMult = exportResolution === '4k' ? 3 : exportResolution === '1080p' ? 1.5 : 1;
-  const logicalW = config.aspectRatio === '9:16' ? 1080 : config.aspectRatio === '1:1' ? 1080 : 1280;
-  const logicalH = config.aspectRatio === '9:16' ? 1920 : config.aspectRatio === '1:1' ? 1080 : 720;
+  const dims = getThumbnailExportDimensions(config.aspectRatio, exportResolution);
+  const resMult = dims.resMult;
+  const logicalW = dims.logicalW;
+  const logicalH = dims.logicalH;
 
-  canvas.width = Math.round(logicalW * resMult);
-  canvas.height = Math.round(logicalH * resMult);
+  canvas.width = dims.width;
+  canvas.height = dims.height;
 
   const ctx = canvas.getContext('2d');
-  if (!ctx) return boundsOut;
+  if (!ctx) {
+    warningsOut?.push('Could not initialize 2D canvas context.');
+    return boundsOut;
+  }
 
   ctx.setTransform(resMult, 0, 0, resMult, 0, 0);
   const w = logicalW;
@@ -1783,10 +2038,15 @@ export async function renderThumbnailToCanvas(
       : explicitStyle || '';
   const engAutoStyle =
     config.showReciterStyle === false ? '' : explicitStyle || reciterInfo?.style || '';
+  const langModeForRange = config.titleLanguageMode || 'bengali';
   const ayahRangeText =
     config.ayahRangeBadgeText ||
     (isSalat && salatMeta
       ? salatMeta.rakahsTextEn
+      : langModeForRange === 'bengali'
+      ? `${getAyahLabelLocalized(videoConfig.fromAyah, 'bn')} - ${getAyahLabelLocalized(videoConfig.toAyah, 'bn')}`
+      : langModeForRange === 'arabic'
+      ? `${getAyahLabelLocalized(videoConfig.fromAyah, 'ar')} - ${getAyahLabelLocalized(videoConfig.toAyah, 'ar')}`
       : `Ayah ${videoConfig.fromAyah} - ${videoConfig.toAyah}`);
 
   const surahEnglishTitle =
@@ -1836,95 +2096,185 @@ export async function renderThumbnailToCanvas(
   const bgCon = config.bgContrast ?? 1.0;
   const bgSat = config.bgSaturation ?? 1.0;
 
-  if (imageSrc) {
-    try {
-      const img = await loadCachedImage(imageSrc);
-      const filterParts: string[] = [];
-      if (config.bgBlur > 0) filterParts.push(`blur(${config.bgBlur}px)`);
-      if (config.bgColorGrade && config.bgColorGrade !== 'natural') filterParts.push(gradeDef.cssFilter);
-      if (Math.abs(bgExp - 1) > 0.01) filterParts.push(`brightness(${bgExp})`);
-      if (Math.abs(bgCon - 1) > 0.01) filterParts.push(`contrast(${bgCon})`);
-      if (Math.abs(bgSat - 1) > 0.01) filterParts.push(`saturate(${bgSat})`);
+  const filterParts: string[] = [];
+  if ((config.bgBlur ?? 0) > 0) filterParts.push(`blur(${config.bgBlur}px)`);
+  if (config.bgColorGrade && config.bgColorGrade !== 'natural') filterParts.push(gradeDef.cssFilter);
+  if (Math.abs(bgExp - 1) > 0.01) filterParts.push(`brightness(${bgExp})`);
+  if (Math.abs(bgCon - 1) > 0.01) filterParts.push(`contrast(${bgCon})`);
+  if (Math.abs(bgSat - 1) > 0.01) filterParts.push(`saturate(${bgSat})`);
+  const bgFilterCss = filterParts.length > 0 ? filterParts.join(' ') : '';
 
-      ctx.save();
-      if (filterParts.length > 0) ctx.filter = filterParts.join(' ');
-      const crop = computeFaceSafeCoverCrop(img.naturalWidth, img.naturalHeight, w, h);
-      const pad = config.bgBlur > 0 ? config.bgBlur * 2 : 0;
-      ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, -pad, -pad, w + pad * 2, h + pad * 2);
-      ctx.restore();
-    } catch {
-      renderProceduralScene(ctx, w, h, sceneStyle, config, themeColor);
-    }
-  } else {
-    renderProceduralScene(ctx, w, h, sceneStyle, config, themeColor);
-  }
-
-  // Color grade glaze
-  if (config.bgColorGrade && config.bgColorGrade !== 'natural' && gradeDef.cssTintRgba) {
-    ctx.save();
-    ctx.fillStyle = gradeDef.cssTintRgba;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
-  }
-
-  // Gentle dimming tint
-  ctx.save();
-  ctx.fillStyle = config.bgOverlayColor || '#050403';
-  ctx.globalAlpha = Math.min(0.88, Math.max(0, config.bgOverlayOpacity ?? 0.24));
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
-
-  // Subtle Islamic lattice watermark
-  if ((config.geometricLatticeOpacity ?? 0) > 0.005) {
-    ctx.save();
-    const tile = getGeometricLatticeTileCanvas();
-    const pattern = ctx.createPattern(tile, 'repeat');
-    if (pattern) {
-      ctx.globalAlpha = Math.min(0.24, config.geometricLatticeOpacity!);
-      ctx.fillStyle = pattern;
-      ctx.fillRect(0, 0, w, h);
-    }
-    ctx.restore();
-  }
-
-  // Film grain
-  if ((config.bgFilmGrain ?? 0) > 0.005) {
-    ctx.save();
-    const grain = getFilmGrainPatternCanvas();
-    const pattern = ctx.createPattern(grain, 'repeat');
-    if (pattern) {
-      ctx.globalAlpha = Math.min(0.30, config.bgFilmGrain!);
-      ctx.fillStyle = pattern;
-      ctx.fillRect(0, 0, w, h);
-    }
-    ctx.restore();
-  }
-
-  // Vignette
-  if (config.bgVignette) {
-    ctx.save();
-    const maxRadius = Math.sqrt(w * w + h * h) / 2;
-    const vigGrad = ctx.createRadialGradient(w / 2, h / 2, maxRadius * 0.42, w / 2, h / 2, maxRadius);
-    vigGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    vigGrad.addColorStop(0.68, 'rgba(0,0,0,0.34)');
-    vigGrad.addColorStop(1.0, 'rgba(0,0,0,0.82)');
-    ctx.fillStyle = vigGrad;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
-  }
-
-  if (config.showSunRays) drawSunRays(ctx, w, h, themeColor);
-  if (config.showGoldenSparks) drawGoldenSparks(ctx, w, h, themeColor);
-  if (config.showCornerCalligraphyWatermark) {
-    drawCornerCalligraphyWatermarks(
-      ctx,
-      w,
-      h,
-      surahLigatureCode,
+  const bgCacheKey = hashCacheKey(
+    JSON.stringify({
+      w: dims.width,
+      h: dims.height,
+      imageSrc: imageSrc ? hashCacheKey(imageSrc) : '',
+      bgType: config.bgType,
+      sceneStyle,
+      bgGradientFrom: config.bgGradientFrom,
+      bgGradientTo: config.bgGradientTo,
+      bgGradientAngle: config.bgGradientAngle,
       themeColor,
-      config.cornerWatermarkOpacity ?? 0.14
-    );
+      bgFilterCss,
+      bgColorGrade: config.bgColorGrade,
+      bgOverlayColor: config.bgOverlayColor,
+      bgOverlayOpacity: config.bgOverlayOpacity,
+      bgBlur: config.bgBlur,
+      geometricLatticeOpacity: config.geometricLatticeOpacity,
+      bgFilmGrain: config.bgFilmGrain,
+      bgVignette: config.bgVignette,
+      showSunRays: config.showSunRays,
+      showGoldenSparks: config.showGoldenSparks,
+      showCornerCalligraphyWatermark: config.showCornerCalligraphyWatermark,
+      cornerWatermarkOpacity: config.cornerWatermarkOpacity,
+      surahLigatureCode,
+    })
+  );
+
+  let usedBgCache = false;
+  if (bgSceneCache && bgSceneCache.key === bgCacheKey) {
+    ctx.drawImage(bgSceneCache.canvas, 0, 0, w, h);
+    usedBgCache = true;
   }
+
+  let bgTargetCanvas: HTMLCanvasElement | null = null;
+  let drawCtx: CanvasRenderingContext2D = ctx;
+  if (!usedBgCache) {
+    bgTargetCanvas = document.createElement('canvas');
+    bgTargetCanvas.width = dims.width;
+    bgTargetCanvas.height = dims.height;
+    const bctx = bgTargetCanvas.getContext('2d');
+    if (bctx) {
+      bctx.setTransform(resMult, 0, 0, resMult, 0, 0);
+      drawCtx = bctx;
+    }
+
+    if (imageSrc) {
+      try {
+        const img = await loadCachedImage(imageSrc);
+        if (cancelToken?.cancelled) return [];
+        drawCtx.save();
+        if (bgFilterCss) drawCtx.filter = bgFilterCss;
+        const crop = computeFaceSafeCoverCrop(img.naturalWidth, img.naturalHeight, w, h);
+        const pad = (config.bgBlur ?? 0) > 0 ? config.bgBlur * 2 : 0;
+        drawCtx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, -pad, -pad, w + pad * 2, h + pad * 2);
+        drawCtx.restore();
+      } catch {
+        warningsOut?.push('Background image could not be loaded; fell back to procedural scene.');
+        if (bgFilterCss) {
+          const procCanvas = document.createElement('canvas');
+          procCanvas.width = dims.width;
+          procCanvas.height = dims.height;
+          const pctx = procCanvas.getContext('2d');
+          if (pctx) {
+            pctx.setTransform(resMult, 0, 0, resMult, 0, 0);
+            renderProceduralScene(pctx, w, h, sceneStyle, config, themeColor);
+            drawCtx.save();
+            drawCtx.filter = bgFilterCss;
+            const pad = (config.bgBlur ?? 0) > 0 ? config.bgBlur * 2 : 0;
+            drawCtx.drawImage(procCanvas, -pad, -pad, w + pad * 2, h + pad * 2);
+            drawCtx.restore();
+          } else {
+            renderProceduralScene(drawCtx, w, h, sceneStyle, config, themeColor);
+          }
+        } else {
+          renderProceduralScene(drawCtx, w, h, sceneStyle, config, themeColor);
+        }
+      }
+    } else if (bgFilterCss) {
+      // Apply Color Grade / Exposure / Contrast / Saturation / Blur to procedural & gradient scenes too!
+      const procCanvas = document.createElement('canvas');
+      procCanvas.width = dims.width;
+      procCanvas.height = dims.height;
+      const pctx = procCanvas.getContext('2d');
+      if (pctx) {
+        pctx.setTransform(resMult, 0, 0, resMult, 0, 0);
+        renderProceduralScene(pctx, w, h, sceneStyle, config, themeColor);
+        drawCtx.save();
+        drawCtx.filter = bgFilterCss;
+        const pad = (config.bgBlur ?? 0) > 0 ? config.bgBlur * 2 : 0;
+        drawCtx.drawImage(procCanvas, -pad, -pad, w + pad * 2, h + pad * 2);
+        drawCtx.restore();
+      } else {
+        renderProceduralScene(drawCtx, w, h, sceneStyle, config, themeColor);
+      }
+    } else {
+      renderProceduralScene(drawCtx, w, h, sceneStyle, config, themeColor);
+    }
+
+    // Color grade glaze
+    if (config.bgColorGrade && config.bgColorGrade !== 'natural' && gradeDef.cssTintRgba) {
+      drawCtx.save();
+      drawCtx.fillStyle = gradeDef.cssTintRgba;
+      drawCtx.fillRect(0, 0, w, h);
+      drawCtx.restore();
+    }
+
+    // Gentle dimming tint
+    drawCtx.save();
+    drawCtx.fillStyle = config.bgOverlayColor || '#050403';
+    drawCtx.globalAlpha = Math.min(0.88, Math.max(0, config.bgOverlayOpacity ?? 0.24));
+    drawCtx.fillRect(0, 0, w, h);
+    drawCtx.restore();
+
+    // Subtle Islamic lattice watermark
+    if ((config.geometricLatticeOpacity ?? 0) > 0.005) {
+      drawCtx.save();
+      const tile = getGeometricLatticeTileCanvas();
+      const pattern = drawCtx.createPattern(tile, 'repeat');
+      if (pattern) {
+        drawCtx.globalAlpha = Math.min(0.24, config.geometricLatticeOpacity!);
+        drawCtx.fillStyle = pattern;
+        drawCtx.fillRect(0, 0, w, h);
+      }
+      drawCtx.restore();
+    }
+
+    // Film grain
+    if ((config.bgFilmGrain ?? 0) > 0.005) {
+      drawCtx.save();
+      const grain = getFilmGrainPatternCanvas();
+      const pattern = drawCtx.createPattern(grain, 'repeat');
+      if (pattern) {
+        drawCtx.globalAlpha = Math.min(0.30, config.bgFilmGrain!);
+        drawCtx.fillStyle = pattern;
+        drawCtx.fillRect(0, 0, w, h);
+      }
+      drawCtx.restore();
+    }
+
+    // Vignette
+    if (config.bgVignette) {
+      drawCtx.save();
+      const maxRadius = Math.sqrt(w * w + h * h) / 2;
+      const vigGrad = drawCtx.createRadialGradient(w / 2, h / 2, maxRadius * 0.42, w / 2, h / 2, maxRadius);
+      vigGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      vigGrad.addColorStop(0.68, 'rgba(0,0,0,0.34)');
+      vigGrad.addColorStop(1.0, 'rgba(0,0,0,0.82)');
+      drawCtx.fillStyle = vigGrad;
+      drawCtx.fillRect(0, 0, w, h);
+      drawCtx.restore();
+    }
+
+    if (config.showSunRays) drawSunRays(drawCtx, w, h, themeColor);
+    if (config.showGoldenSparks) drawGoldenSparks(drawCtx, w, h, themeColor);
+    if (config.showCornerCalligraphyWatermark) {
+      drawCornerCalligraphyWatermarks(
+        drawCtx,
+        w,
+        h,
+        surahLigatureCode,
+        themeColor,
+        config.cornerWatermarkOpacity ?? 0.14
+      );
+    }
+
+    if (bgTargetCanvas && drawCtx !== ctx) {
+      bgSceneCache = { key: bgCacheKey, canvas: bgTargetCanvas };
+      ctx.drawImage(bgTargetCanvas, 0, 0, w, h);
+    }
+  }
+  if (cancelToken?.cancelled) return [];
 
   // Subtle architectural framing (keep Mushaf borders inset & non-intrusive)
   if (config.mushafBorderStyle && config.mushafBorderStyle !== 'none') {
@@ -1975,7 +2325,7 @@ export async function renderThumbnailToCanvas(
       : getBengaliSurahTitle(videoConfig.surahNumber, config.bengaliSurahPrefix ?? 'সূরা: '));
   const isBilingualDualHero = langMode === 'bilingual' && config.bilingualDualHero !== false;
 
-  const resolvedTitle =
+  const rawResolvedTitle =
     langMode === 'bengali' || isBilingualDualHero
       ? resolvedBengaliTitle
       : langMode === 'arabic'
@@ -1985,6 +2335,7 @@ export async function renderThumbnailToCanvas(
       : langMode === 'bilingual'
       ? surahMeta?.nameTransliterated?.toUpperCase() || surahEnglishTitle
       : surahEnglishTitle;
+  const resolvedTitle = ltMap['title-block']?.hidden ? '' : rawResolvedTitle;
 
   const resolvedBnReciter =
     config.bengaliReciterNameText?.trim() ||
@@ -2061,7 +2412,23 @@ export async function renderThumbnailToCanvas(
   // =========================================================================
 
   if (layoutMode === 'reciter-focus') {
-    await renderReciterPortraitLayer(ctx, w, h, config, reciterInfo, themeColor, boundsOut);
+    await renderReciterPortraitLayer(ctx, w, h, config, reciterInfo, themeColor, boundsOut, warningsOut);
+
+    if (config.directionalShadowRamp !== false && !isPortrait) {
+      const rampOpacity = Math.min(0.95, Math.max(0.2, config.directionalShadowOpacity ?? 0.88));
+      const rampW = w * Math.min(0.9, Math.max(0.4, config.directionalShadowWidth ?? 0.62));
+      const isRight = (config.reciterPortraitPosition || 'right') === 'right';
+      ctx.save();
+      const grad = isRight
+        ? ctx.createLinearGradient(0, 0, rampW, 0)
+        : ctx.createLinearGradient(w, 0, w - rampW, 0);
+      grad.addColorStop(0, `rgba(5, 8, 16, ${rampOpacity})`);
+      grad.addColorStop(0.55, `rgba(5, 8, 16, ${(rampOpacity * 0.72).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(5, 8, 16, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(isRight ? 0 : w - rampW, 0, rampW, h);
+      ctx.restore();
+    }
 
     // Protective directional shadow ramp on the text side
     const isRightPortrait = (config.reciterPortraitPosition || 'right') === 'right';
@@ -2390,7 +2757,8 @@ export async function renderThumbnailToCanvas(
         reciterFontSpec,
         reciterTextColor,
         themeColor,
-        config.showMicIcon !== false
+        config.showMicIcon !== false,
+        textMaxW
       );
       cursorY += reciterH;
     }
@@ -2876,7 +3244,8 @@ export async function renderThumbnailToCanvas(
         reciterFontSpec,
         reciterTextColor,
         themeColor,
-        config.showMicIcon !== false
+        config.showMicIcon !== false,
+        w * 0.84
       );
     }
   } else if (layoutMode === 'scenic-hero') {
@@ -3023,7 +3392,7 @@ export async function renderThumbnailToCanvas(
 
     const tTop = cy;
     ctx.save();
-    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 2.5);
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 2.5, resolvedTitle);
     ctx.font = `800 ${titleLayout.fontSize}px ${heroFont}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -3050,7 +3419,7 @@ export async function renderThumbnailToCanvas(
           : `'Inter', 'Oswald', sans-serif`;
       const subSize = Math.round((config.hookTitleFontSize || (isPortrait ? 24 : 26)));
       ctx.save();
-      applyLetterSpacing(ctx, 4.5);
+      applyLetterSpacing(ctx, 4.5, surahEnglishMeaning);
       ctx.font = `600 ${subSize}px ${subFont}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
@@ -3119,7 +3488,8 @@ export async function renderThumbnailToCanvas(
         reciterFontSpec,
         '#FFFFFF',
         themeColor,
-        config.showMicIcon !== false
+        config.showMicIcon !== false,
+        maxW
       );
     }
   } else if (layoutMode === 'glass-hero-card') {
@@ -3241,7 +3611,7 @@ export async function renderThumbnailToCanvas(
 
     const tTop = cy;
     ctx.save();
-    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 1);
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 1, resolvedTitle);
     ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -3527,11 +3897,12 @@ export async function renderThumbnailToCanvas(
         ctx.fillStyle = botFade;
         ctx.fillRect(sideX + 6, mainY + topTileH * 0.62, sideW - 12, topTileH * 0.38);
 
-        ctx.font = '700 13px Inter, sans-serif';
+        ctx.font = `700 18px ${arFont}`;
         ctx.fillStyle = '#F8FAFC';
-        ctx.textAlign = 'left';
+        ctx.textAlign = 'right';
+        ctx.direction = 'rtl';
         ctx.textBaseline = 'bottom';
-        ctx.fillText(surahArabicTitle, sideX + 18, mainY + topTileH - 16, sideW - 36);
+        ctx.fillText(surahArabicTitle, sideX + sideW - 18, mainY + topTileH - 16, sideW - 36);
         ctx.restore();
       } else {
         const mCx = sideX + sideW / 2;
@@ -3693,7 +4064,23 @@ export async function renderThumbnailToCanvas(
     const quoteT = getLayerTransform(config, 'ayah-quote');
 
     const portraitRight = (config.reciterPortraitPosition || 'right') === 'right';
-    await renderReciterPortraitLayer(ctx, w, h, config, reciterInfo, themeColor, boundsOut);
+    await renderReciterPortraitLayer(ctx, w, h, config, reciterInfo, themeColor, boundsOut, warningsOut);
+
+    if (config.directionalShadowRamp !== false && !isPortrait) {
+      const rampOpacity = Math.min(0.95, Math.max(0.2, config.directionalShadowOpacity ?? 0.88));
+      const rampW = w * Math.min(0.9, Math.max(0.4, config.directionalShadowWidth ?? 0.62));
+      const isRight = (config.reciterPortraitPosition || 'right') === 'right';
+      ctx.save();
+      const grad = isRight
+        ? ctx.createLinearGradient(0, 0, rampW, 0)
+        : ctx.createLinearGradient(w, 0, w - rampW, 0);
+      grad.addColorStop(0, `rgba(5, 8, 16, ${rampOpacity})`);
+      grad.addColorStop(0.55, `rgba(5, 8, 16, ${(rampOpacity * 0.72).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(5, 8, 16, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(isRight ? 0 : w - rampW, 0, rampW, h);
+      ctx.restore();
+    }
 
     const hasTopLogo =
       !isPortrait &&
@@ -3886,7 +4273,7 @@ export async function renderThumbnailToCanvas(
 
     const tTop = cy;
     ctx.save();
-    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 1.5);
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 1.5, resolvedTitle);
     ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -3937,7 +4324,23 @@ export async function renderThumbnailToCanvas(
     const titleT = getLayerTransform(config, 'title-block');
     const badgeT = getLayerTransform(config, 'badge');
     const hookT = getLayerTransform(config, 'hook-card');
-    await renderReciterPortraitLayer(ctx, w, h, config, reciterInfo, themeColor, boundsOut);
+    await renderReciterPortraitLayer(ctx, w, h, config, reciterInfo, themeColor, boundsOut, warningsOut);
+
+    if (config.directionalShadowRamp !== false && !isPortrait) {
+      const rampOpacity = Math.min(0.95, Math.max(0.2, config.directionalShadowOpacity ?? 0.88));
+      const rampW = w * Math.min(0.9, Math.max(0.4, config.directionalShadowWidth ?? 0.62));
+      const isRight = (config.reciterPortraitPosition || 'right') === 'right';
+      ctx.save();
+      const grad = isRight
+        ? ctx.createLinearGradient(0, 0, rampW, 0)
+        : ctx.createLinearGradient(w, 0, w - rampW, 0);
+      grad.addColorStop(0, `rgba(5, 8, 16, ${rampOpacity})`);
+      grad.addColorStop(0.55, `rgba(5, 8, 16, ${(rampOpacity * 0.72).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(5, 8, 16, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(isRight ? 0 : w - rampW, 0, rampW, h);
+      ctx.restore();
+    }
 
     const anchorX = (isPortrait ? w * 0.08 : w * 0.065) + titleT.offsetX;
     const maxW = isPortrait ? w * 0.82 : w * 0.50;
@@ -4002,7 +4405,7 @@ export async function renderThumbnailToCanvas(
     }
 
     if (config.showReciterBadge !== false) {
-      drawReciterCreditLine(ctx, resolvedReciter, anchorX, cy + 14, 'left', Math.round(24 * reciterScale), reciterFontSpec, reciterTextColor, themeColor, config.showMicIcon !== false);
+      drawReciterCreditLine(ctx, resolvedReciter, anchorX, cy + 14, 'left', Math.round(24 * reciterScale), reciterFontSpec, reciterTextColor, themeColor, config.showMicIcon !== false, maxW);
     }
   } else {
     // -----------------------------------------------------------------------
@@ -4071,7 +4474,7 @@ export async function renderThumbnailToCanvas(
 
     const tTop = cy;
     ctx.save();
-    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 2);
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 2, resolvedTitle);
     ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -4147,7 +4550,8 @@ export async function renderThumbnailToCanvas(
         reciterFontSpec,
         reciterTextColor,
         themeColor,
-        config.showMicIcon !== false
+        config.showMicIcon !== false,
+        maxW
       );
     }
   }
@@ -4212,6 +4616,15 @@ export async function renderThumbnailToCanvas(
             { kind: 'rect', x: pillX, y: pillY, width: pillW, height: pillH, radius: pillH / 2 },
             resolveGlassOptions(config, themeColor, { blur: 16, dropShadow: true })
           );
+        } else {
+          ctx.save();
+          roundRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+          ctx.fillStyle = 'rgba(8, 12, 22, 0.78)';
+          ctx.fill();
+          ctx.strokeStyle = `${themeColor}66`;
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+          ctx.restore();
         }
 
         ctx.save();
@@ -4312,7 +4725,7 @@ export async function renderThumbnailToCanvas(
         });
       }
     } catch {
-      // Ignore missing logo gracefully
+      warningsOut?.push('Could not load channel logo image.');
     }
   }
 
@@ -4336,6 +4749,9 @@ export async function renderThumbnailToCanvas(
       ctx.font = `${fWeight} ${layout.fontSize}px ${fFamily}`;
       ctx.textAlign = layer.align || 'center';
       ctx.textBaseline = 'middle';
+      if (layer.isRtl || isRtlScriptText(layer.text)) {
+        ctx.direction = 'rtl';
+      }
 
       const pillPadX = layer.bgPill ? 20 : 0;
       const pillPadY = layer.bgPill ? 12 : 0;
@@ -4452,7 +4868,7 @@ export async function renderThumbnailToCanvas(
           });
         }
       } catch {
-        // Ignore broken custom image
+        warningsOut?.push(`Could not load custom image layer "${layer.name || layer.id}".`);
       }
     }
   }
@@ -4467,28 +4883,39 @@ export function estimateDataUrlBytes(dataUrl: string): number {
 }
 
 /**
- * Renders a thumbnail offscreen to JPEG while stepping quality down if necessary to guarantee < 2 MB
- * (required for YouTube uploads & YouTube Studio Test & Compare).
+ * Renders a thumbnail offscreen to JPEG while stepping quality & resolution down if necessary
+ * to guarantee valid non-empty output < 2 MB (required for YouTube uploads & Test & Compare).
  */
 export async function renderSmartUnder2MbJpeg(
   options: RenderThumbnailOptions
-): Promise<{ dataUrl: string; sizeBytes: number; quality: number }> {
+): Promise<{ dataUrl: string; sizeBytes: number; quality: number; warnings?: string[] }> {
   const offCanvas = document.createElement('canvas');
-  await renderThumbnailToCanvas(offCanvas, options);
+  const warnings: string[] = [];
+  const startRes = options.exportResolution || '1080p';
+  const fallbackChain: ThumbnailExportResolution[] =
+    startRes === '4k' ? ['4k', '1080p', '720p'] : startRes === '1080p' ? ['1080p', '720p'] : ['720p'];
 
-  for (const q of [0.95, 0.91, 0.86, 0.8, 0.72]) {
-    const dataUrl = offCanvas.toDataURL('image/jpeg', q);
-    const sizeBytes = estimateDataUrlBytes(dataUrl);
-    if (sizeBytes <= 1_980_000) {
-      return { dataUrl, sizeBytes, quality: q };
+  for (let i = 0; i < fallbackChain.length; i++) {
+    const res = fallbackChain[i];
+    const iterWarnings = i === 0 ? warnings : undefined;
+    await renderThumbnailToCanvas(offCanvas, {
+      ...options,
+      exportResolution: res,
+      isExport: true,
+      warningsOut: iterWarnings,
+    });
+    const qualities = res === '720p' ? [0.92, 0.86, 0.8, 0.72, 0.62, 0.52] : [0.95, 0.91, 0.86, 0.8, 0.72];
+    for (const q of qualities) {
+      const dataUrl = offCanvas.toDataURL('image/jpeg', q);
+      if (!dataUrl || dataUrl === 'data:,' || !dataUrl.startsWith('data:image/jpeg;base64,')) {
+        throw new Error(`Canvas failed to encode JPEG at ${res} (quality ${q}).`);
+      }
+      const sizeBytes = estimateDataUrlBytes(dataUrl);
+      if (sizeBytes > 100 && sizeBytes <= 1_980_000) {
+        return { dataUrl, sizeBytes, quality: q, warnings: warnings.length ? warnings : undefined };
+      }
     }
   }
 
-  await renderThumbnailToCanvas(offCanvas, { ...options, exportResolution: '720p' });
-  const fallbackUrl = offCanvas.toDataURL('image/jpeg', 0.88);
-  return {
-    dataUrl: fallbackUrl,
-    sizeBytes: estimateDataUrlBytes(fallbackUrl),
-    quality: 0.88,
-  };
+  throw new Error('Could not compress thumbnail below YouTube 2 MB limit.');
 }

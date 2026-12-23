@@ -87,7 +87,8 @@ export const SacredFrameLayer: React.FC<SacredFrameLayerProps> = ({ config }) =>
             >
               <g
                 fill="none"
-                stroke="rgba(245, 200, 110, 0.92)"
+                stroke={config.titleCardThemeColor || config.arabicActiveColor || 'rgba(245, 200, 110, 0.92)'}
+                strokeOpacity="0.92"
                 strokeWidth="1"
               >
                 <rect x="26" y="26" width="68" height="68" />

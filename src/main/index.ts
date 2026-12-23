@@ -426,7 +426,10 @@ app.whenReady().then(async () => {
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['file:///*'] }, (details, callback) => {
     try {
       const urlObj = new URL(details.url);
-      const pathname = decodeURIComponent(urlObj.pathname);
+      let pathname = urlObj.pathname;
+      try {
+        pathname = decodeURIComponent(pathname);
+      } catch {}
 
       // On Windows pathname starts with /C:/..., on Unix with /...
       let relPath = pathname;
@@ -439,12 +442,20 @@ app.whenReady().then(async () => {
         const targetInDist = path.join(distDir, cleanRel);
         const targetInResources = path.join(process.resourcesPath, cleanRel);
 
-        if (fs.existsSync(targetInDist)) {
+        const isExistingFile = (p: string) => {
+          try {
+            return fs.existsSync(p) && fs.statSync(p).isFile();
+          } catch {
+            return false;
+          }
+        };
+
+        if (isExistingFile(targetInDist)) {
           const redirected = pathToFileURL(targetInDist).toString();
           if (redirected !== details.url) {
             return callback({ redirectURL: redirected });
           }
-        } else if (fs.existsSync(targetInResources)) {
+        } else if (isExistingFile(targetInResources)) {
           const redirected = pathToFileURL(targetInResources).toString();
           if (redirected !== details.url) {
             return callback({ redirectURL: redirected });
@@ -465,7 +476,10 @@ app.whenReady().then(async () => {
   protocol.handle('app-media', async (request) => {
     try {
       const parsed = new URL(request.url);
-      let filePath = decodeURIComponent(parsed.pathname);
+      let filePath = parsed.pathname;
+      try {
+        filePath = decodeURIComponent(filePath);
+      } catch {}
       // Strip leading hostname 'local' if present
       if (filePath.startsWith('/local/')) {
         filePath = filePath.slice('/local'.length);

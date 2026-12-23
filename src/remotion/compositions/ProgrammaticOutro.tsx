@@ -271,11 +271,13 @@ export const ProgrammaticOutro: React.FC<ProgrammaticOutroProps> = ({
                 background: `linear-gradient(135deg, #FFFFFF 0%, ${themeColor} 50%, #F59E0B 100%)`,
                 WebkitBackgroundClip: 'text',
                 WebkitTextFillColor: 'transparent',
-                textShadow: `0 4px 28px ${themeColor}44`,
                 margin: '0 0 12px 0',
                 opacity: titleProgress,
                 transform: `translateY(${titleTranslateY}px)`,
-                filter: titleBlur > 0.5 ? `blur(${titleBlur}px)` : undefined,
+                filter: [
+                  titleBlur > 0.5 ? `blur(${titleBlur}px)` : '',
+                  `drop-shadow(0 4px 20px ${themeColor}55)`,
+                ].filter(Boolean).join(' '),
               }}
             >
               {title}

@@ -286,13 +286,13 @@ export const TextStyleStudioPanel: React.FC<TextStyleStudioPanelProps> = ({
       {modeTab === 'customize' && (
         <div className="space-y-3 pt-1">
           {/* Shader Mode Selector */}
-          <div className="grid grid-cols-3 gap-1 bg-gray-900 p-1 rounded-lg border border-gray-800">
+          <div className="grid grid-cols-5 gap-1 bg-gray-900 p-1 rounded-lg border border-gray-800">
             {(
               [
-                { id: 'pbr-metal', label: '3D Metal' },
-                { id: 'pbr-crystal', label: 'Crystal Gem' },
-                { id: 'framed-inlay', label: 'Framed Inlay' },
-                { id: 'gradient', label: 'Gradient' },
+                { id: 'pbr-metal', label: 'Metal' },
+                { id: 'pbr-crystal', label: 'Crystal' },
+                { id: 'framed-inlay', label: 'Inlay' },
+                { id: 'gradient', label: 'Grad' },
                 { id: 'solid', label: 'Solid' },
               ] as Array<{ id: ShaderTabId; label: string }>
             ).map((fm) => (
@@ -718,16 +718,97 @@ export const TextStyleStudioPanel: React.FC<TextStyleStudioPanelProps> = ({
             </div>
 
             {(value.extrudeDepth ?? 0) > 0 && (
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={value.extrudeMetallic !== false}
+                    onChange={(e) => patchStyle({ extrudeMetallic: e.target.checked })}
+                    className="accent-amber-500"
+                  />
+                  <span>Shaded Metallic 3D Side Walls</span>
+                </label>
+                <div>
+                  <div className="flex justify-between text-gray-300">
+                    <span>Extrude Angle</span>
+                    <span className="font-mono text-amber-400">{value.extrudeAngle ?? 114}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={360}
+                    step={3}
+                    value={value.extrudeAngle ?? 114}
+                    onChange={(e) => patchStyle({ extrudeAngle: parseInt(e.target.value, 10) })}
+                    className="w-full accent-amber-500"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Outer Rim / Double Contour (now works across all shaders!) */}
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-800/80">
               <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={value.extrudeMetallic !== false}
-                  onChange={(e) => patchStyle({ extrudeMetallic: e.target.checked })}
+                  checked={Boolean(value.outerRimEnabled)}
+                  onChange={(e) => patchStyle({ outerRimEnabled: e.target.checked })}
                   className="accent-amber-500"
                 />
-                <span>Shaded Metallic 3D Side Walls</span>
+                <span>Outer Rim</span>
               </label>
-            )}
+              {value.outerRimEnabled && (
+                <div className="flex items-center gap-1.5 flex-1 max-w-[140px]">
+                  <input
+                    type="range"
+                    min={1}
+                    max={8}
+                    step={0.5}
+                    value={value.outerRimWidth ?? 2}
+                    onChange={(e) => patchStyle({ outerRimWidth: parseFloat(e.target.value) })}
+                    className="flex-1 accent-amber-500"
+                  />
+                  <input
+                    type="color"
+                    value={(value.outerRimColor || '#F59E0B').startsWith('#') ? value.outerRimColor || '#F59E0B' : '#F59E0B'}
+                    onChange={(e) => patchStyle({ outerRimColor: e.target.value })}
+                    className="w-5 h-5 bg-transparent cursor-pointer"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Cast Shadow */}
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={value.shadowEnabled !== false}
+                  onChange={(e) => patchStyle({ shadowEnabled: e.target.checked })}
+                  className="accent-amber-500"
+                />
+                <span>Drop Shadow</span>
+              </label>
+              {value.shadowEnabled !== false && (
+                <div className="flex items-center gap-1.5 flex-1 max-w-[140px]">
+                  <input
+                    type="range"
+                    min={4}
+                    max={40}
+                    step={2}
+                    value={value.shadowBlur ?? 18}
+                    onChange={(e) => patchStyle({ shadowBlur: parseInt(e.target.value, 10) })}
+                    className="flex-1 accent-amber-500"
+                  />
+                  <input
+                    type="color"
+                    value={(value.shadowColor || '#000000').startsWith('#') ? value.shadowColor || '#000000' : '#000000'}
+                    onChange={(e) => patchStyle({ shadowColor: e.target.value })}
+                    className="w-5 h-5 bg-transparent cursor-pointer"
+                  />
+                </div>
+              )}
+            </div>
 
             {/* Primary Stroke */}
             <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-800/80">

@@ -1,4 +1,4 @@
-import React, { useRef, useState, useCallback } from 'react';
+import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStudioStore } from '../../store/studio-store';
 import { ThumbnailCanvas, ThumbnailCanvasRef } from './ThumbnailCanvas';
@@ -10,6 +10,10 @@ import {
   exportThumbnailVariantsBatch,
   resolveEffectiveVariants,
 } from '../../utils/export-publish-bundle';
+import {
+  estimateDataUrlBytes,
+  getThumbnailExportDimensions,
+} from './thumbnail-canvas-engine';
 import {
   Download,
   Copy,
@@ -23,8 +27,15 @@ import {
   Undo2,
   Redo2,
   Smartphone,
+  AlertCircle,
+  Keyboard,
+  X,
 } from 'lucide-react';
-import { captureBackgroundFrameForThumbnail } from '../../utils/capture-video-frame';
+import { captureBackgroundFrameWithStatus } from '../../utils/capture-video-frame';
+import {
+  THUMBNAIL_SHORTCUT_GROUPS,
+  getNextLayerCycleId,
+} from './thumbnail-shortcuts';
 
 function formatBytesShort(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -43,9 +54,25 @@ export const ThumbnailPreviewView: React.FC = () => {
     canRedoThumbnail,
     selectedThumbnailLayerId,
     setSelectedThumbnailLayerId,
-    removeThumbnailCustomLayer,
+    setThumbnailFocusField,
+    removeOrHideThumbnailLayer,
+    toggleThumbnailLayerVisibility,
+    toggleThumbnailLayerLock,
+    duplicateThumbnailLayer,
+    resetThumbnailLayerTransform,
+    centerThumbnailLayer,
+    setThumbnailLayerZOrder,
+    copyThumbnailLayer,
+    pasteThumbnailLayer,
+    copyThumbnailTextStyle,
+    pasteThumbnailTextStyle,
+    addThumbnailCustomLayer,
+    thumbnailActionToast,
+    clearThumbnailActionToast,
     activeThumbnailVariantSlot,
     thumbnailVariants,
+    thumbnailExportResolution,
+    setThumbnailExportResolution,
     switchThumbnailVariant,
     duplicateThumbnailToVariant,
     deleteThumbnailVariant,
@@ -66,9 +93,25 @@ export const ThumbnailPreviewView: React.FC = () => {
       canRedoThumbnail: s.canRedoThumbnail,
       selectedThumbnailLayerId: s.selectedThumbnailLayerId,
       setSelectedThumbnailLayerId: s.setSelectedThumbnailLayerId,
-      removeThumbnailCustomLayer: s.removeThumbnailCustomLayer,
+      setThumbnailFocusField: s.setThumbnailFocusField,
+      removeOrHideThumbnailLayer: s.removeOrHideThumbnailLayer,
+      toggleThumbnailLayerVisibility: s.toggleThumbnailLayerVisibility,
+      toggleThumbnailLayerLock: s.toggleThumbnailLayerLock,
+      duplicateThumbnailLayer: s.duplicateThumbnailLayer,
+      resetThumbnailLayerTransform: s.resetThumbnailLayerTransform,
+      centerThumbnailLayer: s.centerThumbnailLayer,
+      setThumbnailLayerZOrder: s.setThumbnailLayerZOrder,
+      copyThumbnailLayer: s.copyThumbnailLayer,
+      pasteThumbnailLayer: s.pasteThumbnailLayer,
+      copyThumbnailTextStyle: s.copyThumbnailTextStyle,
+      pasteThumbnailTextStyle: s.pasteThumbnailTextStyle,
+      addThumbnailCustomLayer: s.addThumbnailCustomLayer,
+      thumbnailActionToast: s.thumbnailActionToast,
+      clearThumbnailActionToast: s.clearThumbnailActionToast,
       activeThumbnailVariantSlot: s.activeThumbnailVariantSlot,
       thumbnailVariants: s.thumbnailVariants,
+      thumbnailExportResolution: s.thumbnailExportResolution,
+      setThumbnailExportResolution: s.setThumbnailExportResolution,
       switchThumbnailVariant: s.switchThumbnailVariant,
       duplicateThumbnailToVariant: s.duplicateThumbnailToVariant,
       deleteThumbnailVariant: s.deleteThumbnailVariant,
@@ -82,26 +125,47 @@ export const ThumbnailPreviewView: React.FC = () => {
   );
 
   const canvasRef = useRef<ThumbnailCanvasRef | null>(null);
+  const mobileMirrorCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
   const [isCopying, setIsCopying] = useState<boolean>(false);
   const [isDownloading, setIsDownloading] = useState<boolean>(false);
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
   const [copiedMessage, setCopiedMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [savedInfo, setSavedInfo] = useState<{ path?: string; sizeLabel: string } | null>(null);
-  const [exportResolution, setExportResolution] = useState<ThumbnailExportResolution>('1080p');
   const [showTinyMobileCheck, setShowTinyMobileCheck] = useState<boolean>(false);
   const [isFeedSimulatorOpen, setIsFeedSimulatorOpen] = useState<boolean>(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
   const [isExportingBatch, setIsExportingBatch] = useState<boolean>(false);
+  const exportResolution = thumbnailExportResolution;
 
-  const effectiveVariants = resolveEffectiveVariants(
-    activeThumbnailVariantSlot,
-    thumbnailConfig,
-    thumbnailVariants
-  );
+  const showError = useCallback((msg: string) => {
+    setActionError(msg);
+    setTimeout(() => setActionError((cur) => (cur === msg ? null : cur)), 6500);
+  }, []);
 
-  const surahMeta = getSurahByNumber(config.surahNumber);
-  const defaultBaseName = `Thumbnail_Surah_${config.surahNumber}_${surahMeta?.nameTransliterated || 'Quran'}`;
-  const durationSeconds = totalDurationInFrames > 0 ? totalDurationInFrames / (config.fps || 30) : undefined;
+  const syncMobileMirror = useCallback((srcCanvas?: HTMLCanvasElement | null) => {
+    const mirror = mobileMirrorCanvasRef.current;
+    const src = srcCanvas || canvasRef.current?.getCanvasElement();
+    if (!mirror || !src || src.width <= 0 || src.height <= 0) return;
+    const targetW = 160;
+    const targetH = Math.max(1, Math.round((src.height / src.width) * targetW));
+    if (mirror.width !== targetW || mirror.height !== targetH) {
+      mirror.width = targetW;
+      mirror.height = targetH;
+    }
+    const mctx = mirror.getContext('2d');
+    if (mctx) {
+      mctx.clearRect(0, 0, targetW, targetH);
+      mctx.drawImage(src, 0, 0, targetW, targetH);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (showTinyMobileCheck) {
+      syncMobileMirror();
+    }
+  }, [showTinyMobileCheck, syncMobileMirror]);
 
   const canvasW = thumbnailConfig.aspectRatio === '9:16' ? 1080 : thumbnailConfig.aspectRatio === '1:1' ? 1080 : 1280;
   const canvasH = thumbnailConfig.aspectRatio === '9:16' ? 1920 : thumbnailConfig.aspectRatio === '1:1' ? 1080 : 720;
@@ -176,14 +240,222 @@ export const ThumbnailPreviewView: React.FC = () => {
     [updateThumbnailConfig]
   );
 
+  // Complete Global Keyboard Shortcuts for Thumbnail Studio (ignored inside inputs)
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping = Boolean(
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+      );
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      if (e.key === 'Escape') {
+        if (isShortcutsOpen) {
+          setIsShortcutsOpen(false);
+          return;
+        }
+        if (isTyping && target) {
+          target.blur();
+          return;
+        }
+        if (selectedThumbnailLayerId) {
+          setSelectedThumbnailLayerId(null);
+        }
+        return;
+      }
+
+      if (isTyping) return;
+
+      // Undo / Redo
+      if (mod && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redoThumbnailConfig();
+        else undoThumbnailConfig();
+        return;
+      }
+      if (mod && key === 'y') {
+        e.preventDefault();
+        redoThumbnailConfig();
+        return;
+      }
+
+      // Cheat sheet (?) or Ctrl+/
+      if (e.key === '?' || (mod && e.key === '/')) {
+        e.preventDefault();
+        setIsShortcutsOpen((v) => !v);
+        return;
+      }
+
+      // Guides
+      if (!mod && !e.altKey && key === 'g') {
+        e.preventDefault();
+        updateThumbnailConfig({ showRuleOfThirds: !useStudioStore.getState().thumbnailConfig.showRuleOfThirds });
+        return;
+      }
+      if (!mod && !e.altKey && key === 's') {
+        e.preventDefault();
+        updateThumbnailConfig({ showYouTubeSafeZone: !useStudioStore.getState().thumbnailConfig.showYouTubeSafeZone });
+        return;
+      }
+      if (!mod && !e.altKey && key === 'm') {
+        e.preventDefault();
+        setShowTinyMobileCheck((v) => !v);
+        return;
+      }
+
+      // Cycle layers (Tab / Shift+Tab)
+      if (e.key === 'Tab' && canvasRef.current) {
+        const bounds = canvasRef.current.getLayerBounds();
+        if (bounds.length > 0) {
+          e.preventDefault();
+          const nextId = getNextLayerCycleId(bounds, selectedThumbnailLayerId, e.shiftKey ? -1 : 1);
+          if (nextId) setSelectedThumbnailLayerId(nextId);
+        }
+        return;
+      }
+
+      // Paste layer/style even when nothing selected
+      if (mod && !e.altKey && key === 'v') {
+        e.preventDefault();
+        pasteThumbnailLayer();
+        return;
+      }
+
+      if (!selectedThumbnailLayerId) return;
+
+      // Delete custom layer / Hide built-in component
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        removeOrHideThumbnailLayer(selectedThumbnailLayerId);
+        return;
+      }
+      if (mod && key === 'h') {
+        e.preventDefault();
+        toggleThumbnailLayerVisibility(selectedThumbnailLayerId);
+        return;
+      }
+      if (mod && key === 'l') {
+        e.preventDefault();
+        toggleThumbnailLayerLock(selectedThumbnailLayerId);
+        return;
+      }
+      if (mod && key === 'd') {
+        e.preventDefault();
+        duplicateThumbnailLayer(selectedThumbnailLayerId);
+        return;
+      }
+      if (mod && e.altKey && key === 'c') {
+        e.preventDefault();
+        copyThumbnailTextStyle(selectedThumbnailLayerId);
+        return;
+      }
+      if (mod && e.altKey && key === 'v') {
+        e.preventDefault();
+        pasteThumbnailTextStyle(selectedThumbnailLayerId);
+        return;
+      }
+      if (mod && !e.altKey && key === 'c') {
+        e.preventDefault();
+        copyThumbnailLayer(selectedThumbnailLayerId);
+        return;
+      }
+      if (mod && key === '0') {
+        e.preventDefault();
+        resetThumbnailLayerTransform(selectedThumbnailLayerId);
+        return;
+      }
+      if (mod && e.key === ']') {
+        e.preventDefault();
+        setThumbnailLayerZOrder(selectedThumbnailLayerId, e.shiftKey ? 'front' : 'forward');
+        return;
+      }
+      if (mod && e.key === '[') {
+        e.preventDefault();
+        setThumbnailLayerZOrder(selectedThumbnailLayerId, e.shiftKey ? 'back' : 'backward');
+        return;
+      }
+
+      // Scale with Alt+Arrow Up/Down or + / -
+      if ((e.altKey && e.key === 'ArrowUp') || (!mod && (e.key === '+' || e.key === '='))) {
+        e.preventDefault();
+        commitThumbnailHistorySnapshot();
+        handleResizeLayer(selectedThumbnailLayerId, 1.05);
+        return;
+      }
+      if ((e.altKey && e.key === 'ArrowDown') || (!mod && (e.key === '-' || e.key === '_'))) {
+        e.preventDefault();
+        commitThumbnailHistorySnapshot();
+        handleResizeLayer(selectedThumbnailLayerId, 0.95);
+        return;
+      }
+
+      // Precision nudge with Arrows
+      const step = mod ? 1 : e.shiftKey ? 12 : 2;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        commitThumbnailHistorySnapshot();
+        handleMoveLayer(selectedThumbnailLayerId, -step, 0);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        commitThumbnailHistorySnapshot();
+        handleMoveLayer(selectedThumbnailLayerId, step, 0);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        commitThumbnailHistorySnapshot();
+        handleMoveLayer(selectedThumbnailLayerId, 0, -step);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        commitThumbnailHistorySnapshot();
+        handleMoveLayer(selectedThumbnailLayerId, 0, step);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [
+    isShortcutsOpen,
+    selectedThumbnailLayerId,
+    setSelectedThumbnailLayerId,
+    undoThumbnailConfig,
+    redoThumbnailConfig,
+    updateThumbnailConfig,
+    commitThumbnailHistorySnapshot,
+    handleMoveLayer,
+    handleResizeLayer,
+    removeOrHideThumbnailLayer,
+    toggleThumbnailLayerVisibility,
+    toggleThumbnailLayerLock,
+    duplicateThumbnailLayer,
+    resetThumbnailLayerTransform,
+    setThumbnailLayerZOrder,
+    copyThumbnailLayer,
+    pasteThumbnailLayer,
+    copyThumbnailTextStyle,
+    pasteThumbnailTextStyle,
+  ]);
+
+  const effectiveVariants = resolveEffectiveVariants(
+    activeThumbnailVariantSlot,
+    thumbnailConfig,
+    thumbnailVariants
+  );
+
+  const surahMeta = getSurahByNumber(config.surahNumber);
+  const defaultBaseName = `Thumbnail_Surah_${config.surahNumber}_${surahMeta?.nameTransliterated || 'Quran'}`;
+  const durationSeconds = totalDurationInFrames > 0 ? totalDurationInFrames / (config.fps || 30) : undefined;
+
   const handleCopyToClipboard = async () => {
     if (!canvasRef.current) return;
     try {
       setIsCopying(true);
+      setActionError(null);
       const dataUrl = await canvasRef.current.exportDataUrl('png', 0.95, exportResolution);
       const api = window.electronAPI;
       if (api?.copyImageToClipboard) {
-        await api.copyImageToClipboard(dataUrl);
+        const res = await api.copyImageToClipboard(dataUrl);
+        if (!res?.success) {
+          throw new Error(res?.error || 'Clipboard write failed.');
+        }
       } else {
         const res = await fetch(dataUrl);
         const blob = await res.blob();
@@ -193,7 +465,7 @@ export const ThumbnailPreviewView: React.FC = () => {
       setTimeout(() => setCopiedMessage(null), 3000);
     } catch (err: any) {
       console.error('Failed to copy to clipboard:', err);
-      alert('Could not copy image to clipboard: ' + err.message);
+      showError('Copy failed: ' + (err?.message || 'Unknown error'));
     } finally {
       setIsCopying(false);
     }
@@ -203,6 +475,7 @@ export const ThumbnailPreviewView: React.FC = () => {
     if (!canvasRef.current) return;
     try {
       setIsDownloading(true);
+      setActionError(null);
       let dataUrl = '';
       let sizeBytes = 0;
 
@@ -212,8 +485,7 @@ export const ThumbnailPreviewView: React.FC = () => {
         sizeBytes = smart.sizeBytes;
       } else {
         dataUrl = await canvasRef.current.exportDataUrl('png', 0.95, exportResolution);
-        const commaIdx = dataUrl.indexOf(',');
-        sizeBytes = commaIdx !== -1 ? Math.floor(((dataUrl.length - commaIdx - 1) * 3) / 4) : 0;
+        sizeBytes = estimateDataUrlBytes(dataUrl);
       }
 
       const ext = format === 'jpeg' ? 'jpg' : 'png';
@@ -238,7 +510,7 @@ export const ThumbnailPreviewView: React.FC = () => {
       }
     } catch (err: any) {
       console.error('Failed to download thumbnail:', err);
-      alert('Could not save thumbnail image: ' + err.message);
+      showError('Save failed: ' + (err?.message || 'Unknown error'));
     } finally {
       setIsDownloading(false);
     }
@@ -246,12 +518,17 @@ export const ThumbnailPreviewView: React.FC = () => {
 
   const handleCaptureVideoFrame = async () => {
     setIsCapturing(true);
+    setActionError(null);
     try {
       const currentFrame = useStudioStore.getState().currentFrame;
-      const captured = await captureBackgroundFrameForThumbnail(config, currentFrame, totalDurationInFrames);
-      if (captured) {
-        updateThumbnailConfig(captured);
+      const result = await captureBackgroundFrameWithStatus(config, currentFrame, totalDurationInFrames);
+      if (result.patch) {
+        updateThumbnailConfig(result.patch);
+      } else {
+        showError(result.error || 'Could not capture a frame from the current video.');
       }
+    } catch (err: any) {
+      showError('Frame capture failed: ' + (err?.message || 'Unknown error'));
     } finally {
       setIsCapturing(false);
     }
@@ -260,6 +537,7 @@ export const ThumbnailPreviewView: React.FC = () => {
   const handleExportVariantsBatch = async () => {
     try {
       setIsExportingBatch(true);
+      setActionError(null);
       const res = await exportThumbnailVariantsBatch({
         activeSlot: activeThumbnailVariantSlot,
         activeConfig: thumbnailConfig,
@@ -280,28 +558,15 @@ export const ThumbnailPreviewView: React.FC = () => {
       }
     } catch (err: any) {
       console.error('Failed to batch-export variants:', err);
-      alert('Could not batch-export A/B/C variants: ' + err.message);
+      showError('Batch export failed: ' + (err?.message || 'Unknown error'));
     } finally {
       setIsExportingBatch(false);
     }
   };
 
-  const resDimensionsLabel =
-    thumbnailConfig.aspectRatio === '9:16'
-      ? exportResolution === '4k'
-        ? '2160×3840'
-        : exportResolution === '1080p'
-        ? '1080×1920'
-        : '720×1280'
-      : thumbnailConfig.aspectRatio === '1:1'
-      ? exportResolution === '4k'
-        ? '2160×2160'
-        : '1080×1080'
-      : exportResolution === '4k'
-      ? '3840×2160 (4K)'
-      : exportResolution === '1080p'
-      ? '1920×1080 (FHD)'
-      : '1280×720 (HD)';
+  const exactDims = getThumbnailExportDimensions(thumbnailConfig.aspectRatio, exportResolution);
+  const resTierTag = exportResolution === '4k' ? ' (4K)' : exportResolution === '1080p' ? ' (FHD)' : ' (HD)';
+  const resDimensionsLabel = `${exactDims.width}×${exactDims.height}${resTierTag}`;
 
   return (
     <div className="flex-1 flex flex-col h-full bg-[#06080e] overflow-hidden select-none">
@@ -461,6 +726,15 @@ export const ThumbnailPreviewView: React.FC = () => {
               {isCapturing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Camera className="w-3 h-3 text-amber-400" />}
               <span className="hidden xl:inline">Grab Frame</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setIsShortcutsOpen(true)}
+              className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg border bg-gray-900 border-gray-800 text-gray-400 hover:text-amber-300 hover:border-amber-500/50 transition"
+              title="Keyboard Shortcuts (?)"
+            >
+              <Keyboard className="w-3 h-3" />
+            </button>
           </div>
         </div>
 
@@ -491,7 +765,7 @@ export const ThumbnailPreviewView: React.FC = () => {
 
           <select
             value={exportResolution}
-            onChange={(e) => setExportResolution(e.target.value as ThumbnailExportResolution)}
+            onChange={(e) => setThumbnailExportResolution(e.target.value as ThumbnailExportResolution)}
             className="bg-gray-900 border border-gray-800 rounded-lg px-2 py-1.5 text-[11px] font-mono text-amber-300 focus:outline-none"
             title={`Export Resolution: ${resDimensionsLabel}`}
           >
@@ -552,6 +826,22 @@ export const ThumbnailPreviewView: React.FC = () => {
         </div>
       </div>
 
+      {actionError && (
+        <div className="mx-3 mt-2 px-3 py-1.5 rounded-lg bg-red-950/90 border border-red-500/45 text-red-200 text-[11px] flex items-center justify-between gap-2 z-20 flex-shrink-0">
+          <div className="flex items-center gap-1.5 truncate">
+            <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+            <span className="truncate">{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="text-red-300 hover:text-white shrink-0"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Main Interactive Canvas Area */}
       <div ref={previewContainerRef} className="relative flex-1 flex items-center justify-center p-6 min-h-0 bg-[#07090e]">
         <div className="w-full h-full max-w-[1100px] flex items-center justify-center">
@@ -569,16 +859,70 @@ export const ThumbnailPreviewView: React.FC = () => {
             onDragStart={commitThumbnailHistorySnapshot}
             onMoveLayer={handleMoveLayer}
             onResizeLayer={handleResizeLayer}
-            onDeleteCustomLayer={removeThumbnailCustomLayer}
+            onDeleteOrHideLayer={removeOrHideThumbnailLayer}
+            onDuplicateLayer={duplicateThumbnailLayer}
+            onToggleLockLayer={toggleThumbnailLayerLock}
+            onToggleHideLayer={toggleThumbnailLayerVisibility}
+            onResetLayer={resetThumbnailLayerTransform}
+            onCenterLayer={(id) => centerThumbnailLayer(id, 'both')}
+            onCopyStyle={copyThumbnailTextStyle}
+            onPasteStyle={pasteThumbnailTextStyle}
+            onZOrderLayer={setThumbnailLayerZOrder}
+            onDoubleClickLayer={() => setThumbnailFocusField('text')}
+            onAddQuickElement={(kind) => {
+              if (kind === 'ayah-quote') {
+                updateThumbnailConfig({ showAyahQuote: true });
+                setSelectedThumbnailLayerId('ayah-quote');
+              } else {
+                addThumbnailCustomLayer({
+                  id: `layer_txt_${Date.now()}`,
+                  name: 'Custom Text',
+                  kind: 'text',
+                  visible: true,
+                  x: 0.5,
+                  y: 0.5,
+                  scale: 1,
+                  opacity: 1,
+                  text: 'নতুন টেক্সট',
+                  fontFamily: thumbnailConfig.titleFontFamily || 'Hind Siliguri',
+                  fontSize: 42,
+                  fontWeight: 700,
+                  color: '#FFFFFF',
+                  bgPill: true,
+                });
+              }
+            }}
+            onToggleGrid={() => updateThumbnailConfig({ showRuleOfThirds: !thumbnailConfig.showRuleOfThirds })}
+            onToggleSafeZone={() => updateThumbnailConfig({ showYouTubeSafeZone: !thumbnailConfig.showYouTubeSafeZone })}
             onUndo={undoThumbnailConfig}
             onRedo={redoThumbnailConfig}
+            onRendered={syncMobileMirror}
             className="max-h-full max-w-full rounded-2xl shadow-2xl border border-gray-800/80 ring-1 ring-white/10"
           />
         </div>
 
-        {/* Tiny 160px Mobile Readability Check Floating Card */}
+        {/* Non-blocking Action Toast with Undo */}
+        {thumbnailActionToast && (
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-gray-950/92 backdrop-blur-md border border-amber-500/40 text-xs text-white shadow-2xl">
+            <span>{thumbnailActionToast.message}</span>
+            {thumbnailActionToast.undoable && canUndoThumbnail && (
+              <button
+                type="button"
+                onClick={() => {
+                  undoThumbnailConfig();
+                  clearThumbnailActionToast();
+                }}
+                className="px-2 py-0.5 rounded bg-amber-500 text-black font-bold text-[10px] hover:bg-amber-400 transition"
+              >
+                Undo
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Tiny 160px Mobile Readability Check Floating Card (mirrored bitmap — zero duplicate render!) */}
         {showTinyMobileCheck && (
-          <div className="absolute bottom-4 right-4 z-30 p-2.5 rounded-xl bg-gray-950/95 border border-sky-500/40 shadow-2xl w-[196px] space-y-1.5 backdrop-blur-md">
+          <div className="absolute bottom-4 right-4 z-30 p-2.5 rounded-xl bg-gray-950/90 border border-sky-500/40 shadow-2xl w-[196px] space-y-1.5 backdrop-blur-md">
             <div className="flex items-center justify-between text-[10px]">
               <span className="font-bold text-sky-300 flex items-center gap-1">
                 <Smartphone className="w-3 h-3" />
@@ -593,15 +937,7 @@ export const ThumbnailPreviewView: React.FC = () => {
               </button>
             </div>
             <div className="w-[160px] mx-auto rounded-lg overflow-hidden border border-gray-800 bg-black">
-              <ThumbnailCanvas
-                config={thumbnailConfig}
-                videoConfig={config}
-                reciterInfo={resolveActiveReciterInfo(config, reciters)}
-                customTimestamp={customTimestamp}
-                ayahs={ayahs}
-                durationSeconds={durationSeconds}
-                className="w-full"
-              />
+              <canvas ref={mobileMirrorCanvasRef} className="w-full h-auto block" />
             </div>
             <p className="text-[10px] font-semibold text-gray-200 line-clamp-2 leading-tight px-1">
               {seoTitle?.trim() || `Surah ${surahMeta?.nameTransliterated || config.surahNumber} Recitation`}
@@ -631,6 +967,61 @@ export const ThumbnailPreviewView: React.FC = () => {
         isOpen={isFeedSimulatorOpen}
         onClose={() => setIsFeedSimulatorOpen(false)}
       />
+
+      {/* Keyboard Shortcuts Cheat-Sheet Modal */}
+      {isShortcutsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsShortcutsOpen(false);
+          }}
+        >
+          <div className="w-full max-w-2xl rounded-2xl bg-gray-950/95 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Keyboard className="w-4 h-4 text-amber-400" />
+                <h3 className="text-sm font-bold text-white">Thumbnail Studio Keyboard Shortcuts</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsShortcutsOpen(false)}
+                className="p-1 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4 max-h-[70vh] overflow-y-auto">
+              {THUMBNAIL_SHORTCUT_GROUPS.map((group) => (
+                <div key={group.title} className="space-y-2">
+                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
+                    {group.title}
+                  </h4>
+                  <div className="space-y-1.5">
+                    {group.items.map((item) => (
+                      <div
+                        key={item.label}
+                        className="flex items-center justify-between gap-2 text-xs text-gray-300"
+                      >
+                        <span className="truncate">{item.label}</span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {item.keys.map((k) => (
+                            <kbd
+                              key={k}
+                              className="px-1.5 py-0.5 rounded bg-gray-900 border border-gray-700 font-mono text-[10px] text-amber-200"
+                            >
+                              {k}
+                            </kbd>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
