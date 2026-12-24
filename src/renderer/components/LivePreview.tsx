@@ -4,10 +4,11 @@ import { Player, PlayerRef } from '@remotion/player';
 import { QuranVideo } from '../../remotion/compositions/QuranVideo';
 import { useStudioStore } from '../store/studio-store';
 import { QuranVideoCompositionProps, AudioWaveformEnvelope } from '../../shared/types';
-import { Loader2, ShieldCheck, ShieldAlert, Maximize2, Smartphone, Monitor, Square, Radio, Sparkles } from 'lucide-react';
+import { Loader2, ShieldCheck, ShieldAlert, Maximize2, Smartphone, Monitor, Square, Radio, Sparkles, Camera } from 'lucide-react';
 import { StudioTimeline } from './timeline/StudioTimeline';
 import { isSalatJammatManifest } from '../../shared/types';
 import { resolveActiveReciterInfo, isCustomReciterActive } from '../../shared/reciter-utils';
+import { captureBackgroundFrameWithStatus } from '../utils/capture-video-frame';
 
 export const LivePreview: React.FC = () => {
   const {
@@ -26,6 +27,9 @@ export const LivePreview: React.FC = () => {
     isSafeZoneOverlayEnabled,
     toggleSafeZoneOverlay,
     navigateToTabSection,
+    updateThumbnailConfig,
+    setWorkspaceMode,
+    showThumbnailActionToast,
   } = useStudioStore(
     useShallow((s) => ({
       config: s.config,
@@ -43,6 +47,9 @@ export const LivePreview: React.FC = () => {
       isSafeZoneOverlayEnabled: s.isSafeZoneOverlayEnabled,
       toggleSafeZoneOverlay: s.toggleSafeZoneOverlay,
       navigateToTabSection: s.navigateToTabSection,
+      updateThumbnailConfig: s.updateThumbnailConfig,
+      setWorkspaceMode: s.setWorkspaceMode,
+      showThumbnailActionToast: s.showThumbnailActionToast,
     }))
   );
 
@@ -50,6 +57,7 @@ export const LivePreview: React.FC = () => {
   const playerRef = useRef<PlayerRef | null>(null);
   const currentFrameRef = useRef<number>(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isSendingToThumb, setIsSendingToThumb] = useState(false);
   const [fullAudioWaveformEnvelope, setFullAudioWaveformEnvelope] =
     useState<AudioWaveformEnvelope | undefined>(undefined);
 
@@ -329,6 +337,45 @@ export const LivePreview: React.FC = () => {
     }
   }, []);
 
+  const isStaticSinglePhoto = useMemo(() => {
+    if (config.useRecitationVideoAsBackground && config.recitationVideoPath) return false;
+    const bgClips = config.backgroundClips || [];
+    if (bgClips.length === 1) {
+      const clip = bgClips[0];
+      if (clip.type === 'image') return true;
+      if (clip.type === 'preset' && !/\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i.test(clip.source)) {
+        return true;
+      }
+      return false;
+    }
+    return bgClips.length === 0 && config.backgroundType === 'image';
+  }, [config.useRecitationVideoAsBackground, config.recitationVideoPath, config.backgroundClips, config.backgroundType]);
+
+  const showEnhancePhotoHint =
+    isStaticSinglePhoto &&
+    (!config.ambientEffect || config.ambientEffect === 'none') &&
+    (!config.arabicSurfaceEffect || config.arabicSurfaceEffect === 'none');
+
+  const handleSendFrameToThumbnail = useCallback(async () => {
+    setIsSendingToThumb(true);
+    try {
+      const res = await captureBackgroundFrameWithStatus(
+        config,
+        currentFrameRef.current || currentFrame,
+        totalDurationInFrames
+      );
+      if (res.patch) {
+        updateThumbnailConfig(res.patch);
+        showThumbnailActionToast('Captured preview frame into Thumbnail Studio');
+      } else if (res.error) {
+        showThumbnailActionToast(res.error);
+      }
+      setWorkspaceMode('thumbnail');
+    } finally {
+      setIsSendingToThumb(false);
+    }
+  }, [config, currentFrame, totalDurationInFrames, updateThumbnailConfig, showThumbnailActionToast, setWorkspaceMode]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const activeEl = document.activeElement as HTMLElement | null;
@@ -440,6 +487,31 @@ export const LivePreview: React.FC = () => {
           <span className="text-[11px] font-mono text-gray-500 hidden lg:inline">
             {compWidth}×{compHeight} • {config.fps}fps
           </span>
+          {showEnhancePhotoHint && (
+            <button
+              type="button"
+              onClick={() => navigateToTabSection('visuals', 'visuals-single-photo-effects')}
+              className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 text-[11px] font-semibold transition whitespace-nowrap"
+              title="Add camera motion, light rays & gilded text effects for this single photo"
+            >
+              <Sparkles className="w-3 h-3 text-amber-400" />
+              <span>Enhance Photo</span>
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={isSendingToThumb}
+            onClick={handleSendFrameToThumbnail}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gray-900/75 hover:bg-gray-800/80 backdrop-blur-md border border-white/10 text-gray-200 hover:text-amber-300 text-[11px] font-semibold transition disabled:opacity-50 whitespace-nowrap"
+            title="Capture current frame & open Thumbnail Studio"
+          >
+            {isSendingToThumb ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <Camera className="w-3 h-3 text-amber-400" />
+            )}
+            <span>→ Thumb</span>
+          </button>
           <button
             onClick={toggleFullscreen}
             className="p-1.5 rounded-lg bg-gray-900/75 hover:bg-gray-800/80 backdrop-blur-md border border-white/10 text-gray-300 hover:text-white transition"

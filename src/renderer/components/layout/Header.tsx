@@ -64,10 +64,10 @@ export const Header: React.FC = () => {
 
   const durationSec = (totalDurationInFrames / config.fps).toFixed(1);
 
-  const WORKSPACES: Array<{ id: WorkspaceMode; label: string; icon: React.ElementType }> = [
-    { id: 'video', label: 'Video Editor', icon: Video },
-    { id: 'thumbnail', label: 'Thumbnail Studio', icon: Sparkles },
-    { id: 'publish', label: 'Publish & SEO', icon: Youtube },
+  const WORKSPACES: Array<{ id: WorkspaceMode; step: string; label: string; icon: React.ElementType }> = [
+    { id: 'video', step: '1', label: 'Video', icon: Video },
+    { id: 'thumbnail', step: '2', label: 'Thumbnail', icon: Sparkles },
+    { id: 'publish', step: '3', label: 'Publish & SEO', icon: Youtube },
   ];
 
   return (
@@ -106,8 +106,8 @@ export const Header: React.FC = () => {
         </div>
       </div>
 
-      {/* Center 1: Workspace Mode Switcher (DaVinci/Premiere Style) */}
-      <div className="flex items-center gap-1 p-1 bg-gray-900/90 border border-gray-800/90 rounded-xl shadow-inner">
+      {/* Center 1: Numbered 1 -> 2 -> 3 Workspace Switcher */}
+      <div className="flex items-center gap-1 p-1 bg-gray-900/90 border border-gray-800/90 rounded-xl shadow-inner shrink-0">
         {WORKSPACES.map((ws) => {
           const Icon = ws.icon;
           const isActive = workspaceMode === ws.id;
@@ -115,13 +115,20 @@ export const Header: React.FC = () => {
             <button
               key={ws.id}
               onClick={() => setWorkspaceMode(ws.id)}
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all transform active:scale-95 ${
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all transform active:scale-95 whitespace-nowrap ${
                 isActive
                   ? 'bg-amber-500 text-black shadow-md shadow-amber-500/20 font-bold'
                   : 'text-gray-400 hover:text-gray-200 hover:bg-gray-800/60'
               }`}
             >
-              <Icon className={`w-3.5 h-3.5 ${isActive ? 'stroke-[2.5]' : 'text-gray-400'}`} />
+              <span
+                className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-mono font-bold shrink-0 ${
+                  isActive ? 'bg-black/20 text-black' : 'bg-gray-800 text-gray-400'
+                }`}
+              >
+                {ws.step}
+              </span>
+              <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'stroke-[2.5]' : 'text-gray-400'}`} />
               <span>{ws.label}</span>
             </button>
           );
@@ -129,7 +136,7 @@ export const Header: React.FC = () => {
       </div>
 
       {/* Surah Capsule & Actions */}
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2 shrink-0">
         {/* Surah Capsule Center Indicator */}
         <div className="hidden xl:flex items-center gap-2 px-2.5 py-1 rounded-full bg-gray-900/80 border border-gray-800">
           <span className="surah-calligraphy-title text-lg text-amber-300 leading-none">
@@ -142,7 +149,7 @@ export const Header: React.FC = () => {
         </div>
 
         {/* Undo / Redo & Save / Open Project */}
-        <div className="hidden lg:flex items-center gap-1 p-0.5 rounded-lg bg-gray-900/80 border border-gray-800">
+        <div className="hidden md:flex items-center gap-0.5 p-0.5 rounded-lg bg-gray-900/80 border border-gray-800 shrink-0">
           <button
             type="button"
             disabled={!canUndo}

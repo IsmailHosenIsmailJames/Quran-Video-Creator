@@ -153,6 +153,8 @@ export const AudioTab: React.FC = () => {
     toggleRecitationVideoAudio,
     searchFilterQuery,
     isProMode,
+    audioSubView,
+    setAudioSubView,
   } = useStudioStore(
     useShallow((s) => ({
       config: s.config,
@@ -174,6 +176,8 @@ export const AudioTab: React.FC = () => {
       toggleRecitationVideoAudio: s.toggleRecitationVideoAudio,
       searchFilterQuery: s.searchFilterQuery,
       isProMode: s.isProMode,
+      audioSubView: s.audioSubView,
+      setAudioSubView: s.setAudioSubView,
     }))
   );
 
@@ -307,8 +311,54 @@ export const AudioTab: React.FC = () => {
     .map((reciter, idx) => ({ reciter, idx }))
     .filter(({ reciter }) => !reciter.hasLocalLibrary);
 
+  const isMasteringActive = Boolean(
+    config.audioLoudnessNorm ||
+      config.audioVoiceWarmth ||
+      (config.audioReverbPreset && config.audioReverbPreset !== 'none') ||
+      (config.audioFadeOutSeconds || 0) > 0
+  );
+  const showAllSections = searchFilterQuery.trim().length >= 2;
+
   return (
     <div className="space-y-4 animate-fade-in pb-10">
+      {/* Sticky Sub-View Navigation Segmented Control */}
+      <div className="sticky top-0 z-20 -mx-1 px-1 py-1 bg-gray-900/95 backdrop-blur-md">
+        <div className="flex p-1 bg-gray-950/90 border border-gray-800 rounded-xl gap-1">
+          {[
+            { id: 'source' as const, label: 'Voice & Sync', icon: Music, activeDot: Boolean(customTimestamp) },
+            { id: 'waveform' as const, label: 'Waveform', icon: Activity, activeDot: Boolean(config.showWaveform) },
+            { id: 'mastering' as const, label: 'Mastering', icon: Volume2, activeDot: isMasteringActive },
+          ].map((sub) => {
+            const Icon = sub.icon;
+            const isActive = audioSubView === sub.id;
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => setAudioSubView(sub.id)}
+                className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all ${
+                  isActive
+                    ? 'bg-amber-500 text-black shadow-md shadow-amber-500/20 font-bold'
+                    : 'text-gray-400 hover:text-gray-200 hover:bg-gray-900/60'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{sub.label}</span>
+                {sub.activeDot && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isActive ? 'bg-black/60' : 'bg-emerald-400'
+                    }`}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {(audioSubView === 'source' || showAllSections) && (
+        <div className="space-y-4">
       {/* 1. Reciter & Recitation Audio Source */}
       <AccordionSection
         id="audio-source"
@@ -1086,8 +1136,11 @@ export const AudioTab: React.FC = () => {
           </div>
         )}
       </AccordionSection>
+        </div>
+      )}
 
-      {/* 3. Audio-Reactive Waveform Motion Graphics */}
+      {(audioSubView === 'waveform' || showAllSections) && (
+      /* 3. Audio-Reactive Waveform Motion Graphics */
       <AccordionSection
         id="audio-waveform"
         title="Audio-Reactive Waveform"
@@ -1458,8 +1511,10 @@ export const AudioTab: React.FC = () => {
           </div>
         )}
       </AccordionSection>
+      )}
 
-      {/* 5. Studio Recitation Audio Mastering (Pure Voice, Applied at Export) */}
+      {(audioSubView === 'mastering' || showAllSections) && (
+      /* 5. Studio Recitation Audio Mastering (Pure Voice, Applied at Export) */
       <AccordionSection
         id="audio-mastering"
         title="Studio Recitation Mastering"
@@ -1575,6 +1630,7 @@ export const AudioTab: React.FC = () => {
           </div>
         </div>
       </AccordionSection>
+      )}
     </div>
   );
 };

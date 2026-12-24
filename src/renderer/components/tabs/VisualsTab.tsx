@@ -71,6 +71,8 @@ export const VisualsTab: React.FC = () => {
     toggleRecitationVideoAudio,
     searchFilterQuery,
     isProMode,
+    visualsSubView,
+    setVisualsSubView,
   } = useStudioStore(
     useShallow((s) => ({
       config: s.config,
@@ -90,6 +92,8 @@ export const VisualsTab: React.FC = () => {
       toggleRecitationVideoAudio: s.toggleRecitationVideoAudio,
       searchFilterQuery: s.searchFilterQuery,
       isProMode: s.isProMode,
+      visualsSubView: s.visualsSubView,
+      setVisualsSubView: s.setVisualsSubView,
     }))
   );
 
@@ -219,8 +223,53 @@ export const VisualsTab: React.FC = () => {
     });
   };
 
+  const hasEffectsActive = Boolean(
+    (config.ambientEffect && config.ambientEffect !== 'none') ||
+      (config.backgroundColorGrade && config.backgroundColorGrade !== 'natural') ||
+      config.bgBreathPulse ||
+      (config.readingProgressBar && config.readingProgressBar !== 'none')
+  );
+  const showAllSections = searchFilterQuery.trim().length >= 2;
+
   return (
     <div className="space-y-4 animate-fade-in pb-10">
+      {/* Sticky Sub-View Navigation Segmented Control */}
+      <div className="sticky top-0 z-20 -mx-1 px-1 py-1 bg-gray-900/95 backdrop-blur-md">
+        <div className="flex p-1 bg-gray-950/90 border border-gray-800 rounded-xl gap-1">
+          {[
+            { id: 'media' as const, label: 'Media', icon: Image, activeDot: false },
+            { id: 'effects' as const, label: 'Look & Motion', icon: Sparkles, activeDot: hasEffectsActive },
+          ].map((sub) => {
+            const Icon = sub.icon;
+            const isActive = visualsSubView === sub.id;
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => setVisualsSubView(sub.id)}
+                className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all ${
+                  isActive
+                    ? 'bg-amber-500 text-black shadow-md shadow-amber-500/20 font-bold'
+                    : 'text-gray-400 hover:text-gray-200 hover:bg-gray-900/60'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{sub.label}</span>
+                {sub.activeDot && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isActive ? 'bg-black/60' : 'bg-amber-400'
+                    }`}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {(visualsSubView === 'media' || showAllSections) && (
+        <div className="space-y-4">
       {/* 1. Canvas Aspect Ratio & Background Media */}
       <AccordionSection
         id="visuals-background-clips"
@@ -672,7 +721,11 @@ export const VisualsTab: React.FC = () => {
           </div>
         )}
       </AccordionSection>
+        </div>
+      )}
 
+      {(visualsSubView === 'effects' || showAllSections) && (
+        <div className="space-y-4">
       {/* 3. Transitions & Cinematic Grading */}
       <AccordionSection
         id="visuals-transitions"
@@ -1243,6 +1296,8 @@ export const VisualsTab: React.FC = () => {
           </div>
         </div>
       </AccordionSection>
+        </div>
+      )}
 
       {/* Thumbnail Studio Shortcut */}
       {!searchFilterQuery.trim() && (

@@ -57,6 +57,9 @@ import {
 
 export type WorkspaceMode = 'video' | 'thumbnail' | 'publish';
 export type TypographySubView = 'arabic' | 'translations' | 'overrides';
+export type AudioSubView = 'source' | 'waveform' | 'mastering';
+export type VisualsSubView = 'media' | 'effects';
+export type BrandingSubView = 'identity' | 'bumpers';
 export type StudioTabId =
   | 'scripture'
   | 'typography'
@@ -153,6 +156,9 @@ interface StudioState {
   workspaceMode: WorkspaceMode;
   activeTab: StudioTabId;
   typographySubView: TypographySubView;
+  audioSubView: AudioSubView;
+  visualsSubView: VisualsSubView;
+  brandingSubView: BrandingSubView;
   isSidebarCollapsed: boolean;
   sidebarWidth: number;
   isTimelineCollapsed: boolean;
@@ -209,6 +215,9 @@ interface StudioState {
   setWorkspaceMode: (mode: WorkspaceMode) => void;
   setActiveTab: (tab: StudioTabId) => void;
   setTypographySubView: (subView: TypographySubView) => void;
+  setAudioSubView: (subView: AudioSubView) => void;
+  setVisualsSubView: (subView: VisualsSubView) => void;
+  setBrandingSubView: (subView: BrandingSubView) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
   setSidebarWidth: (width: number) => void;
@@ -517,6 +526,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   workspaceMode: 'video',
   activeTab: 'scripture',
   typographySubView: 'arabic',
+  audioSubView: 'source',
+  visualsSubView: 'media',
+  brandingSubView: 'identity',
   isSidebarCollapsed: false,
   sidebarWidth: 440,
   isTimelineCollapsed: false,
@@ -591,6 +603,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ activeTab, workspaceMode: mode, typographySubView: nextSubView });
   },
   setTypographySubView: (typographySubView) => set({ typographySubView }),
+  setAudioSubView: (audioSubView) => set({ audioSubView }),
+  setVisualsSubView: (visualsSubView) => set({ visualsSubView }),
+  setBrandingSubView: (brandingSubView) => set({ brandingSubView }),
   setSidebarCollapsed: (isSidebarCollapsed) => set({ isSidebarCollapsed }),
   toggleSidebarCollapsed: () => set((state) => ({ isSidebarCollapsed: !state.isSidebarCollapsed })),
   setSidebarWidth: (sidebarWidth) => set({ sidebarWidth: Math.max(340, Math.min(640, sidebarWidth)) }),
@@ -650,6 +665,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     else mode = 'video';
 
     let nextSubView = get().typographySubView;
+    let nextAudioSubView = get().audioSubView;
+    let nextVisualsSubView = get().visualsSubView;
+    let nextBrandingSubView = get().brandingSubView;
     let shouldEnablePro = get().isProMode;
     if ((tab === 'typography' || tab === 'subtitles') && sectionId) {
       if (sectionId.startsWith('ayah-typography-overrides') || sectionId.startsWith('ayah-override-')) {
@@ -665,8 +683,29 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       }
     } else if (tab === 'subtitles') {
       nextSubView = 'translations';
-    } else if (tab === 'visuals' && sectionId === 'visuals-transitions') {
-      shouldEnablePro = true;
+    } else if (tab === 'audio' && sectionId) {
+      if (sectionId === 'audio-waveform') {
+        nextAudioSubView = 'waveform';
+      } else if (sectionId === 'audio-mastering') {
+        nextAudioSubView = 'mastering';
+      } else {
+        nextAudioSubView = 'source';
+      }
+    } else if (tab === 'visuals' && sectionId) {
+      if (sectionId === 'visuals-transitions') {
+        nextVisualsSubView = 'effects';
+        shouldEnablePro = true;
+      } else if (sectionId === 'visuals-single-photo-effects') {
+        nextVisualsSubView = 'effects';
+      } else {
+        nextVisualsSubView = 'media';
+      }
+    } else if (tab === 'branding' && sectionId) {
+      if (sectionId === 'branding-intro' || sectionId === 'branding-outro') {
+        nextBrandingSubView = 'bumpers';
+      } else {
+        nextBrandingSubView = 'identity';
+      }
     }
 
     set({
@@ -674,6 +713,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       workspaceMode: mode,
       isSidebarCollapsed: false,
       typographySubView: nextSubView,
+      audioSubView: nextAudioSubView,
+      visualsSubView: nextVisualsSubView,
+      brandingSubView: nextBrandingSubView,
       isProMode: shouldEnablePro,
     });
     if (sectionId && typeof window !== 'undefined') {

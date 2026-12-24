@@ -1730,6 +1730,26 @@ export const ThumbnailTab: React.FC = () => {
       {/* ========================================================= */}
       {activeSection === 'presets' && (
         <div className="space-y-4">
+          {/* 1-Click Match Video Look */}
+          <div className="p-3 rounded-xl bg-gradient-to-r from-amber-500/12 via-gray-900/90 to-gray-900/70 border border-amber-500/35 flex items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                <RefreshCw className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>Match Video Look</span>
+              </div>
+              <p className="text-[10px] text-gray-400 mt-0.5 truncate">
+                Pulls colors, frame, blur, grade & ratio from Video Editor (keeps your custom text).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => syncThumbnailFromVideo('look')}
+              className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-bold text-[11px] transition shrink-0 active:scale-95"
+            >
+              Match Look
+            </button>
+          </div>
+
           {/* My Saved Channel Templates */}
           <div className="p-3 rounded-xl bg-gray-900/70 border border-gray-800 space-y-2.5">
             <div className="flex items-center justify-between">
@@ -1962,6 +1982,31 @@ export const ThumbnailTab: React.FC = () => {
 
         return (
         <div className="space-y-4">
+          {/* Brand Sync & Language Mode Status Header */}
+          <div className="px-3 py-2.5 rounded-xl bg-gray-900/80 border border-gray-800 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-gray-200 truncate">
+                Video Reciter:{' '}
+                <span className="text-amber-300">{activeReciter?.name || 'Not selected'}</span>
+              </div>
+              <div className="text-[10px] text-gray-400 mt-0.5">
+                Editing mode:{' '}
+                <span className="text-gray-200 font-medium capitalize">
+                  {langMode === 'calligraphy-english' ? 'English' : langMode}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => syncThumbnailFromVideo('content')}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 font-semibold text-[11px] transition shrink-0"
+              title="Re-sync Surah title, verses, reciter name & portrait from Video Editor"
+            >
+              <RefreshCw className="w-3 h-3 text-amber-400" />
+              <span>Sync Content</span>
+            </button>
+          </div>
+
           {/* 1. Reciter Name & Subtitle Editor (Always visible, works in every language mode) */}
           <div className="p-3.5 rounded-xl bg-gradient-to-br from-amber-500/10 via-gray-950/90 to-gray-950 border border-amber-500/35 space-y-3">
             <div className="flex items-center justify-between">

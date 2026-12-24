@@ -16,27 +16,41 @@ import {
   ArrowRight,
   SlidersHorizontal,
   UserCheck,
+  Monitor,
+  Smartphone,
+  Camera,
+  FileJson,
+  Image,
+  Youtube,
 } from 'lucide-react';
 
 export const ScriptureTab: React.FC = () => {
   const {
     config,
+    updateConfig,
     reciters,
     changeReciter,
     customTimestamp,
     customTimestampPath,
     searchFilterQuery,
     setActiveTab,
+    setWorkspaceMode,
+    applyVideoStylePreset,
+    activeVideoPresetId,
     navigateToTabSection,
   } = useStudioStore(
     useShallow((s) => ({
       config: s.config,
+      updateConfig: s.updateConfig,
       reciters: s.reciters,
       changeReciter: s.changeReciter,
       customTimestamp: s.customTimestamp,
       customTimestampPath: s.customTimestampPath,
       searchFilterQuery: s.searchFilterQuery,
       setActiveTab: s.setActiveTab,
+      setWorkspaceMode: s.setWorkspaceMode,
+      applyVideoStylePreset: s.applyVideoStylePreset,
+      activeVideoPresetId: s.activeVideoPresetId,
       navigateToTabSection: s.navigateToTabSection,
     }))
   );
@@ -56,8 +70,221 @@ export const ScriptureTab: React.FC = () => {
     .map((reciter, idx) => ({ reciter, idx }))
     .filter(({ reciter }) => !reciter.hasLocalLibrary);
 
+  const bgClips = config.backgroundClips || [];
+  const hasRecitationVideoBg = Boolean(
+    config.useRecitationVideoAsBackground && config.recitationVideoPath
+  );
+  const videoClipCount = bgClips.filter(
+    (c) => c.type === 'video' || /\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i.test(c.source)
+  ).length;
+  const visualsStatus = hasRecitationVideoBg
+    ? 'Video BG'
+    : bgClips.length === 1 && videoClipCount === 1
+    ? bgClips[0].loopVideo
+      ? 'Loop BG'
+      : '1 Clip'
+    : bgClips.length === 1
+    ? '1 Photo'
+    : bgClips.length > 1
+    ? `${bgClips.length} Clips`
+    : config.backgroundType === 'image'
+    ? '1 Photo'
+    : 'Preset';
+  const audioIsSynced = Boolean(customTimestamp || isLocalLibraryAudio);
+  const audioStatus = isLocalLibraryAudio
+    ? 'AI Sync'
+    : customTimestamp
+    ? isSalat
+      ? 'Salat'
+      : 'Whisper'
+    : config.useRecitationVideoAudio && config.recitationVideoPath
+    ? 'Video'
+    : isCustomFileAudio
+    ? 'Custom'
+    : 'Qari';
+  const hasSinglePhotoLook = Boolean(activeVideoPresetId?.startsWith('single-photo-'));
+
   return (
     <div className="space-y-4 animate-fade-in pb-10">
+      {/* Guided Readiness Strip & Quick-Start Use-Case Launcher */}
+      {!searchFilterQuery.trim() && (
+        <div className="space-y-3">
+          {/* 4-Step Readiness Strip */}
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-gray-950/90 border border-gray-800/90">
+            <button
+              type="button"
+              onClick={() => navigateToTabSection('scripture', 'scripture-selection')}
+              className="flex flex-col items-start px-2 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 hover:border-emerald-400/50 transition text-left min-w-0"
+              title="Jump to Surah & Verse selection"
+            >
+              <span className="flex items-center gap-1 text-[9px] font-bold text-emerald-300 uppercase tracking-wide">
+                <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                1. Verses
+              </span>
+              <span className="text-[10px] font-mono text-gray-200 truncate w-full">
+                S{config.surahNumber}:{config.fromAyah}-{config.toAyah}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToTabSection('audio', 'audio-source')}
+              className={`flex flex-col items-start px-2 py-1.5 rounded-lg border transition text-left min-w-0 ${
+                audioIsSynced
+                  ? 'bg-emerald-500/10 border-emerald-500/25 hover:border-emerald-400/50'
+                  : 'bg-gray-900/70 border-gray-800 hover:border-amber-500/40'
+              }`}
+              title="Jump to Audio & Sync settings"
+            >
+              <span
+                className={`flex items-center gap-1 text-[9px] font-bold uppercase tracking-wide ${
+                  audioIsSynced ? 'text-emerald-300' : 'text-amber-300'
+                }`}
+              >
+                <Music className="w-2.5 h-2.5 shrink-0" />
+                2. Audio
+              </span>
+              <span className="text-[10px] font-mono text-gray-200 truncate w-full">
+                {audioStatus}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToTabSection('visuals', 'visuals-background-clips')}
+              className="flex flex-col items-start px-2 py-1.5 rounded-lg bg-gray-900/70 border border-gray-800 hover:border-amber-500/40 transition text-left min-w-0"
+              title="Jump to Background Media & Effects"
+            >
+              <span className="flex items-center gap-1 text-[9px] font-bold text-sky-300 uppercase tracking-wide">
+                <Image className="w-2.5 h-2.5 shrink-0" />
+                3. Visuals
+              </span>
+              <span className="text-[10px] font-mono text-gray-200 truncate w-full">
+                {visualsStatus}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setWorkspaceMode('publish')}
+              className="flex flex-col items-start px-2 py-1.5 rounded-lg bg-gray-900/70 border border-gray-800 hover:border-amber-500/40 transition text-left min-w-0"
+              title="Open Publish & SEO workspace"
+            >
+              <span className="flex items-center gap-1 text-[9px] font-bold text-amber-300 uppercase tracking-wide">
+                <Youtube className="w-2.5 h-2.5 shrink-0" />
+                4. Publish
+              </span>
+              <span className="text-[10px] font-mono text-gray-200 truncate w-full">
+                {config.aspectRatio} SEO
+              </span>
+            </button>
+          </div>
+
+          {/* 2x2 Quick-Start Use-Case Launcher */}
+          <div className="p-3 rounded-2xl bg-gray-950/75 border border-gray-800/90 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-white flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                What are you creating?
+              </span>
+              <span className="text-[10px] text-gray-500">1-click setup</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  applyVideoStylePreset('royal-gold');
+                  updateConfig({
+                    aspectRatio: '16:9',
+                    textScaleMultiplier: 1.0,
+                    shortsSafePadding: false,
+                    enableSurahTitleCard: true,
+                  });
+                }}
+                className={`p-2 rounded-xl border text-left transition ${
+                  config.aspectRatio === '16:9' && !hasSinglePhotoLook && !isSalat
+                    ? 'bg-amber-500/15 border-amber-500/50 text-amber-200'
+                    : 'bg-gray-900/80 border-gray-800 text-gray-200 hover:border-amber-500/40'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                  <Monitor className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span className="truncate">YouTube Surah</span>
+                </div>
+                <div className="text-[10px] text-gray-400 mt-0.5 truncate">
+                  16:9 • Title card & gold
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  applyVideoStylePreset('viral-shorts-neon');
+                  updateConfig({
+                    skipIntroForShorts: true,
+                    skipTitleCardForShorts: true,
+                    skipOutroForShorts: true,
+                  });
+                }}
+                className={`p-2 rounded-xl border text-left transition ${
+                  config.aspectRatio === '9:16'
+                    ? 'bg-orange-500/15 border-orange-500/50 text-orange-200'
+                    : 'bg-gray-900/80 border-gray-800 text-gray-200 hover:border-orange-500/40'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                  <Smartphone className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                  <span className="truncate">Shorts / Reels</span>
+                </div>
+                <div className="text-[10px] text-gray-400 mt-0.5 truncate">
+                  9:16 • Instant 0s hook
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  applyVideoStylePreset('single-photo-golden-rays');
+                  navigateToTabSection('visuals', 'visuals-single-photo-effects');
+                }}
+                className={`p-2 rounded-xl border text-left transition ${
+                  hasSinglePhotoLook
+                    ? 'bg-amber-500/15 border-amber-500/50 text-amber-200'
+                    : 'bg-gray-900/80 border-gray-800 text-gray-200 hover:border-amber-500/40'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                  <Camera className="w-3.5 h-3.5 text-yellow-300 shrink-0" />
+                  <span className="truncate">Single-Photo Cinema</span>
+                </div>
+                <div className="text-[10px] text-gray-400 mt-0.5 truncate">
+                  Sunbeams & gilded text
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateToTabSection('audio', 'audio-ai-alignment')}
+                className={`p-2 rounded-xl border text-left transition ${
+                  isSalat || isCustomFileAudio
+                    ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200'
+                    : 'bg-gray-900/80 border-gray-800 text-gray-200 hover:border-emerald-500/40'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                  <FileJson className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="truncate">Salat / Custom Audio</span>
+                </div>
+                <div className="text-[10px] text-gray-400 mt-0.5 truncate">
+                  Whisper JSON & prayer
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 1. Surah, Verse Range, Bismillah & Script Orthography */}
       <AccordionSection
         id="scripture-selection"

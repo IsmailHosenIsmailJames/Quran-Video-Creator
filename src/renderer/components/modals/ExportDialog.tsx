@@ -31,6 +31,9 @@ import {
   Flame,
   Cpu,
   Smartphone,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 const formatDuration = (ms: number): string => {
@@ -58,6 +61,7 @@ export const ExportDialog: React.FC = () => {
     reciters,
     setActiveTab,
     customTimestamp,
+    isProMode,
   } = useStudioStore(
     useShallow((s) => ({
       config: s.config,
@@ -69,6 +73,7 @@ export const ExportDialog: React.FC = () => {
       reciters: s.reciters,
       setActiveTab: s.setActiveTab,
       customTimestamp: s.customTimestamp,
+      isProMode: s.isProMode,
     }))
   );
 
@@ -84,6 +89,11 @@ export const ExportDialog: React.FC = () => {
   const [bundleMessage, setBundleMessage] = useState<string | null>(null);
   const [alsoExportShorts, setAlsoExportShorts] = useState<boolean>(false);
   const [hwInfo, setHwInfo] = useState<HardwareEncoderInfo | null>(null);
+  const [showAdvancedSettings, setShowAdvancedSettings] = useState<boolean>(isProMode);
+
+  useEffect(() => {
+    if (isProMode) setShowAdvancedSettings(true);
+  }, [isProMode]);
 
   const dedupSummary = useMemo(() => {
     if (!isExportModalOpen || !hwInfo) return null;
@@ -429,7 +439,160 @@ export const ExportDialog: React.FC = () => {
         </div>
 
         {/* Modal Content */}
-        <div className="p-6 space-y-5 overflow-y-auto custom-scrollbar flex-1 min-h-0">
+        <div className="p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1 min-h-0">
+          {/* Compact Pre-Flight Summary Strip */}
+          {(() => {
+            const bgClips = config.backgroundClips || [];
+            const videoClips = bgClips.filter(
+              (c) => c.type === 'video' || /\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i.test(c.source)
+            );
+            const hasRecVideoBg = Boolean(
+              config.useRecitationVideoAsBackground && config.recitationVideoPath
+            );
+            const bgLabel = hasRecVideoBg
+              ? 'Recitation Video'
+              : bgClips.length === 1 && videoClips.length === 1
+              ? bgClips[0].loopVideo
+                ? 'Single Loop Video'
+                : '1 Video Clip'
+              : bgClips.length === 1
+              ? 'Single Photo'
+              : bgClips.length > 1
+              ? `${bgClips.length} BG Clips`
+              : config.backgroundType === 'image'
+              ? 'Single Photo'
+              : 'Preset BG';
+            const audioLabel =
+              config.useRecitationVideoAudio && config.recitationVideoPath
+                ? 'Video Audio'
+                : config.customAudioPath && config.recitationSourceMode === 'custom-file'
+                ? 'Custom Audio'
+                : customTimestamp
+                ? 'AI Synced'
+                : 'Qari Ready';
+            return (
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-2 rounded-xl bg-gray-950/80 border border-gray-800/80 text-[11px] text-gray-300">
+                <span className="flex items-center gap-1 text-emerald-300 font-medium">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  Ready
+                </span>
+                <span className="text-gray-700">•</span>
+                <span className="font-mono text-amber-300">{config.aspectRatio}</span>
+                <span className="text-gray-700">•</span>
+                <span>{audioLabel}</span>
+                <span className="text-gray-700">•</span>
+                <span>{bgLabel}</span>
+                <span className="text-gray-700">•</span>
+                <span className="font-mono text-gray-400">
+                  {Math.round(totalDurationInFrames / (config.fps || 30))}s
+                </span>
+              </div>
+            );
+          })()}
+
+          {/* 1-Click Plain-English Export Profiles */}
+          <div className="space-y-2">
+            <label className="text-xs font-medium text-gray-400 block">Choose Export Profile</label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                {
+                  id: 'fast-draft',
+                  label: 'Fast Draft',
+                  specs: '720p • 30fps',
+                  desc: 'Quick preview',
+                  active: config.resolution === '720p' && config.exportQuality === 'fast',
+                  apply: () =>
+                    updateConfig({
+                      resolution: '720p',
+                      fps: 30,
+                      exportQuality: 'fast',
+                      useHardwareEncoder: true,
+                    }),
+                },
+                {
+                  id: 'youtube-hd',
+                  label: 'YouTube HD',
+                  specs: '1080p • 30fps',
+                  desc: 'Recommended',
+                  active:
+                    config.resolution === '1080p' &&
+                    (config.exportQuality || 'balanced') === 'balanced' &&
+                    config.fps === 30,
+                  apply: () =>
+                    updateConfig({
+                      resolution: '1080p',
+                      fps: 30,
+                      exportQuality: 'balanced',
+                      useHardwareEncoder: true,
+                    }),
+                },
+                {
+                  id: '4k-master',
+                  label: '4K Master',
+                  specs: '4K • 30fps',
+                  desc: 'Balanced GPU',
+                  active:
+                    config.resolution === '4k' &&
+                    (config.exportQuality || 'balanced') === 'balanced',
+                  apply: () =>
+                    updateConfig({
+                      resolution: '4k',
+                      fps: 30,
+                      exportQuality: 'balanced',
+                      useHardwareEncoder: true,
+                    }),
+                },
+              ].map((profile) => (
+                <button
+                  key={profile.id}
+                  type="button"
+                  disabled={isExporting}
+                  onClick={profile.apply}
+                  className={`p-2.5 rounded-xl border text-left transition disabled:opacity-50 ${
+                    profile.active
+                      ? 'bg-amber-500/15 border-amber-500/60 text-amber-200 shadow-sm shadow-amber-500/10'
+                      : 'bg-gray-950 border-gray-800 text-gray-300 hover:border-gray-700'
+                  }`}
+                >
+                  <div className="text-xs font-bold truncate">{profile.label}</div>
+                  <div className="text-[10px] font-mono text-gray-400 mt-0.5">{profile.specs}</div>
+                  <div
+                    className={`text-[10px] mt-1 ${
+                      profile.active ? 'text-amber-300 font-medium' : 'text-gray-500'
+                    }`}
+                  >
+                    {profile.desc}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Collapsible Advanced Render Settings */}
+          <div className="rounded-xl border border-gray-800/90 bg-gray-950/50 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedSettings((v) => !v)}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs hover:bg-gray-900/60 transition"
+            >
+              <span className="flex items-center gap-2 text-gray-200 font-semibold">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
+                Advanced Render Settings
+              </span>
+              <span className="flex items-center gap-2 text-[10px] font-mono text-gray-400">
+                <span>
+                  {config.resolution.toUpperCase()} • {config.fps}fps • {config.exportQuality || 'balanced'} • {config.exportPerformanceMode || 'high'}
+                </span>
+                {showAdvancedSettings ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-gray-400" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-gray-400" />
+                )}
+              </span>
+            </button>
+
+            {showAdvancedSettings && (
+              <div className="px-3.5 pb-3.5 pt-2 border-t border-gray-800/80 space-y-4">
           {/* Resolution & FPS */}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
@@ -625,6 +788,9 @@ export const ExportDialog: React.FC = () => {
               </div>
             );
           })()}
+              </div>
+            )}
+          </div>
 
           {/* Hardware Acceleration & Background Optimization Status Pill */}
           {hwInfo && (() => {
@@ -676,23 +842,24 @@ export const ExportDialog: React.FC = () => {
                   <span className="text-[10px] font-mono text-gray-400 shrink-0">
                     • {activeWorkers} workers
                   </span>
-                  {(hwInfo.encoder === 'h264_vaapi' || Boolean(hwInfo.gttMB)) && (
-                    <button
-                      type="button"
-                      disabled={isExporting}
-                      onClick={() =>
-                        updateConfig({ useGpuRasterization: !config.useGpuRasterization })
-                      }
-                      className={`text-[10px] px-1.5 py-0.5 rounded border font-mono transition disabled:opacity-50 ${
-                        config.useGpuRasterization
-                          ? 'bg-violet-500/20 text-violet-300 border-violet-500/40'
-                          : 'bg-gray-900 text-gray-500 border-gray-800 hover:text-gray-300'
-                      }`}
-                      title="Experimental on Linux VAAPI/APU: offload Chromium shadow/canvas rasterization to GPU via ANGLE-EGL using shared GTT memory"
-                    >
-                      GPU Raster: {config.useGpuRasterization ? 'ANGLE-EGL' : 'CPU'}
-                    </button>
-                  )}
+                  {showAdvancedSettings &&
+                    (hwInfo.encoder === 'h264_vaapi' || Boolean(hwInfo.gttMB)) && (
+                      <button
+                        type="button"
+                        disabled={isExporting}
+                        onClick={() =>
+                          updateConfig({ useGpuRasterization: !config.useGpuRasterization })
+                        }
+                        className={`text-[10px] px-1.5 py-0.5 rounded border font-mono transition disabled:opacity-50 ${
+                          config.useGpuRasterization
+                            ? 'bg-violet-500/20 text-violet-300 border-violet-500/40'
+                            : 'bg-gray-900 text-gray-500 border-gray-800 hover:text-gray-300'
+                        }`}
+                        title="Experimental on Linux VAAPI/APU: offload Chromium shadow/canvas rasterization to GPU via ANGLE-EGL using shared GTT memory"
+                      >
+                        GPU Raster: {config.useGpuRasterization ? 'ANGLE-EGL' : 'CPU'}
+                      </button>
+                    )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">

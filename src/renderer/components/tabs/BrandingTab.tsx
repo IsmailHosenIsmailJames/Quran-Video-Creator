@@ -85,12 +85,21 @@ const ActiveReciterTitleCardChip: React.FC = () => {
 };
 
 export const BrandingTab: React.FC = () => {
-  const { config, updateConfig, searchFilterQuery, isProMode } = useStudioStore(
+  const {
+    config,
+    updateConfig,
+    searchFilterQuery,
+    isProMode,
+    brandingSubView,
+    setBrandingSubView,
+  } = useStudioStore(
     useShallow((s) => ({
       config: s.config,
       updateConfig: s.updateConfig,
       searchFilterQuery: s.searchFilterQuery,
       isProMode: s.isProMode,
+      brandingSubView: s.brandingSubView,
+      setBrandingSubView: s.setBrandingSubView,
     }))
   );
   const [imageError, setImageError] = useState(false);
@@ -120,10 +129,57 @@ export const BrandingTab: React.FC = () => {
   const introEnabled = Boolean(config.enableIntroVideo);
   const titleCardEnabled = config.enableSurahTitleCard !== false;
   const outroEnabled = Boolean(config.enableOutroVideo);
+  const showAllSections = searchFilterQuery.trim().length >= 2;
 
   return (
     <div className="space-y-3 text-sm">
-      {/* ─── 1. Starting Intro Clip ─── */}
+      {/* Sticky Sub-View Navigation Segmented Control */}
+      <div className="sticky top-0 z-20 -mx-1 px-1 py-1 bg-gray-900/95 backdrop-blur-md">
+        <div className="flex p-1 bg-gray-950/90 border border-gray-800 rounded-xl gap-1">
+          {[
+            {
+              id: 'identity' as const,
+              label: 'Title & Logo',
+              icon: Sparkles,
+              activeDot: titleCardEnabled || Boolean(config.showBranding),
+            },
+            {
+              id: 'bumpers' as const,
+              label: 'Intro & Outro',
+              icon: Film,
+              activeDot: introEnabled || outroEnabled,
+            },
+          ].map((sub) => {
+            const Icon = sub.icon;
+            const isActive = brandingSubView === sub.id;
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => setBrandingSubView(sub.id)}
+                className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all ${
+                  isActive
+                    ? 'bg-amber-500 text-black shadow-md shadow-amber-500/20 font-bold'
+                    : 'text-gray-400 hover:text-gray-200 hover:bg-gray-900/60'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{sub.label}</span>
+                {sub.activeDot && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isActive ? 'bg-black/60' : 'bg-emerald-400'
+                    }`}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {(brandingSubView === 'bumpers' || showAllSections) && (
+      /* ─── 1. Starting Intro Clip ─── */
       <AccordionSection
         id="branding-intro"
         title="Starting Intro Clip"
@@ -145,7 +201,10 @@ export const BrandingTab: React.FC = () => {
       >
         <BumperConfigSection variant="intro" />
       </AccordionSection>
+      )}
 
+      {(brandingSubView === 'identity' || showAllSections) && (
+        <div className="space-y-3">
       {/* ─── 2. Surah Title & Reciter Info Screen ─── */}
       <AccordionSection
         id="branding-title-card"
@@ -643,8 +702,11 @@ export const BrandingTab: React.FC = () => {
           </div>
         )}
       </AccordionSection>
+        </div>
+      )}
 
-      {/* ─── 4. Ending Outro Clip ─── */}
+      {(brandingSubView === 'bumpers' || showAllSections) && (
+      /* ─── 4. Ending Outro Clip ─── */
       <AccordionSection
         id="branding-outro"
         title="Ending Outro Clip"
@@ -667,6 +729,7 @@ export const BrandingTab: React.FC = () => {
       >
         <BumperConfigSection variant="outro" />
       </AccordionSection>
+      )}
     </div>
   );
 };
