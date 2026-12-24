@@ -16,6 +16,7 @@ export interface VideoEncodeArgsOptions {
 export interface VideoEncodeArgsResult {
   preInputArgs: string[];
   vfSuffix: string;
+  yuvVfSuffix: string;
   codecArgs: string[];
   encoderUsed: HardwareEncoderInfo['encoder'];
   isHardware: boolean;
@@ -602,21 +603,24 @@ class HardwareAccelService {
       '90000',
     ];
 
-    const bt709Yuv420Suffix =
-      'scale=out_color_matrix=bt709:out_range=tv:flags=lanczos,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv';
-    const bt709Nv12Suffix =
-      'scale=out_color_matrix=bt709:out_range=tv:flags=lanczos,format=nv12,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv';
+    const bt709Yuv420Base =
+      'format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv';
+    const bt709Nv12Base =
+      'format=nv12,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv';
+    const bt709Yuv420Suffix = `scale=out_color_matrix=bt709:out_range=tv:flags=lanczos,${bt709Yuv420Base}`;
+    const bt709Nv12Suffix = `scale=out_color_matrix=bt709:out_range=tv:flags=lanczos,${bt709Nv12Base}`;
 
     if (targetEncoder === 'libx264') {
-      const preset =
-        quality === 'fast'
-          ? 'ultrafast'
-          : quality === 'master'
-          ? 'medium'
-          : 'veryfast';
+      const preset = isProxy
+        ? 'superfast'
+        : quality === 'fast'
+        ? 'ultrafast'
+        : quality === 'master'
+        ? 'medium'
+        : 'veryfast';
 
       const crf = isProxy
-        ? 15
+        ? 13
         : is4K
         ? quality === 'fast'
           ? 20
@@ -638,6 +642,7 @@ class HardwareAccelService {
       return {
         preInputArgs: [],
         vfSuffix: bt709Yuv420Suffix,
+        yuvVfSuffix: bt709Yuv420Base,
         codecArgs: [
           '-c:v',
           'libx264',
@@ -656,7 +661,7 @@ class HardwareAccelService {
 
     if (targetEncoder === 'h264_vaapi') {
       const qp = isProxy
-        ? 14
+        ? 12
         : is4K
         ? quality === 'fast'
           ? 19
@@ -673,6 +678,7 @@ class HardwareAccelService {
       return {
         preInputArgs: ['-vaapi_device', device],
         vfSuffix: `${bt709Nv12Suffix},hwupload`,
+        yuvVfSuffix: `${bt709Nv12Base},hwupload`,
         codecArgs: [
           '-c:v',
           'h264_vaapi',
@@ -690,7 +696,7 @@ class HardwareAccelService {
     if (targetEncoder === 'h264_nvenc') {
       const preset = quality === 'fast' ? 'p2' : 'p4';
       const cq = isProxy
-        ? 15
+        ? 13
         : is4K
         ? quality === 'fast'
           ? 19
@@ -704,8 +710,8 @@ class HardwareAccelService {
         : 17;
       const bitrate = isProxy
         ? is4K
-          ? '48M'
-          : '24M'
+          ? '60M'
+          : '30M'
         : is4K
         ? quality === 'fast'
           ? '32M'
@@ -717,11 +723,12 @@ class HardwareAccelService {
         : quality === 'fast'
         ? '12M'
         : '18M';
-      const maxrate = isProxy ? (is4K ? '64M' : '32M') : is4K ? '56M' : is720p ? '14M' : '26M';
+      const maxrate = isProxy ? (is4K ? '80M' : '40M') : is4K ? '56M' : is720p ? '14M' : '26M';
 
       return {
         preInputArgs: [],
         vfSuffix: bt709Yuv420Suffix,
+        yuvVfSuffix: bt709Yuv420Base,
         codecArgs: [
           '-c:v',
           'h264_nvenc',
@@ -747,7 +754,7 @@ class HardwareAccelService {
     if (targetEncoder === 'h264_amf') {
       const amfQuality = quality === 'fast' ? 'speed' : 'balanced';
       const qp = isProxy
-        ? 15
+        ? 13
         : is4K
         ? quality === 'fast'
           ? 19
@@ -763,6 +770,7 @@ class HardwareAccelService {
       return {
         preInputArgs: [],
         vfSuffix: bt709Yuv420Suffix,
+        yuvVfSuffix: bt709Yuv420Base,
         codecArgs: [
           '-c:v',
           'h264_amf',
@@ -786,7 +794,7 @@ class HardwareAccelService {
     if (targetEncoder === 'h264_qsv') {
       const preset = quality === 'fast' ? 'veryfast' : 'fast';
       const globalQuality = isProxy
-        ? 15
+        ? 13
         : is4K
         ? quality === 'fast'
           ? 19
@@ -802,6 +810,7 @@ class HardwareAccelService {
       return {
         preInputArgs: [],
         vfSuffix: bt709Nv12Suffix,
+        yuvVfSuffix: bt709Nv12Base,
         codecArgs: [
           '-c:v',
           'h264_qsv',
@@ -821,8 +830,8 @@ class HardwareAccelService {
     // h264_videotoolbox
     const vtBitrate = isProxy
       ? is4K
-        ? '48M'
-        : '24M'
+        ? '60M'
+        : '30M'
       : is4K
       ? quality === 'fast'
         ? '32M'
@@ -838,6 +847,7 @@ class HardwareAccelService {
     return {
       preInputArgs: [],
       vfSuffix: bt709Yuv420Suffix,
+      yuvVfSuffix: bt709Yuv420Base,
       codecArgs: [
         '-c:v',
         'h264_videotoolbox',

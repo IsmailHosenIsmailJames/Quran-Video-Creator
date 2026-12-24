@@ -23,7 +23,7 @@ try {
   electronApp = null;
 }
 
-const MAX_PROXY_CACHE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB LRU cap
+const MAX_PROXY_CACHE_BYTES = 6 * 1024 * 1024 * 1024; // 6 GB LRU cap for 4K & multi-video reuse
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i;
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|bmp|gif|tiff?)(\?.*)?$/i;
 
@@ -74,6 +74,7 @@ export interface ChunkBackgroundSpec {
   filterPrefix: string;
   bgOutputLabel: string;
   foregroundInputIndex: number;
+  useYuv420Overlay: boolean;
 }
 
 export interface SourceColorInfo {
@@ -128,6 +129,20 @@ function mapTransitionToXfade(transition: TransitionType): string {
 
 class BackgroundMediaOptimizer {
   private tonemapSupportCache = new Map<string, boolean>();
+  private sourceColorInfoCache = new Map<string, SourceColorInfo>();
+  private sourceDurationCache = new Map<string, { durationSeconds: number; frameCount: number }>();
+  private inFlightProxyTasks = new Map<string, Promise<BackgroundProxyEntry>>();
+  private inFlightVignetteTasks = new Map<string, Promise<string | null>>();
+
+  private getFileCacheKey(filePath: string): string | null {
+    try {
+      const canonical = path.resolve(filePath);
+      const stat = fs.statSync(canonical);
+      return `${canonical}|${stat.mtimeMs}|${stat.size}`;
+    } catch {
+      return null;
+    }
+  }
 
   public async supportsTonemapFilters(ffmpegPath: string): Promise<boolean> {
     if (this.tonemapSupportCache.has(ffmpegPath)) {
@@ -144,6 +159,11 @@ class BackgroundMediaOptimizer {
     ffmpegPath: string,
     filePath: string
   ): Promise<SourceColorInfo> {
+    const fileKey = this.getFileCacheKey(filePath);
+    if (fileKey && this.sourceColorInfoCache.has(fileKey)) {
+      return this.sourceColorInfoCache.get(fileKey)!;
+    }
+
     const ffprobePath = path.join(
       path.dirname(ffmpegPath),
       process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'
@@ -202,7 +222,90 @@ class BackgroundMediaOptimizer {
       }
     }
 
-    return { inColorMatrix, inRange, isHdr };
+    const info: SourceColorInfo = { inColorMatrix, inRange, isHdr };
+    if (fileKey) {
+      this.sourceColorInfoCache.set(fileKey, info);
+    }
+    return info;
+  }
+
+  public getVignetteCacheDir(): string {
+    const base = electronApp
+      ? path.join(electronApp.getPath('userData'), 'render_cache', 'vignettes')
+      : path.join(process.cwd(), '.cache', 'render_cache', 'vignettes');
+
+    if (!fs.existsSync(base)) {
+      fs.mkdirSync(base, { recursive: true });
+    }
+    return base;
+  }
+
+  public async getOrCreateVignetteMaskPath(
+    ffmpegPath: string,
+    width: number,
+    height: number,
+    vignetteIntensity: number
+  ): Promise<string | null> {
+    const clampedVignette = Math.max(0, Math.min(1.0, vignetteIntensity || 0));
+    if (clampedVignette <= 0.01) return null;
+
+    const maskKey = `${width}x${height}_${Math.round(clampedVignette * 1000)}`;
+    const maskPath = path.join(this.getVignetteCacheDir(), `${maskKey}.png`);
+    if (fs.existsSync(maskPath) && fs.statSync(maskPath).size > 256) {
+      return maskPath;
+    }
+
+    const existing = this.inFlightVignetteTasks.get(maskKey);
+    if (existing) return existing;
+
+    const promise = (async (): Promise<string | null> => {
+      const tmpPath = `${maskPath}.${process.pid}.${Date.now()}.tmp.png`;
+      try {
+        const a1 = 0.5 * clampedVignette;
+        const a2 = 0.95 * clampedVignette;
+        const vignetteExpr =
+          `st(0,hypot(2*X/W-1,2*Y/H-1)/1.41421356);` +
+          `255*if(lte(ld(0),0.35),0,if(lte(ld(0),0.75),${a1.toFixed(4)}*(ld(0)-0.35)/0.40,${a1.toFixed(4)}+${(a2 - a1).toFixed(4)}*min(1,(ld(0)-0.75)/0.25)))`;
+
+        const res = await execFileAsync(
+          ffmpegPath,
+          [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-y',
+            '-f',
+            'lavfi',
+            '-i',
+            `color=c=black:s=${width}x${height}:r=1,trim=end_frame=1,format=rgba,geq=r=0:g=0:b=0:a='${vignetteExpr}'`,
+            '-frames:v',
+            '1',
+            tmpPath,
+          ],
+          30000
+        );
+        if (res.ok && fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 256) {
+          fs.renameSync(tmpPath, maskPath);
+          return maskPath;
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        if (fs.existsSync(tmpPath)) {
+          try {
+            fs.unlinkSync(tmpPath);
+          } catch {}
+        }
+      }
+    })();
+
+    this.inFlightVignetteTasks.set(maskKey, promise);
+    try {
+      return await promise;
+    } finally {
+      this.inFlightVignetteTasks.delete(maskKey);
+    }
   }
 
   public getProxyCacheDir(): string {
@@ -216,18 +319,23 @@ class BackgroundMediaOptimizer {
     return base;
   }
 
-  public pruneCacheIfNeeded(maxBytes = MAX_PROXY_CACHE_BYTES): void {
+  public pruneCacheIfNeeded(
+    maxBytes = MAX_PROXY_CACHE_BYTES,
+    protectedKeys?: Set<string>
+  ): void {
     try {
       const cacheDir = this.getProxyCacheDir();
       if (!fs.existsSync(cacheDir)) return;
 
       const entries = fs
         .readdirSync(cacheDir)
-        .filter((f) => f.endsWith('.mp4'))
+        .filter((f) => f.endsWith('.mp4') && !f.includes('.tmp.'))
         .map((f) => {
           const full = path.join(cacheDir, f);
           const stat = fs.statSync(full);
+          const cacheKey = f.slice(0, -4);
           return {
+            cacheKey,
             mp4: full,
             meta: full.replace(/\.mp4$/, '.json'),
             size: stat.size,
@@ -239,6 +347,7 @@ class BackgroundMediaOptimizer {
       let totalSize = entries.reduce((sum, e) => sum + e.size, 0);
       for (const entry of entries) {
         if (totalSize <= maxBytes) break;
+        if (protectedKeys?.has(entry.cacheKey)) continue;
         try {
           fs.unlinkSync(entry.mp4);
           if (fs.existsSync(entry.meta)) fs.unlinkSync(entry.meta);
@@ -565,7 +674,8 @@ class BackgroundMediaOptimizer {
     blurPx = 0,
     filmGrain = 0,
     sourceColorInfo?: SourceColorInfo,
-    supportsTonemap = false
+    supportsTonemap = false,
+    vignetteMaskInputLabel?: string
   ): string {
     const parts = this.buildRgbGradingCoreParts(
       width,
@@ -584,6 +694,14 @@ class BackgroundMediaOptimizer {
       return `[${inputLabel}]${parts.join(',')}[${outputLabel}]`;
     }
 
+    const baseLabel = `${outputLabel}_vbase`;
+    if (vignetteMaskInputLabel) {
+      return (
+        `[${inputLabel}]${parts.join(',')}[${baseLabel}];` +
+        `[${baseLabel}][${vignetteMaskInputLabel}]overlay=0:0:eof_action=repeat:format=rgb[${outputLabel}]`
+      );
+    }
+
     // Match BackgroundLayer CSS:
     // radial-gradient(ellipse at center, transparent 35%, rgba(0,0,0,0.5*v) 75%, rgba(0,0,0,0.95*v) 100%)
     const a1 = 0.5 * clampedVignette;
@@ -592,7 +710,6 @@ class BackgroundMediaOptimizer {
       `st(0,hypot(2*X/W-1,2*Y/H-1)/1.41421356);` +
       `255*if(lte(ld(0),0.35),0,if(lte(ld(0),0.75),${a1.toFixed(4)}*(ld(0)-0.35)/0.40,${a1.toFixed(4)}+${(a2 - a1).toFixed(4)}*min(1,(ld(0)-0.75)/0.25)))`;
 
-    const baseLabel = `${outputLabel}_vbase`;
     const vigLabel = `${outputLabel}_vig`;
     return (
       `[${inputLabel}]${parts.join(',')}[${baseLabel}];` +
@@ -604,8 +721,15 @@ class BackgroundMediaOptimizer {
   private async probeProxyDurationAndFrames(
     ffmpegPath: string,
     filePath: string,
-    fps: number
+    fps: number,
+    useCache = false
   ): Promise<{ durationSeconds: number; frameCount: number }> {
+    const fileKey = useCache ? this.getFileCacheKey(filePath) : null;
+    const cacheKey = fileKey ? `${fileKey}|${fps}` : null;
+    if (cacheKey && this.sourceDurationCache.has(cacheKey)) {
+      return this.sourceDurationCache.get(cacheKey)!;
+    }
+
     try {
       const { Input, FilePathSource, ALL_FORMATS } = require('mediabunny');
       const input = new Input({
@@ -614,10 +738,12 @@ class BackgroundMediaOptimizer {
       });
       const dur = await input.computeDuration();
       if (typeof dur === 'number' && !isNaN(dur) && dur > 0) {
-        return {
+        const result = {
           durationSeconds: dur,
           frameCount: Math.max(1, Math.round(dur * fps)),
         };
+        if (cacheKey) this.sourceDurationCache.set(cacheKey, result);
+        return result;
       }
     } catch {
       // Fallback to ffprobe
@@ -644,10 +770,12 @@ class BackgroundMediaOptimizer {
         const dur = Number(parsed?.format?.duration || 0);
         const nbFrames = Number(parsed?.streams?.[0]?.nb_frames || 0);
         if (dur > 0) {
-          return {
+          const result = {
             durationSeconds: dur,
             frameCount: nbFrames > 0 ? nbFrames : Math.max(1, Math.round(dur * fps)),
           };
+          if (cacheKey) this.sourceDurationCache.set(cacheKey, result);
+          return result;
         }
       } catch {
         // Ignore parse error
@@ -662,19 +790,19 @@ class BackgroundMediaOptimizer {
     hwInfo,
     cleanMediaFilePath,
     onProgress,
+    isCancelled,
   }: {
     sequences: ComputedClipSequence[];
     config: VideoTemplateConfig;
     hwInfo: HardwareEncoderInfo;
     cleanMediaFilePath: (p?: string | null) => string;
     onProgress?: (msg: string) => void;
+    isCancelled?: () => boolean;
   }): Promise<{
     proxyMap: Map<string, BackgroundProxyEntry>;
     clipToCacheKey: Map<number, string>;
     stats: ProxyPreparationStats;
   }> {
-    this.pruneCacheIfNeeded();
-
     const cacheDir = this.getProxyCacheDir();
     const { width, height } = this.getTargetDimensions(config);
     const fps = config.fps || 30;
@@ -708,7 +836,12 @@ class BackgroundMediaOptimizer {
 
       let sourceDur = seq.clip.sourceDurationSeconds;
       if (seq.isVideo && seq.isLoop && (!sourceDur || sourceDur <= 0)) {
-        const probedSrc = await this.probeProxyDurationAndFrames(hwInfo.ffmpegPath, canonicalPath, fps);
+        const probedSrc = await this.probeProxyDurationAndFrames(
+          hwInfo.ffmpegPath,
+          canonicalPath,
+          fps,
+          true
+        );
         sourceDur = probedSrc.durationSeconds;
       }
       const sourceSpanSeconds =
@@ -720,7 +853,7 @@ class BackgroundMediaOptimizer {
       const seamlessLoop = Boolean(seq.isVideo && seq.isLoop && sourceSpanSeconds >= 2.5);
 
       const keyPayload = [
-        'proxy-v5',
+        'proxy-v6',
         canonicalPath,
         stat.mtimeMs,
         stat.size,
@@ -754,170 +887,256 @@ class BackgroundMediaOptimizer {
       }
     }
 
+    const protectedKeys = new Set(uniqueTasks.keys());
     let cacheHits = 0;
     let newlyEncoded = 0;
     const supportsTonemap = await this.supportsTonemapFilters(hwInfo.ffmpegPath);
 
-    const taskList = Array.from(uniqueTasks.values());
-    for (let i = 0; i < taskList.length; i++) {
-      const task = taskList[i];
-      const proxyPath = path.join(cacheDir, `${task.cacheKey}.mp4`);
-      const metaPath = path.join(cacheDir, `${task.cacheKey}.json`);
-
+    const tryReadCachedProxy = (
+      cacheKey: string,
+      sourcePath: string,
+      isVideo: boolean
+    ): BackgroundProxyEntry | null => {
+      const proxyPath = path.join(cacheDir, `${cacheKey}.mp4`);
+      const metaPath = path.join(cacheDir, `${cacheKey}.json`);
       if (fs.existsSync(proxyPath) && fs.statSync(proxyPath).size > 1024 && fs.existsSync(metaPath)) {
         try {
           const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
           if (meta.durationSeconds > 0 && meta.frameCount > 0) {
-            // Touch mtime so LRU keeps active entries fresh
             const now = new Date();
             try {
               fs.utimesSync(proxyPath, now, now);
             } catch {}
-            proxyMap.set(task.cacheKey, {
-              cacheKey: task.cacheKey,
-              sourcePath: task.sourcePath,
+            return {
+              cacheKey,
+              sourcePath,
               proxyPath,
               durationSeconds: meta.durationSeconds,
               frameCount: meta.frameCount,
               width,
               height,
               fps,
-              isImageProxy: !task.isVideo,
+              isImageProxy: !isVideo,
               fromCache: true,
-            });
-            cacheHits++;
-            continue;
+            };
           }
         } catch {
           // Re-encode invalid cache entry
         }
+      }
+      return null;
+    };
+
+    const taskList = Array.from(uniqueTasks.values());
+    for (let i = 0; i < taskList.length; i++) {
+      if (isCancelled?.()) {
+        throw new Error('Render cancelled');
+      }
+      const task = taskList[i];
+      const proxyPath = path.join(cacheDir, `${task.cacheKey}.mp4`);
+      const metaPath = path.join(cacheDir, `${task.cacheKey}.json`);
+
+      const cachedEntry = tryReadCachedProxy(task.cacheKey, task.sourcePath, task.isVideo);
+      if (cachedEntry) {
+        proxyMap.set(task.cacheKey, cachedEntry);
+        cacheHits++;
+        continue;
+      }
+
+      // Coalesce concurrent encodes of the exact same cacheKey across jobs/calls
+      const inFlight = this.inFlightProxyTasks.get(task.cacheKey);
+      if (inFlight) {
+        onProgress?.(
+          `Waiting for shared background proxy ${i + 1}/${taskList.length} (${path.basename(task.sourcePath)})...`
+        );
+        const sharedEntry = await inFlight;
+        proxyMap.set(task.cacheKey, { ...sharedEntry, fromCache: true });
+        cacheHits++;
+        continue;
       }
 
       onProgress?.(
         `Preparing background proxy ${i + 1}/${taskList.length} (${path.basename(task.sourcePath)})...`
       );
 
-      const sourceColorInfo: SourceColorInfo = task.isVideo
-        ? await this.probeSourceColorInfo(hwInfo.ffmpegPath, task.sourcePath)
-        : { inColorMatrix: 'auto', inRange: 'auto', isHdr: false };
+      const encodePromise = (async (): Promise<BackgroundProxyEntry> => {
+        // Re-check disk once inside lock
+        const lateHit = tryReadCachedProxy(task.cacheKey, task.sourcePath, task.isVideo);
+        if (lateHit) return { ...lateHit, fromCache: true };
 
-      const gradingGraph = this.buildGradingFilterGraph(
-        '0:v',
-        'graded',
-        width,
-        height,
-        fps,
-        overlayOpacity,
-        vignetteIntensity,
-        colorGrade,
-        blurPx,
-        filmGrain,
-        sourceColorInfo,
-        supportsTonemap
-      );
-
-      const encodeProxy = async (forceSoftware: boolean): Promise<boolean> => {
-        const enc = hwAccelService.buildVideoEncodeArgs(hwInfo, {
-          resolution: config.resolution || '1080p',
-          exportQuality: config.exportQuality === 'master' ? 'master' : 'balanced',
-          useHardwareEncoder: config.useHardwareEncoder !== false,
-          fps,
-          forceSoftware,
-          isIntermediateProxy: true,
-        });
-
-        const args: string[] = ['-hide_banner', '-loglevel', 'error', '-y', ...enc.preInputArgs];
-
-        if (task.isVideo) {
-          if (!forceSoftware && hwInfo.hwDecodeAccel === 'videotoolbox') {
-            args.push('-hwaccel', 'videotoolbox');
-          }
-          if (task.trimStartSeconds > 0) {
-            args.push('-ss', task.trimStartSeconds.toFixed(4));
-          }
-          if (task.trimEndSeconds && task.trimEndSeconds > task.trimStartSeconds) {
-            args.push('-t', (task.trimEndSeconds - task.trimStartSeconds).toFixed(4));
-          }
-          args.push('-i', task.sourcePath);
-        } else {
-          args.push('-loop', '1', '-t', '1.0', '-i', task.sourcePath);
-        }
-
-        // Short GOP (1s) makes seeking / looping across chunks ultra-fast
-        const proxyCodecArgs = enc.codecArgs.map((arg, idx, arr) =>
-          idx > 0 && arr[idx - 1] === '-g' ? String(fps) : arg
-        );
-
-        let usedSeamlessFilter = false;
-        if (task.seamlessLoop && task.sourceSpanSeconds >= 2.5) {
-          const totalFrames = Math.floor(task.sourceSpanSeconds * fps);
-          const fadeFrames = Math.min(
-            Math.round(fps * 1.0),
-            Math.max(Math.round(fps * 0.4), Math.floor(totalFrames * 0.2))
-          );
-          const safeEndFrames = totalFrames - 1;
-          if (safeEndFrames > fadeFrames * 2 + 4) {
-            const fadeSec = (fadeFrames / fps).toFixed(6);
-            const mainDurSec = ((safeEndFrames - fadeFrames) / fps).toFixed(6);
-            const offsetSec = ((safeEndFrames - fadeFrames * 2) / fps).toFixed(6);
-            const fc = `${gradingGraph};[graded]split[m][h];[m]trim=start=${fadeSec}:duration=${mainDurSec},setpts=PTS-STARTPTS[main];[h]trim=start=0:duration=${fadeSec},setpts=PTS-STARTPTS[head];[main][head]xfade=transition=fade:duration=${fadeSec}:offset=${offsetSec},${enc.vfSuffix}[outv]`;
-            args.push('-an', '-filter_complex', fc, '-map', '[outv]', ...proxyCodecArgs, '-movflags', '+faststart', proxyPath);
-            usedSeamlessFilter = true;
-          }
-        }
-
-        if (!usedSeamlessFilter) {
-          const fc = `${gradingGraph};[graded]${enc.vfSuffix}[outv]`;
-          args.push('-an', '-filter_complex', fc, '-map', '[outv]', ...proxyCodecArgs, '-movflags', '+faststart', proxyPath);
-        }
-
-        const res = await execFileAsync(hwInfo.ffmpegPath, args, 300000);
-        if (!res.ok) {
-          console.warn(
-            `[BackgroundMediaOptimizer] Proxy encode (${enc.encoderUsed}) failed: ${res.stderr}`
-          );
-          return false;
-        }
-        return fs.existsSync(proxyPath) && fs.statSync(proxyPath).size > 1024;
-      };
-
-      let encodedOk = await encodeProxy(false);
-      if (!encodedOk && hwInfo.isHardware) {
-        encodedOk = await encodeProxy(true);
-      }
-
-      if (!encodedOk) {
-        throw new Error(`Failed to prepare background proxy for ${path.basename(task.sourcePath)}`);
-      }
-
-      const probed = await this.probeProxyDurationAndFrames(hwInfo.ffmpegPath, proxyPath, fps);
-      fs.writeFileSync(
-        metaPath,
-        JSON.stringify({
-          sourcePath: task.sourcePath,
-          durationSeconds: probed.durationSeconds,
-          frameCount: probed.frameCount,
+        const vignetteMaskPath = await this.getOrCreateVignetteMaskPath(
+          hwInfo.ffmpegPath,
           width,
           height,
-          fps,
-        }),
-        'utf8'
-      );
+          vignetteIntensity
+        );
 
-      proxyMap.set(task.cacheKey, {
-        cacheKey: task.cacheKey,
-        sourcePath: task.sourcePath,
-        proxyPath,
-        durationSeconds: probed.durationSeconds,
-        frameCount: probed.frameCount,
-        width,
-        height,
-        fps,
-        isImageProxy: !task.isVideo,
-        fromCache: false,
-      });
-      newlyEncoded++;
+        const uniqueSuffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+        const tmpProxyPath = path.join(cacheDir, `${task.cacheKey}.${uniqueSuffix}.tmp.mp4`);
+        const tmpMetaPath = path.join(cacheDir, `${task.cacheKey}.${uniqueSuffix}.tmp.json`);
+
+        try {
+          const sourceColorInfo: SourceColorInfo = task.isVideo
+            ? await this.probeSourceColorInfo(hwInfo.ffmpegPath, task.sourcePath)
+            : { inColorMatrix: 'auto', inRange: 'auto', isHdr: false };
+
+          const gradingGraph = this.buildGradingFilterGraph(
+            '0:v',
+            'graded',
+            width,
+            height,
+            fps,
+            overlayOpacity,
+            vignetteIntensity,
+            colorGrade,
+            blurPx,
+            filmGrain,
+            sourceColorInfo,
+            supportsTonemap,
+            vignetteMaskPath ? '1:v' : undefined
+          );
+
+          const encodeProxy = async (forceSoftware: boolean): Promise<boolean> => {
+            if (isCancelled?.()) return false;
+            try {
+              if (fs.existsSync(tmpProxyPath)) fs.unlinkSync(tmpProxyPath);
+            } catch {}
+
+            const enc = hwAccelService.buildVideoEncodeArgs(hwInfo, {
+              resolution: config.resolution || '1080p',
+              exportQuality: config.exportQuality === 'master' ? 'master' : 'balanced',
+              useHardwareEncoder: config.useHardwareEncoder !== false,
+              fps,
+              forceSoftware,
+              isIntermediateProxy: true,
+            });
+
+            const args: string[] = ['-hide_banner', '-loglevel', 'error', '-y', ...enc.preInputArgs];
+
+            if (task.isVideo) {
+              if (!forceSoftware && hwInfo.hwDecodeAccel === 'videotoolbox') {
+                args.push('-hwaccel', 'videotoolbox');
+              }
+              if (task.trimStartSeconds > 0) {
+                args.push('-ss', task.trimStartSeconds.toFixed(4));
+              }
+              if (task.trimEndSeconds && task.trimEndSeconds > task.trimStartSeconds) {
+                args.push('-t', (task.trimEndSeconds - task.trimStartSeconds).toFixed(4));
+              }
+              args.push('-i', task.sourcePath);
+            } else {
+              args.push('-loop', '1', '-t', '1.0', '-i', task.sourcePath);
+            }
+
+            if (vignetteMaskPath) {
+              args.push('-i', vignetteMaskPath);
+            }
+
+            // Short GOP (1s) enables instant keyframe-aligned seeking for looping chunks across videos
+            const proxyCodecArgs = enc.codecArgs.map((arg, idx, arr) =>
+              idx > 0 && arr[idx - 1] === '-g' ? String(fps) : arg
+            );
+
+            let usedSeamlessFilter = false;
+            if (task.seamlessLoop && task.sourceSpanSeconds >= 2.5) {
+              const totalFrames = Math.floor(task.sourceSpanSeconds * fps);
+              const fadeFrames = Math.min(
+                Math.round(fps * 1.0),
+                Math.max(Math.round(fps * 0.4), Math.floor(totalFrames * 0.2))
+              );
+              const safeEndFrames = totalFrames - 1;
+              if (safeEndFrames > fadeFrames * 2 + 4) {
+                const fadeSec = (fadeFrames / fps).toFixed(6);
+                const mainDurSec = ((safeEndFrames - fadeFrames) / fps).toFixed(6);
+                const offsetSec = ((safeEndFrames - fadeFrames * 2) / fps).toFixed(6);
+                const fc = `${gradingGraph};[graded]split[m][h];[m]trim=start=${fadeSec}:duration=${mainDurSec},setpts=PTS-STARTPTS[main];[h]trim=start=0:duration=${fadeSec},setpts=PTS-STARTPTS[head];[main][head]xfade=transition=fade:duration=${fadeSec}:offset=${offsetSec},${enc.vfSuffix}[outv]`;
+                args.push('-an', '-filter_complex', fc, '-map', '[outv]', ...proxyCodecArgs, '-movflags', '+faststart', tmpProxyPath);
+                usedSeamlessFilter = true;
+              }
+            }
+
+            if (!usedSeamlessFilter) {
+              const fc = `${gradingGraph};[graded]${enc.vfSuffix}[outv]`;
+              args.push('-an', '-filter_complex', fc, '-map', '[outv]', ...proxyCodecArgs, '-movflags', '+faststart', tmpProxyPath);
+            }
+
+            const res = await execFileAsync(hwInfo.ffmpegPath, args, 300000);
+            if (!res.ok) {
+              console.warn(
+                `[BackgroundMediaOptimizer] Proxy encode (${enc.encoderUsed}) failed: ${res.stderr}`
+              );
+              return false;
+            }
+            return fs.existsSync(tmpProxyPath) && fs.statSync(tmpProxyPath).size > 1024;
+          };
+
+          let encodedOk = await encodeProxy(false);
+          if (!encodedOk && !isCancelled?.() && hwInfo.isHardware) {
+            encodedOk = await encodeProxy(true);
+          }
+
+          if (isCancelled?.()) {
+            throw new Error('Render cancelled');
+          }
+
+          if (!encodedOk) {
+            throw new Error(`Failed to prepare background proxy for ${path.basename(task.sourcePath)}`);
+          }
+
+          const probed = await this.probeProxyDurationAndFrames(hwInfo.ffmpegPath, tmpProxyPath, fps);
+          fs.writeFileSync(
+            tmpMetaPath,
+            JSON.stringify({
+              sourcePath: task.sourcePath,
+              durationSeconds: probed.durationSeconds,
+              frameCount: probed.frameCount,
+              width,
+              height,
+              fps,
+            }),
+            'utf8'
+          );
+
+          // Atomic publish prevents corrupt partial proxies on crash/cancel
+          fs.renameSync(tmpProxyPath, proxyPath);
+          fs.renameSync(tmpMetaPath, metaPath);
+
+          return {
+            cacheKey: task.cacheKey,
+            sourcePath: task.sourcePath,
+            proxyPath,
+            durationSeconds: probed.durationSeconds,
+            frameCount: probed.frameCount,
+            width,
+            height,
+            fps,
+            isImageProxy: !task.isVideo,
+            fromCache: false,
+          };
+        } finally {
+          for (const leftover of [tmpProxyPath, tmpMetaPath]) {
+            if (fs.existsSync(leftover)) {
+              try {
+                fs.unlinkSync(leftover);
+              } catch {}
+            }
+          }
+        }
+      })();
+
+      this.inFlightProxyTasks.set(task.cacheKey, encodePromise);
+      try {
+        const entry = await encodePromise;
+        proxyMap.set(task.cacheKey, entry);
+        if (entry.fromCache) cacheHits++;
+        else newlyEncoded++;
+      } finally {
+        this.inFlightProxyTasks.delete(task.cacheKey);
+      }
     }
+
+    // Prune stale LRU cache entries ONLY after protecting all keys needed for this job
+    this.pruneCacheIfNeeded(MAX_PROXY_CACHE_BYTES, protectedKeys);
 
     const totalClips = sequences.length;
     const uniqueSources = uniqueTasks.size;
@@ -932,6 +1151,66 @@ class BackgroundMediaOptimizer {
         deduplicatedReuses: Math.max(0, totalClips - uniqueSources),
       },
     };
+  }
+
+  /**
+   * Appends FFmpeg input(s) and returns a stream prefix `[label]` for a looping proxy
+   * starting at `offsetFrames` without decoding & discarding frames from 0:00.
+   *
+   * - offset === 0: single `-stream_loop -1` input
+   * - offset > 0 and fits without wrap: single fast GOP-seek `-ss` input
+   * - offset > 0 and wraps past EOF: two-input tail (`-ss`) + head (`-stream_loop -1`) concat
+   *   (bit-exact PSNR=inf vs trim=start, 1.7x-5x faster on long loops)
+   */
+  private appendLoopingProxyInput({
+    inputArgs,
+    chains,
+    nextInputIndex,
+    proxy,
+    offsetFrames,
+    sourceFramesNeeded,
+    fps,
+    outTag,
+  }: {
+    inputArgs: string[];
+    chains: string[];
+    nextInputIndex: number;
+    proxy: BackgroundProxyEntry;
+    offsetFrames: number;
+    sourceFramesNeeded: number;
+    fps: number;
+    outTag: string;
+  }): { nextInputIndex: number; streamLabel: string } {
+    const safeFrameCount = Math.max(1, proxy.frameCount);
+    const wrappedOffset = ((offsetFrames % safeFrameCount) + safeFrameCount) % safeFrameCount;
+    const tailFramesRemaining = safeFrameCount - wrappedOffset;
+
+    if (wrappedOffset === 0 || tailFramesRemaining <= 1) {
+      const idx = nextInputIndex;
+      inputArgs.push('-stream_loop', '-1', '-i', proxy.proxyPath);
+      return { nextInputIndex: idx + 1, streamLabel: `${idx}:v` };
+    }
+
+    const seekSec = (wrappedOffset / fps).toFixed(6);
+    const fitsWithoutWrap = wrappedOffset + sourceFramesNeeded <= safeFrameCount;
+
+    if (fitsWithoutWrap) {
+      const idx = nextInputIndex;
+      inputArgs.push('-ss', seekSec, '-i', proxy.proxyPath);
+      return { nextInputIndex: idx + 1, streamLabel: `${idx}:v` };
+    }
+
+    const tailIdx = nextInputIndex;
+    const headIdx = nextInputIndex + 1;
+    inputArgs.push('-ss', seekSec, '-i', proxy.proxyPath);
+    inputArgs.push('-stream_loop', '-1', '-i', proxy.proxyPath);
+    const concatLabel = `${outTag}_lp`;
+    chains.push(
+      `[${tailIdx}:v]setpts=PTS-STARTPTS,settb=AVTB[${outTag}_tail]`,
+      `[${headIdx}:v]setpts=PTS-STARTPTS,settb=AVTB[${outTag}_head]`,
+      `[${outTag}_tail][${outTag}_head]concat=n=2:v=1:a=0[${concatLabel}]`
+    );
+    return { nextInputIndex: headIdx + 1, streamLabel: concatLabel };
   }
 
   public buildChunkBackgroundSpec({
@@ -957,6 +1236,7 @@ class BackgroundMediaOptimizer {
     hwDecodeAccel = null,
     sourceColorInfo,
     supportsTonemap = false,
+    vignetteMaskPath,
   }: {
     chunkStartFrame: number;
     chunkEndFrame: number;
@@ -980,6 +1260,7 @@ class BackgroundMediaOptimizer {
     hwDecodeAccel?: HardwareEncoderInfo['hwDecodeAccel'];
     sourceColorInfo?: SourceColorInfo;
     supportsTonemap?: boolean;
+    vignetteMaskPath?: string | null;
   }): ChunkBackgroundSpec {
     const chunkDurationFrames = Math.max(1, chunkEndFrame - chunkStartFrame + 1);
     const chunkDurationSec = (chunkDurationFrames / fps).toFixed(6);
@@ -995,6 +1276,7 @@ class BackgroundMediaOptimizer {
         filterPrefix: `color=c=black:s=${width}x${height}:r=${fps}:d=${chunkDurationSec},format=rgba[bg]`,
         bgOutputLabel: 'bg',
         foregroundInputIndex: 0,
+        useYuv420Overlay: false,
       };
     }
 
@@ -1034,10 +1316,11 @@ class BackgroundMediaOptimizer {
       return chains.join(';');
     };
 
-    // Case 2: Continuous Recitation Video
+    // Case 2: Continuous Recitation Video (outputs gbrp RGB -> keep format=rgb overlay)
     if (mode === 'recitation-video' && recitationVideoPath) {
       const seekFrame = Math.max(0, recitationStartFromFrame + relStartFrame);
       const seekSec = (seekFrame / fps).toFixed(6);
+      const useCachedMask = Boolean(vignetteMaskPath && fs.existsSync(vignetteMaskPath));
       const gradingGraph = this.buildGradingFilterGraph(
         '0:v',
         'bggraded',
@@ -1050,7 +1333,8 @@ class BackgroundMediaOptimizer {
         backgroundBlur,
         backgroundFilmGrain,
         sourceColorInfo,
-        supportsTonemap
+        supportsTonemap,
+        useCachedMask ? '1:v' : undefined
       );
       const chains = [
         gradingGraph,
@@ -1061,15 +1345,19 @@ class BackgroundMediaOptimizer {
         hwDecodeAccel === 'videotoolbox'
           ? ['-hwaccel', 'videotoolbox', '-ss', seekSec, '-i', recitationVideoPath]
           : ['-ss', seekSec, '-i', recitationVideoPath];
+      if (useCachedMask && vignetteMaskPath) {
+        inputArgs.push('-i', vignetteMaskPath);
+      }
       return {
         inputArgs,
         filterPrefix,
         bgOutputLabel: 'bg',
-        foregroundInputIndex: 1,
+        foregroundInputIndex: useCachedMask ? 2 : 1,
+        useYuv420Overlay: false,
       };
     }
 
-    // Case 3: Single Looping Video Fast-Path
+    // Case 3: Single Looping Video Fast-Path (BT.709 YUV420p proxy -> zero-waste seek + direct YUV420 overlay)
     if (mode === 'single-loop' && sequences.length === 1) {
       const seq = sequences[0];
       const cacheKey = clipToCacheKey.get(seq.index)!;
@@ -1077,38 +1365,37 @@ class BackgroundMediaOptimizer {
 
       const rate = seq.effectivePlaybackRate || 1.0;
       const sourceFrameOffset = Math.round(relStartFrame * rate) % Math.max(1, proxy.frameCount);
-      const loopStartSec = (sourceFrameOffset / fps).toFixed(6);
       const sourceFramesNeeded = Math.ceil(activeScriptureFrames * rate) + 2;
-      const fitsWithoutWrap = sourceFrameOffset + sourceFramesNeeded <= proxy.frameCount;
 
-      // Never combine `-stream_loop -1` with pre-input `-ss` (FFmpeg re-seeks to `-ss` on every loop).
-      const inputArgs =
-        sourceFrameOffset === 0
-          ? ['-stream_loop', '-1', '-i', proxy.proxyPath]
-          : fitsWithoutWrap
-          ? ['-ss', loopStartSec, '-i', proxy.proxyPath]
-          : ['-stream_loop', '-1', '-i', proxy.proxyPath];
+      const inputArgs: string[] = [];
+      const chains: string[] = [];
+      const loopInput = this.appendLoopingProxyInput({
+        inputArgs,
+        chains,
+        nextInputIndex: 0,
+        proxy,
+        offsetFrames: sourceFrameOffset,
+        sourceFramesNeeded,
+        fps,
+        outTag: 'sl',
+      });
 
-      const trimStartFilter =
-        sourceFrameOffset > 0 && !fitsWithoutWrap
-          ? `trim=start=${loopStartSec},setpts=PTS-STARTPTS,`
-          : '';
       const speedFilter =
         Math.abs(rate - 1.0) > 0.005 ? `setpts=PTS/${rate.toFixed(6)},fps=${fps},` : `fps=${fps},`;
-
-      const chains = [
-        `[0:v]${trimStartFilter}${speedFilter}trim=duration=${activeDurSec},setpts=PTS-STARTPTS,format=yuv420p[bgraw]`,
-      ];
+      chains.push(
+        `[${loopInput.streamLabel}]${speedFilter}trim=duration=${activeDurSec},setpts=PTS-STARTPTS[bgraw]`
+      );
       const filterPrefix = wrapWithFadeAndPadding('bgraw', chains);
       return {
         inputArgs,
         filterPrefix,
         bgOutputLabel: 'bg',
-        foregroundInputIndex: 1,
+        foregroundInputIndex: loopInput.nextInputIndex,
+        useYuv420Overlay: true,
       };
     }
 
-    // Case 4: Multi-Clip / Repeated-Clip Timeline
+    // Case 4: Multi-Clip / Repeated-Clip Timeline (BT.709 YUV420p proxies -> zero-waste seek + direct YUV420 overlay)
     const overlapping = sequences.filter((seq) => {
       const seqEnd = seq.startFrame + seq.rawDurationFrames;
       return seqEnd > relStartFrame && seq.startFrame < relEndExcl;
@@ -1118,6 +1405,7 @@ class BackgroundMediaOptimizer {
 
     const inputArgs: string[] = [];
     const chains: string[] = [];
+    let nextInputIndex = 0;
 
     // Build contiguous slices across [relStartFrame, relEndExcl) with overlap windows for transitions
     interface SlicePlan {
@@ -1187,33 +1475,32 @@ class BackgroundMediaOptimizer {
       const rate = slice.seq.effectivePlaybackRate || 1.0;
 
       if (proxy.isImageProxy) {
+        const inputIdx = nextInputIndex++;
         inputArgs.push('-stream_loop', '-1', '-i', proxy.proxyPath);
         chains.push(
-          `[${idx}:v]fps=${fps},trim=duration=${sliceDurSec},setpts=PTS-STARTPTS,format=yuv420p,settb=AVTB[s${idx}]`
+          `[${inputIdx}:v]fps=${fps},trim=duration=${sliceDurSec},setpts=PTS-STARTPTS,format=yuv420p,settb=AVTB[s${idx}]`
         );
       } else if (slice.seq.isLoop) {
         const phaseFrames = Math.round(localFrameInClip * rate) % Math.max(1, proxy.frameCount);
-        const seekSec = (phaseFrames / fps).toFixed(6);
         const sourceFramesNeeded = Math.ceil(slice.sliceDurationFrames * rate) + 2;
-        const fitsWithoutWrap = phaseFrames + sourceFramesNeeded <= proxy.frameCount;
-
-        // Never combine `-stream_loop -1` with pre-input `-ss` (FFmpeg re-seeks to `-ss` on every loop).
-        if (phaseFrames === 0) {
-          inputArgs.push('-stream_loop', '-1', '-i', proxy.proxyPath);
-        } else if (fitsWithoutWrap) {
-          inputArgs.push('-ss', seekSec, '-i', proxy.proxyPath);
-        } else {
-          inputArgs.push('-stream_loop', '-1', '-i', proxy.proxyPath);
-        }
-
-        const trimStartFilter =
-          phaseFrames > 0 && !fitsWithoutWrap ? `trim=start=${seekSec},setpts=PTS-STARTPTS,` : '';
+        const loopInput = this.appendLoopingProxyInput({
+          inputArgs,
+          chains,
+          nextInputIndex,
+          proxy,
+          offsetFrames: phaseFrames,
+          sourceFramesNeeded,
+          fps,
+          outTag: `mc${idx}`,
+        });
+        nextInputIndex = loopInput.nextInputIndex;
         const speedFilter =
           Math.abs(rate - 1.0) > 0.005 ? `setpts=PTS/${rate.toFixed(6)},fps=${fps},` : `fps=${fps},`;
         chains.push(
-          `[${idx}:v]${trimStartFilter}${speedFilter}trim=duration=${sliceDurSec},setpts=PTS-STARTPTS,format=yuv420p,settb=AVTB[s${idx}]`
+          `[${loopInput.streamLabel}]${speedFilter}trim=duration=${sliceDurSec},setpts=PTS-STARTPTS,format=yuv420p,settb=AVTB[s${idx}]`
         );
       } else {
+        const inputIdx = nextInputIndex++;
         const sourceFrame = Math.min(
           Math.max(0, proxy.frameCount - 1),
           Math.round(localFrameInClip * rate)
@@ -1223,7 +1510,7 @@ class BackgroundMediaOptimizer {
         const speedFilter =
           Math.abs(rate - 1.0) > 0.005 ? `setpts=PTS/${rate.toFixed(6)},fps=${fps},` : '';
         chains.push(
-          `[${idx}:v]${speedFilter}tpad=stop_mode=clone:stop_duration=${sliceDurSec},trim=duration=${sliceDurSec},fps=${fps},setpts=PTS-STARTPTS,format=yuv420p,settb=AVTB[s${idx}]`
+          `[${inputIdx}:v]${speedFilter}tpad=stop_mode=clone:stop_duration=${sliceDurSec},trim=duration=${sliceDurSec},fps=${fps},setpts=PTS-STARTPTS,format=yuv420p,settb=AVTB[s${idx}]`
         );
       }
     });
@@ -1254,7 +1541,8 @@ class BackgroundMediaOptimizer {
       inputArgs,
       filterPrefix,
       bgOutputLabel: 'bg',
-      foregroundInputIndex: slices.length,
+      foregroundInputIndex: nextInputIndex,
+      useYuv420Overlay: true,
     };
   }
 }

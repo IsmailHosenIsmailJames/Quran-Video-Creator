@@ -27,6 +27,10 @@ function ffprobeJson(filePath) {
 
 function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, frameCount, pngBytes, outputPath }) {
   return new Promise((resolve, reject) => {
+    const overlayGraph = bgSpec.useYuv420Overlay
+      ? `${bgSpec.filterPrefix};[${bgSpec.foregroundInputIndex}:v]scale=out_color_matrix=bt709:out_range=tv:flags=lanczos,format=yuva420p[fg];[${bgSpec.bgOutputLabel}][fg]overlay=0:0:shortest=1:format=yuv420,${enc.yuvVfSuffix}[outv]`
+      : `${bgSpec.filterPrefix};[${bgSpec.bgOutputLabel}][${bgSpec.foregroundInputIndex}:v]overlay=0:0:shortest=1:format=rgb,${enc.vfSuffix}[outv]`;
+
     const args = [
       '-hide_banner',
       '-loglevel',
@@ -43,7 +47,7 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
       '-i',
       'pipe:0',
       '-filter_complex',
-      `${bgSpec.filterPrefix};[${bgSpec.bgOutputLabel}][${bgSpec.foregroundInputIndex}:v]overlay=0:0:shortest=1:format=rgb,${enc.vfSuffix}[outv]`,
+      overlayGraph,
       '-map',
       '[outv]',
       '-an',
@@ -189,8 +193,19 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
     fps: 30,
     isIntermediateProxy: true,
   });
+  const x264Proxy = hwAccelService.buildVideoEncodeArgs(hwInfo, {
+    resolution: '1080p',
+    exportQuality: 'master',
+    useHardwareEncoder: false,
+    fps: 30,
+    isIntermediateProxy: true,
+  });
   assert(vaapiBalanced.codecArgs.includes('17'), 'h264_vaapi balanced 1080p uses tighter -qp 17');
-  assert(vaapiProxy.codecArgs.includes('14'), 'h264_vaapi intermediate proxy uses near-lossless -qp 14');
+  assert(vaapiProxy.codecArgs.includes('12'), 'h264_vaapi intermediate proxy uses near-lossless -qp 12');
+  assert(
+    x264Proxy.codecArgs.includes('superfast') && x264Proxy.codecArgs.includes('13'),
+    'libx264 intermediate proxy uses fast superfast preset + near-lossless -crf 13'
+  );
 
   // ==========================================
   // Test Group 3: Deduplication & Persistent Proxy Cache
@@ -542,7 +557,7 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
     `Chunk 1 (non-zero loop offset) valid 60 frames / 2.00s (got ${probeC1.streams[0].nb_frames} frames, ${probeC1.format.duration}s)`
   );
 
-  // Verify non-zero loop offset wraps back to 0:00 instead of repeating [seekSec..end]
+  // Verify non-zero loop offset uses zero-waste tail (-ss) + head (-stream_loop -1) concat
   const bgSpecMidOffset = backgroundMediaOptimizer.buildChunkBackgroundSpec({
     chunkStartFrame: 15,
     chunkEndFrame: 74, // 2.0s across 1.0s clip starting at 0.5s
@@ -559,13 +574,24 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
     overlayOpacity: 0.45,
     vignetteIntensity: 0.85,
   });
+  const firstInputIdx = bgSpecMidOffset.inputArgs.indexOf('-i');
+  const secondInputIdx = bgSpecMidOffset.inputArgs.indexOf('-i', firstInputIdx + 1);
+  const firstInputChunk = bgSpecMidOffset.inputArgs.slice(0, firstInputIdx);
+  const secondInputChunk =
+    secondInputIdx > -1 ? bgSpecMidOffset.inputArgs.slice(firstInputIdx + 2, secondInputIdx) : [];
   assert(
-    !(bgSpecMidOffset.inputArgs.includes('-stream_loop') && bgSpecMidOffset.inputArgs.includes('-ss')),
-    'Looping background spec never combines -stream_loop with pre-input -ss'
+    !(firstInputChunk.includes('-stream_loop') && firstInputChunk.includes('-ss')) &&
+      !(secondInputChunk.includes('-stream_loop') && secondInputChunk.includes('-ss')),
+    'Looping background spec never combines -stream_loop with pre-input -ss on the same input'
   );
   assert(
-    bgSpecMidOffset.filterPrefix.includes('trim=start=0.500000'),
-    'Mid-clip loop offset uses post-loop trim=start so full clip repeats instead of tail-only'
+    firstInputChunk.includes('-ss') &&
+      secondInputChunk.includes('-stream_loop') &&
+      bgSpecMidOffset.filterPrefix.includes('concat=n=2:v=1:a=0') &&
+      !bgSpecMidOffset.filterPrefix.includes('trim=start=') &&
+      bgSpecMidOffset.foregroundInputIndex === 2 &&
+      bgSpecMidOffset.useYuv420Overlay === true,
+    'Mid-clip loop wrap uses zero-waste -ss tail + -stream_loop head concat with direct BT.709 YUV420 overlay'
   );
 
   // Concat the 2 VAAPI chunks losslessly
@@ -1049,6 +1075,94 @@ function pipePngFramesToFfmpeg({ ffmpegPath, preInputArgs, bgSpec, enc, fps, fra
   assert(
     fs.existsSync(masteredAudioPath) && fs.statSync(masteredAudioPath).size > 1024,
     'System FFmpeg rendered valid mastered .m4a audio track'
+  );
+
+  // ==========================================
+  // Test Group 8: 4-Video Shared Reuse, In-Flight Dedup, Protected LRU & Vignette Cache
+  // ==========================================
+  console.log('\n--- Test Group 8: Multi-Video Shared Background Reuse & Safety ---');
+  const sharedClipC = path.join(testCacheDir, 'shared_bg_c.mp4');
+  execSync(
+    `ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc=duration=1:size=1920x1080:rate=30 -c:v libx264 -preset ultrafast -pix_fmt yuv420p "${sharedClipC}"`
+  );
+
+  const fourVideoConfig = {
+    ...singleLoopConfig,
+    backgroundClips: [
+      {
+        id: 'shared-1',
+        type: 'video',
+        source: sharedClipC,
+        name: 'Shared Background C',
+        percentage: 100,
+        durationRatio: 1,
+        speed: 1,
+        autoFitSpeed: false,
+        loopVideo: true,
+        sourceDurationSeconds: 1.0,
+        trimStartSeconds: 0,
+        transition: 'cut',
+        transitionDurationFrames: 0,
+      },
+    ],
+  };
+
+  // Concurrent calls coalesce to 1 in-flight encode without corrupting the proxy
+  const seqC = backgroundMediaOptimizer.computeClipSequences(fourVideoConfig.backgroundClips, 300, 30);
+  const [race1, race2] = await Promise.all([
+    backgroundMediaOptimizer.prepareDeduplicatedProxies({
+      sequences: seqC,
+      config: fourVideoConfig,
+      hwInfo,
+      cleanMediaFilePath: (p) => p || '',
+    }),
+    backgroundMediaOptimizer.prepareDeduplicatedProxies({
+      sequences: seqC,
+      config: fourVideoConfig,
+      hwInfo,
+      cleanMediaFilePath: (p) => p || '',
+    }),
+  ]);
+  const sharedKey = race1.clipToCacheKey.get(0);
+  assert(
+    race1.stats.newlyEncoded + race2.stats.newlyEncoded === 1 &&
+      race1.stats.cacheHits + race2.stats.cacheHits === 1 &&
+      race1.proxyMap.get(sharedKey).proxyPath === race2.proxyMap.get(sharedKey).proxyPath,
+    'Concurrent proxy requests coalesce to a single atomic encode with zero race corruption'
+  );
+
+  // Videos #3 and #4 reuse the exact same proxy from disk with 0 re-encodes
+  let multiVideoHits = 0;
+  let multiVideoEncodes = 0;
+  for (const durFrames of [180, 600]) {
+    const seqN = backgroundMediaOptimizer.computeClipSequences(fourVideoConfig.backgroundClips, durFrames, 30);
+    const resN = await backgroundMediaOptimizer.prepareDeduplicatedProxies({
+      sequences: seqN,
+      config: fourVideoConfig,
+      hwInfo,
+      cleanMediaFilePath: (p) => p || '',
+    });
+    multiVideoHits += resN.stats.cacheHits;
+    multiVideoEncodes += resN.stats.newlyEncoded;
+  }
+  assert(
+    multiVideoHits === 2 && multiVideoEncodes === 0,
+    'Videos #3 and #4 sharing the same looping video hit cache 100% (0 re-encodes)'
+  );
+
+  // Protected LRU eviction must keep active keys even under aggressive cap
+  backgroundMediaOptimizer.pruneCacheIfNeeded(1, new Set([sharedKey]));
+  assert(
+    fs.existsSync(race1.proxyMap.get(sharedKey).proxyPath),
+    'Protected LRU pruning never evicts active background proxies during reuse'
+  );
+
+  // Vignette mask cache generates once and reuses across subsequent calls
+  const vig1 = await backgroundMediaOptimizer.getOrCreateVignetteMaskPath(hwInfo.ffmpegPath, 1920, 1080, 0.85);
+  const vig2 = await backgroundMediaOptimizer.getOrCreateVignetteMaskPath(hwInfo.ffmpegPath, 1920, 1080, 0.85);
+  assert(
+    Boolean(vig1) && vig1 === vig2 && fs.existsSync(vig1) && fs.statSync(vig1).size > 256,
+    'Vignette mask PNG cached and reused without recomputing geq across chunks/videos'
   );
 
   // Clean up test directory (and proxies created during test in .cache/render_cache)

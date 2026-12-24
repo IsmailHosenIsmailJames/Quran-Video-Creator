@@ -40,6 +40,34 @@ import { resolveActiveReciterInfo } from '../../shared/reciter-utils';
 
 class RemotionRunnerService {
   private activeJobs = new Map<string, { cancel: () => void }>();
+  private cachedDevBundle: { signature: string; location: string } | null = null;
+  private probedDurationCache = new Map<string, number>();
+
+  private computeDevBundleSignature(): string {
+    const dirs = [
+      path.resolve('src/remotion'),
+      path.resolve('src/shared'),
+      path.resolve('public/Quran fonts'),
+    ];
+    const parts: string[] = [];
+    const walk = (dir: string) => {
+      if (!fs.existsSync(dir)) return;
+      const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else {
+          try {
+            const st = fs.statSync(full);
+            parts.push(`${full}:${st.mtimeMs}:${st.size}`);
+          } catch {}
+        }
+      }
+    };
+    for (const d of dirs) walk(d);
+    return require('crypto').createHash('sha256').update(parts.join('|')).digest('hex').slice(0, 24);
+  }
 
   private ensureSafeWorkingDirectory(): void {
     try {
@@ -670,6 +698,7 @@ class RemotionRunnerService {
       recitationStartFromFrame: number;
       sourceColorInfo?: SourceColorInfo;
       supportsTonemap?: boolean;
+      vignetteMaskPath?: string | null;
       sequences: ComputedClipSequence[];
       proxyMap: Map<string, BackgroundProxyEntry>;
       clipToCacheKey: Map<number, string>;
@@ -714,7 +743,12 @@ class RemotionRunnerService {
         hwDecodeAccel: forceSoftware ? null : hwInfo.hwDecodeAccel,
         sourceColorInfo: hybridContext.sourceColorInfo,
         supportsTonemap: hybridContext.supportsTonemap,
+        vignetteMaskPath: hybridContext.vignetteMaskPath,
       });
+
+      const overlayGraph = bgSpec.useYuv420Overlay
+        ? `${bgSpec.filterPrefix};[${bgSpec.foregroundInputIndex}:v]scale=out_color_matrix=bt709:out_range=tv:flags=lanczos,format=yuva420p[fg];[${bgSpec.bgOutputLabel}][fg]overlay=0:0:shortest=1:format=yuv420,${enc.yuvVfSuffix}[outv]`
+        : `${bgSpec.filterPrefix};[${bgSpec.bgOutputLabel}][${bgSpec.foregroundInputIndex}:v]overlay=0:0:shortest=1:format=rgb,${enc.vfSuffix}[outv]`;
 
       ffmpegArgs.push(
         ...bgSpec.inputArgs,
@@ -727,7 +761,7 @@ class RemotionRunnerService {
         '-i',
         'pipe:0',
         '-filter_complex',
-        `${bgSpec.filterPrefix};[${bgSpec.bgOutputLabel}][${bgSpec.foregroundInputIndex}:v]overlay=0:0:shortest=1:format=rgb,${enc.vfSuffix}[outv]`,
+        overlayGraph,
         '-map',
         '[outv]'
       );
@@ -1086,20 +1120,37 @@ class RemotionRunnerService {
           message: 'Loading pre-bundled composition...',
         });
       } else {
-        const entryPoint = this.resolveEntryPoint();
-        bundleLocation = await bundle({
-          entryPoint,
-          publicDir: path.resolve('public'),
-          onProgress: (progress) => {
-            if (isCancelled) return;
-            mainWindow.webContents.send('render:progress', {
-              jobId,
-              progress: progress * 0.06,
-              status: 'rendering',
-              message: `Preparing bundles (${Math.round(progress * 100)}%)...`,
-            });
-          },
-        });
+        const bundleSig = this.computeDevBundleSignature();
+        if (
+          this.cachedDevBundle &&
+          this.cachedDevBundle.signature === bundleSig &&
+          fs.existsSync(this.cachedDevBundle.location)
+        ) {
+          bundleLocation = this.cachedDevBundle.location;
+          console.log('[RemotionRunner] Reusing cached Remotion dev bundle across export.');
+          mainWindow.webContents.send('render:progress', {
+            jobId,
+            progress: 0.06,
+            status: 'rendering',
+            message: 'Reusing cached composition bundle...',
+          });
+        } else {
+          const entryPoint = this.resolveEntryPoint();
+          bundleLocation = await bundle({
+            entryPoint,
+            publicDir: path.resolve('public'),
+            onProgress: (progress) => {
+              if (isCancelled) return;
+              mainWindow.webContents.send('render:progress', {
+                jobId,
+                progress: progress * 0.06,
+                status: 'rendering',
+                message: `Preparing bundles (${Math.round(progress * 100)}%)...`,
+              });
+            },
+          });
+          this.cachedDevBundle = { signature: bundleSig, location: bundleLocation };
+        }
       }
 
       if (isCancelled) {
@@ -1147,13 +1198,21 @@ class RemotionRunnerService {
           if (!filePath) return undefined;
           const cleanPath = cleanMediaFilePath(filePath);
           if (!fs.existsSync(cleanPath)) return undefined;
+          const st = fs.statSync(cleanPath);
+          const cacheKey = `${path.resolve(cleanPath)}|${st.mtimeMs}|${st.size}`;
+          const cached = this.probedDurationCache.get(cacheKey);
+          if (cached !== undefined) return cached;
           const { Input, FilePathSource, ALL_FORMATS } = require('mediabunny');
           const input = new Input({
             formats: ALL_FORMATS,
             source: new FilePathSource(cleanPath),
           });
           const duration = await input.computeDuration();
-          return typeof duration === 'number' && !isNaN(duration) && duration > 0 ? duration : undefined;
+          if (typeof duration === 'number' && !isNaN(duration) && duration > 0) {
+            this.probedDurationCache.set(cacheKey, duration);
+            return duration;
+          }
+          return undefined;
         } catch {
           return undefined;
         }
@@ -1553,6 +1612,7 @@ class RemotionRunnerService {
         recitationStartFromFrame: number;
         sourceColorInfo?: SourceColorInfo;
         supportsTonemap?: boolean;
+        vignetteMaskPath?: string | null;
         sequences: ComputedClipSequence[];
         proxyMap: Map<string, BackgroundProxyEntry>;
         clipToCacheKey: Map<number, string>;
@@ -1611,12 +1671,18 @@ class RemotionRunnerService {
           }
 
           const cleanRecitationVideoPath = cleanMediaFilePath(config.recitationVideoPath);
-          const [sourceColorInfo, supportsTonemap] = await Promise.all([
+          const [sourceColorInfo, supportsTonemap, vignetteMaskPath] = await Promise.all([
             backgroundMediaOptimizer.probeSourceColorInfo(
               hwInfo.ffmpegPath,
               cleanRecitationVideoPath
             ),
             backgroundMediaOptimizer.supportsTonemapFilters(hwInfo.ffmpegPath),
+            backgroundMediaOptimizer.getOrCreateVignetteMaskPath(
+              hwInfo.ffmpegPath,
+              width,
+              height,
+              config.vignetteIntensity ?? 0.85
+            ),
           ]);
 
           hybridContext = {
@@ -1630,6 +1696,7 @@ class RemotionRunnerService {
             recitationStartFromFrame,
             sourceColorInfo,
             supportsTonemap,
+            vignetteMaskPath,
             sequences: [],
             proxyMap: new Map(),
             clipToCacheKey: new Map(),
@@ -1647,6 +1714,7 @@ class RemotionRunnerService {
               config: configWithProbedClips,
               hwInfo,
               cleanMediaFilePath,
+              isCancelled: () => isCancelled,
               onProgress: (msg) => {
                 if (isCancelled) return;
                 mainWindow.webContents.send('render:progress', {
@@ -1671,11 +1739,18 @@ class RemotionRunnerService {
             clipToCacheKey,
           };
 
+          const cacheTag =
+            stats.cacheHits > 0 && stats.newlyEncoded === 0
+              ? ' • instant cache hit, 0 re-encode'
+              : stats.cacheHits > 0
+              ? ` • ${stats.cacheHits} cached, ${stats.newlyEncoded} encoded`
+              : '';
           const summaryMsg =
             hybridEligibility.mode === 'single-loop'
-              ? `Single loop background proxy ready on ${hwInfo.displayName}`
+              ? `Single loop background proxy ready on ${hwInfo.displayName}${cacheTag}`
               : `Prepared ${stats.uniqueSources} unique background source(s) on ${hwInfo.displayName}` +
-                (stats.deduplicatedReuses > 0 ? ` (reused across ${stats.totalClips} timeline slots)` : '');
+                (stats.deduplicatedReuses > 0 ? ` (reused across ${stats.totalClips} timeline slots)` : '') +
+                cacheTag;
           console.log(`[RemotionRunner] Hybrid GPU compositor active: mode=${hybridEligibility.mode}, ${summaryMsg}`);
           mainWindow.webContents.send('render:progress', {
             jobId,
