@@ -58,13 +58,10 @@ export const RemotionRoot: React.FC = () => {
             height = 1080;
           }
 
-          if (config.resolution === '4k') {
-            width = Math.round(width * 2);
-            height = Math.round(height * 2);
-          } else if (config.resolution === '720p') {
-            width = Math.round(width * (720 / 1080));
-            height = Math.round(height * (720 / 1080));
-          }
+          // Keep the logical composition canvas locked to 1080p (matching LivePreview).
+          // Output resolution scaling (720p = 720/1080, 1080p = 1, 4K = 2) is applied via
+          // Remotion's native `scale` / Chromium deviceScaleFactor in remotion-runner.ts so
+          // typography, spacing, shadows, blurs, waveforms, and badges stay proportionally identical.
 
           const isIntroActive = Boolean(
             config.enableIntroVideo &&

@@ -38,6 +38,12 @@ import {
 import { buildAudioMasteringFilters } from '../../shared/visual-effects-utils';
 import { resolveActiveReciterInfo } from '../../shared/reciter-utils';
 
+function getRenderScale(resolution?: VideoTemplateConfig['resolution']): number {
+  if (resolution === '4k') return 2;
+  if (resolution === '720p') return 720 / 1080;
+  return 1;
+}
+
 class RemotionRunnerService {
   private activeJobs = new Map<string, { cancel: () => void }>();
   private cachedDevBundle: { signature: string; location: string } | null = null;
@@ -991,11 +997,14 @@ class RemotionRunnerService {
         }
       : composition;
 
+    const renderScale = getRenderScale(config.resolution);
+
     try {
       await renderFrames({
         composition: effectiveComposition,
         serveUrl: bundleLocation,
         outputDir: null,
+        scale: renderScale,
         ...(dedupPlan
           ? { frames: dedupPlan.uniqueFrames }
           : { frameRange: [chunk.startFrame, chunk.endFrame] as [number, number] }),
@@ -1502,6 +1511,7 @@ class RemotionRunnerService {
       const cpuCount = require('os').cpus().length || 4;
       const is4K = config.resolution === '4k';
       const is720p = config.resolution === '720p';
+      const renderScale = getRenderScale(config.resolution);
       const exportQuality = config.exportQuality || 'balanced';
       const perfMode: ExportPerformanceMode = config.exportPerformanceMode || 'high';
       const preferHwEncoder =
@@ -1577,9 +1587,11 @@ class RemotionRunnerService {
       );
 
       // Open ONE persistent browser instance shared across selectComposition and all chunks
+      // Match Chromium deviceScaleFactor to target output resolution (720p / 1080p / 4K)
       sharedBrowser = await openBrowser('chrome', {
         browserExecutable,
         chromiumOptions,
+        forceDeviceScaleFactor: renderScale,
       });
 
       // 2. Select Composition
@@ -1596,7 +1608,7 @@ class RemotionRunnerService {
       });
 
       console.log(
-        `[RemotionRunner] Configured render performance: cpuCount=${cpuCount}, mode=${perfMode}, concurrency=${concurrency}, offthreadVideoThreads=${offthreadVideoThreads}, quality=${exportQuality}, hw=${preferHwEncoder}, encoder=${hwInfo.encoder}, systemFfmpeg=${hwInfo.isSystemFfmpeg}, vramMB=${hwInfo.vramMB}, gttMB=${hwInfo.gttMB ?? 'n/a'}, ramMB=${hwInfo.systemRamMB ?? 'n/a'}, gl=${resolvedGl ?? 'default'}`
+        `[RemotionRunner] Configured render performance: cpuCount=${cpuCount}, mode=${perfMode}, concurrency=${concurrency}, offthreadVideoThreads=${offthreadVideoThreads}, scale=${Number(renderScale.toFixed(4))}, quality=${exportQuality}, hw=${preferHwEncoder}, encoder=${hwInfo.encoder}, systemFfmpeg=${hwInfo.isSystemFfmpeg}, vramMB=${hwInfo.vramMB}, gttMB=${hwInfo.gttMB ?? 'n/a'}, ramMB=${hwInfo.systemRamMB ?? 'n/a'}, gl=${resolvedGl ?? 'default'}`
       );
 
       // 2b. Prepare Hybrid Background Compositor & Deduplicated Proxy Cache if eligible
@@ -1984,6 +1996,7 @@ class RemotionRunnerService {
             composition,
             serveUrl: bundleLocation,
             codec: 'h264',
+            scale: renderScale,
             outputLocation: chunkVideoPath,
             frameRange: [chunk.startFrame, chunk.endFrame],
             inputProps: inputProps as unknown as Record<string, unknown>,
