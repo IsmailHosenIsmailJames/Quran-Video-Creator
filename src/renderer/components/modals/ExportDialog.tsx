@@ -34,6 +34,7 @@ import {
   ChevronDown,
   ChevronUp,
   SlidersHorizontal,
+  Loader2,
 } from 'lucide-react';
 
 const formatDuration = (ms: number): string => {
@@ -388,22 +389,12 @@ export const ExportDialog: React.FC = () => {
   };
 
   const getEstimatedRemaining = (): string | null => {
-    if (!renderProgress || renderProgress.status !== 'rendering') return null;
+    if (!renderProgress || (renderProgress.status !== 'rendering' && renderProgress.status !== 'encoding')) {
+      return null;
+    }
 
     if (renderProgress.renderEstimatedTime && renderProgress.renderEstimatedTime > 0) {
       return formatDuration(renderProgress.renderEstimatedTime);
-    }
-
-    if (
-      renderProgress.currentFrame &&
-      renderProgress.totalFrames &&
-      renderProgress.currentFrame > 2 &&
-      renderStartTimeRef.current
-    ) {
-      const elapsed = Date.now() - renderStartTimeRef.current;
-      const remainingFrames = Math.max(0, renderProgress.totalFrames - renderProgress.currentFrame);
-      const estRemainingMs = (elapsed / renderProgress.currentFrame) * remainingFrames;
-      return formatDuration(estRemainingMs);
     }
 
     return null;
@@ -1089,22 +1080,29 @@ export const ExportDialog: React.FC = () => {
           {renderProgress && (
             <div className="space-y-2.5 p-4 rounded-2xl bg-gray-950 border border-gray-800">
               <div className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5 font-medium text-white">
+                <span className="flex items-center gap-1.5 font-medium text-white min-w-0 pr-2">
                   {renderProgress.status === 'completed' && (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   )}
                   {renderProgress.status === 'failed' && (
-                    <AlertCircle className="w-3.5 h-3.5 text-rose-400" />
+                    <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                   )}
-                  {renderProgress.status === 'rendering'
-                    ? renderProgress.message || 'Rendering & Encoding H.264...'
-                    : renderProgress.status === 'completed'
-                    ? 'Rendering Completed Successfully!'
-                    : renderProgress.status === 'cancelled'
-                    ? 'Rendering Cancelled'
-                    : 'Rendering Failed'}
+                  {renderProgress.status === 'encoding' && (
+                    <Loader2 className="w-3.5 h-3.5 text-amber-400 animate-spin shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {renderProgress.status === 'rendering'
+                      ? renderProgress.message || 'Rendering & Encoding H.264...'
+                      : renderProgress.status === 'encoding'
+                      ? renderProgress.message || 'Stitching video segments together losslessly...'
+                      : renderProgress.status === 'completed'
+                      ? 'Rendering Completed Successfully!'
+                      : renderProgress.status === 'cancelled'
+                      ? 'Rendering Cancelled'
+                      : 'Rendering Failed'}
+                  </span>
                 </span>
-                <span className="font-mono text-amber-400 font-bold">{percentage}%</span>
+                <span className="font-mono text-amber-400 font-bold shrink-0">{percentage}%</span>
               </div>
 
               <div className="w-full bg-gray-800 rounded-full h-2.5 overflow-hidden">
@@ -1114,6 +1112,8 @@ export const ExportDialog: React.FC = () => {
                       ? 'bg-emerald-500'
                       : renderProgress.status === 'failed'
                       ? 'bg-rose-500'
+                      : renderProgress.status === 'encoding'
+                      ? 'bg-gradient-to-r from-amber-500 to-amber-300 animate-pulse'
                       : 'bg-gradient-to-r from-amber-500 to-amber-300'
                   }`}
                   style={{ width: `${percentage}%` }}
@@ -1160,6 +1160,17 @@ export const ExportDialog: React.FC = () => {
                     <span className="text-gray-500 shrink-0 pl-2">In Progress</span>
                   </div>
                 )
+              ) : renderProgress.status === 'encoding' ? (
+                <div className="flex justify-between items-center text-[11px] text-amber-300/90 font-mono">
+                  <span className="truncate">Finalizing MP4 container (lossless concat &amp; faststart)</span>
+                  {estimatedTimeText ? (
+                    <span className="text-amber-400/90 font-medium shrink-0 pl-2">
+                      ETA: <span className="text-white font-semibold">{estimatedTimeText}</span>
+                    </span>
+                  ) : (
+                    <span className="text-amber-300/80 shrink-0 pl-2">Almost done</span>
+                  )}
+                </div>
               ) : renderProgress.status === 'completed' ? (
                 <div className="flex justify-between items-center text-[11px] text-emerald-400/90 font-mono">
                   <span>Export finished: {renderProgress.totalFrames || totalDurationInFrames} frames</span>

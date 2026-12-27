@@ -33,8 +33,13 @@ import {
 import {
   checkForegroundDedupEligibility,
   planChunkForegroundFrames,
+  computeChunkUniqueFrameCounts,
   ChunkFrameDedupPlan,
 } from '../../shared/foreground-frame-planner';
+import {
+  RenderEtaEstimator,
+  estimateConcatRemainingMs,
+} from '../../shared/render-eta-estimator';
 import { buildAudioMasteringFilters } from '../../shared/visual-effects-utils';
 import { resolveActiveReciterInfo } from '../../shared/reciter-utils';
 
@@ -672,6 +677,7 @@ class RemotionRunnerService {
     hybridContext,
     chunkVideoPath,
     onFrameProgress,
+    onChunkStats,
   }: {
     hwInfo: HardwareEncoderInfo;
     config: VideoTemplateConfig;
@@ -710,7 +716,20 @@ class RemotionRunnerService {
       clipToCacheKey: Map<number, string>;
     } | null;
     chunkVideoPath: string;
-    onFrameProgress: (renderedFrames: number, elapsedMs: number) => void;
+    onFrameProgress: (info: {
+      outputFramesDone: number;
+      uniqueFramesRendered: number;
+      backpressureWallMs: number;
+      nowMs: number;
+    }) => void;
+    onChunkStats?: (stats: {
+      uniqueRendered: number;
+      startupMs: number;
+      chromiumActiveMs: number;
+      ffmpegDrainMs: number;
+      backpressureWallMs: number;
+      endMs: number;
+    }) => void;
   }): Promise<{ encoderUsed: string; isHardware: boolean }> {
     const fps = config.fps || 30;
     const exportQuality = config.exportQuality || 'balanced';
@@ -910,6 +929,46 @@ class RemotionRunnerService {
     };
 
     const chunkStartTime = Date.now();
+    let firstFrameAtMs: number | null = null;
+    let uniqueFramesRendered = 0;
+    let latestOutputFramesDone = 0;
+    let lastProgressEmitMs = 0;
+
+    // Reference-counted union interval tracker so overlapping worker waits are never double-counted
+    let activeBackpressureWaiters = 0;
+    let bpIntervalStartMs: number | null = null;
+    let backpressureAccumMs = 0;
+
+    const enterBackpressure = () => {
+      if (activeBackpressureWaiters === 0) {
+        bpIntervalStartMs = Date.now();
+      }
+      activeBackpressureWaiters++;
+    };
+    const exitBackpressure = () => {
+      if (activeBackpressureWaiters <= 0) return;
+      activeBackpressureWaiters--;
+      if (activeBackpressureWaiters === 0 && bpIntervalStartMs !== null) {
+        backpressureAccumMs += Math.max(0, Date.now() - bpIntervalStartMs);
+        bpIntervalStartMs = null;
+      }
+    };
+    const getBackpressureWallMs = (nowMs: number): number =>
+      backpressureAccumMs +
+      (bpIntervalStartMs !== null ? Math.max(0, nowMs - bpIntervalStartMs) : 0);
+
+    const emitFrameProgress = (force = false) => {
+      if (isCancelled()) return;
+      const nowMs = Date.now();
+      if (!force && nowMs - lastProgressEmitMs < 250) return;
+      lastProgressEmitMs = nowMs;
+      onFrameProgress({
+        outputFramesDone: latestOutputFramesDone,
+        uniqueFramesRendered,
+        backpressureWallMs: getBackpressureWallMs(nowMs),
+        nowMs,
+      });
+    };
 
     const triggerFlush = (): Promise<void> => {
       if (flushActive) return flushActive;
@@ -944,7 +1003,8 @@ class RemotionRunnerService {
               await writeBuffer(buf);
             }
             if (flushedAny && !isCancelled()) {
-              onFrameProgress(nextExpectedFrame - chunk.startFrame, Date.now() - chunkStartTime);
+              latestOutputFramesDone = nextExpectedFrame - chunk.startFrame;
+              emitFrameProgress(latestOutputFramesDone >= chunkDurationFrames);
             }
           } else {
             while (
@@ -998,6 +1058,7 @@ class RemotionRunnerService {
       : composition;
 
     const renderScale = getRenderScale(config.resolution);
+    let renderFramesFinishedAtMs = chunkStartTime;
 
     try {
       await renderFrames({
@@ -1025,22 +1086,40 @@ class RemotionRunnerService {
         onStart: () => {},
         onFrameUpdate: (framesRendered) => {
           if (isCancelled() || useDedup) return;
-          onFrameProgress(framesRendered, Date.now() - chunkStartTime);
+          if (firstFrameAtMs === null && framesRendered > 0) {
+            firstFrameAtMs = Date.now();
+          }
+          latestOutputFramesDone = Math.max(latestOutputFramesDone, framesRendered);
+          emitFrameProgress(framesRendered >= chunkDurationFrames);
         },
         onFrameBuffer: async (buffer, frame) => {
           if (isCancelled() || ffmpegClosed || pipeError) return;
+          if (firstFrameAtMs === null) {
+            firstFrameAtMs = Date.now();
+          }
+          uniqueFramesRendered++;
           pendingFrames.set(frame, buffer);
           const fl = triggerFlush();
+          if (useDedup) {
+            emitFrameProgress(false);
+          }
           if (pendingFrames.size >= Math.max(8, concurrency * 3) && !ffmpegClosed && !pipeError) {
-            await Promise.race([
-              fl,
-              new Promise<void>((resolve) => {
-                backpressureWaiters.push(resolve);
-              }),
-            ]);
+            enterBackpressure();
+            try {
+              await Promise.race([
+                fl,
+                new Promise<void>((resolve) => {
+                  backpressureWaiters.push(resolve);
+                }),
+              ]);
+            } finally {
+              exitBackpressure();
+            }
           }
         },
       });
+
+      renderFramesFinishedAtMs = Date.now();
 
       while (hasMoreToFlush() && !ffmpegClosed && !pipeError && !isCancelled()) {
         await triggerFlush();
@@ -1061,6 +1140,29 @@ class RemotionRunnerService {
     } catch {}
 
     await ffExitPromise;
+
+    if (onChunkStats && !isCancelled()) {
+      const endMs = Date.now();
+      const totalBpMs = getBackpressureWallMs(endMs);
+      const startupMs =
+        firstFrameAtMs !== null
+          ? Math.max(0, firstFrameAtMs - chunkStartTime)
+          : Math.min(1500, (endMs - chunkStartTime) * 0.2);
+      const chromiumActiveMs =
+        firstFrameAtMs !== null
+          ? Math.max(0, renderFramesFinishedAtMs - firstFrameAtMs)
+          : Math.max(0, renderFramesFinishedAtMs - chunkStartTime - startupMs);
+      const ffmpegDrainMs = Math.max(0, endMs - renderFramesFinishedAtMs);
+      onChunkStats({
+        uniqueRendered: uniqueFramesRendered || (dedupPlan ? dedupPlan.uniqueFrames.length : chunkDurationFrames),
+        startupMs,
+        chromiumActiveMs,
+        ffmpegDrainMs,
+        backpressureWallMs: totalBpMs,
+        endMs,
+      });
+    }
+
     return { encoderUsed: enc.encoderUsed, isHardware: enc.isHardware };
   }
 
@@ -1857,6 +1959,41 @@ class RemotionRunnerService {
       const totalChunks = manifest.chunks.length;
       const initialCompleted = manifest.chunks.filter((c) => c.completed).length;
 
+      // Pre-compute exact per-chunk unique Chromium frame counts so ETA is accurate from chunk 0
+      const isDedupActive =
+        hwInfo.isSystemFfmpeg &&
+        checkForegroundDedupEligibility(config, Boolean(hybridContext)).eligible;
+      const chunkUniqueCounts = isDedupActive
+        ? computeChunkUniqueFrameCounts({
+            config,
+            ayahs: sanitizedAyahs,
+            totalDurationInFrames,
+            isHybridVideoBackground: Boolean(hybridContext),
+            chunks: manifest.chunks,
+          })
+        : manifest.chunks.map((c) => c.durationInFrames);
+
+      const etaEstimator = new RenderEtaEstimator({
+        chunks: manifest.chunks.map((c, idx) => {
+          const chunkPath = path.join(sessionDir, c.videoFileName);
+          const isValidDone = Boolean(
+            c.completed && fs.existsSync(chunkPath) && fs.statSync(chunkPath).size > 1024
+          );
+          return {
+            index: idx,
+            startFrame: c.startFrame,
+            endFrame: c.endFrame,
+            outputFrames: c.durationInFrames,
+            uniqueFrames: chunkUniqueCounts[idx] ?? c.durationInFrames,
+            completed: isValidDone,
+          };
+        }),
+        totalFrames: totalDurationInFrames,
+        fps: config.fps || 30,
+        concurrency,
+        isDedupActive,
+      });
+
       if (isResumed && initialCompleted > 0) {
         const initialFramesDone = manifest.chunks
           .filter((c) => c.completed)
@@ -1892,6 +2029,9 @@ class RemotionRunnerService {
           .filter((c) => c.completed)
           .reduce((sum, c) => sum + c.durationInFrames, 0);
 
+        etaEstimator.beginChunk(i, Date.now());
+        const initialChunkEta = etaEstimator.getCurrentEstimateMs(Date.now());
+
         mainWindow.webContents.send('render:progress', {
           jobId,
           progress: 0.12 + (priorCompletedFrames / totalDurationInFrames) * 0.82,
@@ -1900,33 +2040,27 @@ class RemotionRunnerService {
           currentChunk: i + 1,
           totalChunks,
           isResumed,
+          renderEstimatedTime: initialChunkEta,
           status: 'rendering',
           message: `Rendering segment ${i + 1} of ${totalChunks} (frames ${chunk.startFrame}–${chunk.endFrame})...`,
         });
 
-        const sendFrameProgress = (renderedFrames: number, elapsedMs: number, estimatedRemainingMs?: number) => {
+        const sendFrameProgress = (
+          outputFramesDone: number,
+          uniqueFramesRendered: number,
+          backpressureWallMs: number,
+          nowMs: number
+        ) => {
           if (isCancelled) return;
-          const globalRenderedFrames = priorCompletedFrames + renderedFrames;
+          const globalRenderedFrames = priorCompletedFrames + outputFramesDone;
           const progress = 0.12 + (globalRenderedFrames / totalDurationInFrames) * 0.82;
 
-          let scaledRemainingTime = estimatedRemainingMs;
-          if (
-            (scaledRemainingTime === undefined || scaledRemainingTime <= 0) &&
-            renderedFrames > 0 &&
-            elapsedMs > 0
-          ) {
-            const remainingTotalFrames = Math.max(0, totalDurationInFrames - globalRenderedFrames);
-            const msPerFrame = elapsedMs / renderedFrames;
-            scaledRemainingTime = Math.round(msPerFrame * remainingTotalFrames);
-          } else if (
-            estimatedRemainingMs &&
-            estimatedRemainingMs > 0 &&
-            chunk.durationInFrames > 0
-          ) {
-            const remainingTotalFrames = Math.max(0, totalDurationInFrames - globalRenderedFrames);
-            const msPerFrame = estimatedRemainingMs / Math.max(1, chunk.durationInFrames - renderedFrames);
-            scaledRemainingTime = Math.round(msPerFrame * remainingTotalFrames);
-          }
+          const scaledRemainingTime = etaEstimator.recordChunkProgress({
+            nowMs,
+            uniqueRendered: uniqueFramesRendered,
+            outputFramesDone,
+            backpressureWallMs,
+          });
 
           mainWindow.webContents.send('render:progress', {
             jobId,
@@ -1941,6 +2075,17 @@ class RemotionRunnerService {
             message: `Rendering segment ${i + 1} of ${totalChunks} (frame ${globalRenderedFrames} of ${totalDurationInFrames})`,
           });
         };
+
+        const chunkStatsRef: {
+          current: {
+            uniqueRendered: number;
+            startupMs: number;
+            chromiumActiveMs: number;
+            ffmpegDrainMs: number;
+            backpressureWallMs: number;
+            endMs: number;
+          } | null;
+        } = { current: null };
 
         if (hwInfo.isSystemFfmpeg) {
           const runSystemFfmpegChunk = (forceSw: boolean) =>
@@ -1963,8 +2108,11 @@ class RemotionRunnerService {
               forceSoftware: forceSw,
               hybridContext,
               chunkVideoPath,
-              onFrameProgress: (renderedFrames, elapsedMs) =>
-                sendFrameProgress(renderedFrames, elapsedMs),
+              onFrameProgress: ({ outputFramesDone, uniqueFramesRendered, backpressureWallMs, nowMs }) =>
+                sendFrameProgress(outputFramesDone, uniqueFramesRendered, backpressureWallMs, nowMs),
+              onChunkStats: (stats) => {
+                chunkStatsRef.current = stats;
+              },
             });
 
           try {
@@ -1976,6 +2124,8 @@ class RemotionRunnerService {
                 `[RemotionRunner] Hardware encoder (${hwInfo.encoder}) failed on segment 1 (${chunkErr?.message}). Falling back to tuned CPU x264 (${x264Preset})...`
               );
               sessionForceSoftware = true;
+              chunkStatsRef.current = null;
+              etaEstimator.beginChunk(i, Date.now());
               try {
                 if (fs.existsSync(chunkVideoPath)) fs.unlinkSync(chunkVideoPath);
               } catch {}
@@ -2014,8 +2164,8 @@ class RemotionRunnerService {
             puppeteerInstance: sharedBrowser,
             binariesDirectory,
             muted: true,
-            onProgress: ({ renderedFrames, renderEstimatedTime }) => {
-              sendFrameProgress(renderedFrames, 0, renderEstimatedTime);
+            onProgress: ({ renderedFrames }) => {
+              sendFrameProgress(renderedFrames, renderedFrames, 0, Date.now());
             },
           });
         }
@@ -2027,6 +2177,23 @@ class RemotionRunnerService {
           chunk.completed = true;
           chunk.fileSizeBytes = fs.statSync(chunkVideoPath).size;
           renderSessionManager.saveManifest(sessionDir, manifest);
+
+          const chunkStats = chunkStatsRef.current;
+          const doneMs = chunkStats ? chunkStats.endMs : Date.now();
+          const updatedEta = etaEstimator.completeChunk({
+            chunkIndex: i,
+            nowMs: doneMs,
+            uniqueRendered: chunkStats ? chunkStats.uniqueRendered : chunk.durationInFrames,
+            outputFrames: chunk.durationInFrames,
+            startupMs: chunkStats?.startupMs,
+            chromiumActiveMs: chunkStats?.chromiumActiveMs,
+            ffmpegDrainMs: chunkStats?.ffmpegDrainMs,
+            backpressureWallMs: chunkStats?.backpressureWallMs,
+          });
+          const diag = etaEstimator.getDiagnostics();
+          console.log(
+            `[RemotionRunner] Segment ${i + 1}/${totalChunks} done: unique=${chunkStats?.uniqueRendered ?? chunk.durationInFrames}/${chunk.durationInFrames}, startup=${Math.round(chunkStats?.startupMs ?? 0)}ms, chromium=${Math.round(chunkStats?.chromiumActiveMs ?? 0)}ms, drain=${Math.round(chunkStats?.ffmpegDrainMs ?? 0)}ms, bp=${Math.round(chunkStats?.backpressureWallMs ?? 0)}ms, rU=${diag.msPerUniqueFrame ? diag.msPerUniqueFrame.toFixed(1) : 'n/a'}ms, rF=${diag.msPerOutputFrame ? diag.msPerOutputFrame.toFixed(1) : 'n/a'}ms, scale=${diag.scaleEma.toFixed(2)}, eta=${updatedEta ? Math.round(updatedEta / 1000) : 'n/a'}s`
+          );
         } else {
           throw new Error(`Segment ${i + 1} failed to write valid video output to disk.`);
         }
@@ -2092,6 +2259,10 @@ class RemotionRunnerService {
           ];
 
       if (hwInfo.isSystemFfmpeg) {
+        const concatStartTimeMs = Date.now();
+        const totalDurationSeconds = totalDurationInFrames / (config.fps || 30);
+        let lastConcatProgressMs = 0;
+
         await new Promise<void>((resolve, reject) => {
           const concatProc = spawn(hwInfo.ffmpegPath, ffmpegArgs, {
             stdio: ['ignore', 'ignore', 'pipe'],
@@ -2099,7 +2270,37 @@ class RemotionRunnerService {
           });
           let errText = '';
           concatProc.stderr?.on('data', (d) => {
-            if (errText.length < 8192) errText += d.toString();
+            const text = d.toString();
+            errText = (errText + text).slice(-8192);
+            if (isCancelled) return;
+            const nowMs = Date.now();
+            if (nowMs - lastConcatProgressMs < 500) return;
+            const timeMatches = text.match(/time=(\d{2,}):(\d{2}):(\d{2}\.\d+)/g);
+            if (!timeMatches || timeMatches.length === 0) return;
+            const lastMatch = timeMatches[timeMatches.length - 1].match(/time=(\d{2,}):(\d{2}):(\d{2}\.\d+)/);
+            if (!lastMatch) return;
+            const outTimeSec =
+              Number(lastMatch[1]) * 3600 + Number(lastMatch[2]) * 60 + Number(lastMatch[3]);
+            if (!Number.isFinite(outTimeSec) || totalDurationSeconds <= 0) return;
+            lastConcatProgressMs = nowMs;
+            const frac = Math.max(0, Math.min(1, outTimeSec / totalDurationSeconds));
+            const concatEta = estimateConcatRemainingMs({
+              elapsedMs: nowMs - concatStartTimeMs,
+              outTimeSeconds: outTimeSec,
+              totalDurationSeconds,
+            });
+            mainWindow.webContents.send('render:progress', {
+              jobId,
+              progress: 0.96 + frac * 0.03,
+              currentFrame: totalDurationInFrames,
+              totalFrames: totalDurationInFrames,
+              renderEstimatedTime: concatEta,
+              status: 'encoding',
+              message:
+                frac >= 0.985
+                  ? 'Optimizing MP4 header for instant playback (faststart)...'
+                  : 'Stitching video segments together losslessly (0% quality loss)...',
+            });
           });
           cancelSignal(() => {
             try {
@@ -2121,6 +2322,17 @@ class RemotionRunnerService {
           binariesDirectory: binariesDirectory ?? null,
           cancelSignal,
         });
+      }
+
+      if (isCancelled) {
+        this.activeJobs.delete(jobId);
+        mainWindow.webContents.send('render:progress', {
+          jobId,
+          progress: 0,
+          status: 'cancelled',
+          message: 'Render cancelled. Progress saved locally for instant resume.',
+        });
+        return;
       }
 
       if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size < 1024) {

@@ -199,23 +199,43 @@ function getStaticBgSignature(slots: StaticBgSlot[], relFrame: number): string {
   return `s:${activeSlot.index}`;
 }
 
-export function planChunkForegroundFrames({
+interface AyahRangeEntry {
+  ayahData: AyahSequenceData;
+  ayahIdx: number;
+  startRel: number;
+  endRel: number;
+  durationFrames: number;
+  chunks: AyahChunk[];
+  isDedicatedPreamble: boolean;
+  isHiddenInterstitial: boolean;
+}
+
+interface TimelineDedupContext {
+  config: VideoTemplateConfig;
+  fps: number;
+  scriptureStartFrame: number;
+  outroStartFrame: number;
+  hasPrecedingFadeIn: boolean;
+  ayahEntries: AyahRangeEntry[];
+  staticBgSlots: StaticBgSlot[];
+  isHybridVideoBackground: boolean;
+  pauseBridgeMs: number;
+  highlightTransitionMs: number;
+  chunkTransitionType: string;
+}
+
+function buildTimelineDedupContext({
   config,
   ayahs,
   totalDurationInFrames,
-  chunkStartFrame,
-  chunkEndFrame,
   isHybridVideoBackground,
 }: {
   config: VideoTemplateConfig;
   ayahs: AyahSequenceData[];
   totalDurationInFrames: number;
-  chunkStartFrame: number;
-  chunkEndFrame: number;
   isHybridVideoBackground: boolean;
-}): ChunkFrameDedupPlan {
+}): TimelineDedupContext {
   const fps = config.fps || 30;
-  const totalFrames = Math.max(1, chunkEndFrame - chunkStartFrame + 1);
 
   const isIntroActive = Boolean(
     config.enableIntroVideo &&
@@ -255,18 +275,6 @@ export function planChunkForegroundFrames({
     (isIntroActive || isTitleCardActive) &&
     (precedingTransition === 'dip-black' || precedingTransition === 'crossfade');
 
-  // Pre-compute Ayah sequence ranges and chunks once
-  interface AyahRangeEntry {
-    ayahData: AyahSequenceData;
-    ayahIdx: number;
-    startRel: number;
-    endRel: number;
-    durationFrames: number;
-    chunks: AyahChunk[];
-    isDedicatedPreamble: boolean;
-    isHiddenInterstitial: boolean;
-  }
-
   const ayahEntries: AyahRangeEntry[] = [];
   let cursor = 0;
   for (let idx = 0; idx < (ayahs || []).length; idx++) {
@@ -303,9 +311,208 @@ export function planChunkForegroundFrames({
     ? []
     : computeStaticBgSlots(config, scriptureDurationInFrames);
 
-  const pauseBridgeMs = config.arabicPauseBridgeMs ?? 650;
-  const highlightTransitionMs = config.arabicHighlightTransitionMs ?? 110;
-  const chunkTransitionType = config.chunkTransition || 'fade';
+  return {
+    config,
+    fps,
+    scriptureStartFrame,
+    outroStartFrame,
+    hasPrecedingFadeIn,
+    ayahEntries,
+    staticBgSlots,
+    isHybridVideoBackground,
+    pauseBridgeMs: config.arabicPauseBridgeMs ?? 650,
+    highlightTransitionMs: config.arabicHighlightTransitionMs ?? 110,
+    chunkTransitionType: config.chunkTransition || 'fade',
+  };
+}
+
+function evaluateFrameSignature(
+  ctx: TimelineDedupContext,
+  globalFrame: number,
+  searchState: { ayahIdx: number }
+): string {
+  const {
+    config,
+    fps,
+    scriptureStartFrame,
+    outroStartFrame,
+    hasPrecedingFadeIn,
+    ayahEntries,
+    staticBgSlots,
+    isHybridVideoBackground,
+    pauseBridgeMs,
+    highlightTransitionMs,
+    chunkTransitionType,
+  } = ctx;
+
+  if (globalFrame < scriptureStartFrame || globalFrame >= outroStartFrame) {
+    return `u:${globalFrame}`;
+  }
+
+  const relFrame = globalFrame - scriptureStartFrame;
+  if (hasPrecedingFadeIn && relFrame <= 12) {
+    return `u:${globalFrame}`;
+  }
+
+  let bgSuffix = '';
+  if (!isHybridVideoBackground && staticBgSlots.length > 0) {
+    const bgSig = getStaticBgSignature(staticBgSlots, relFrame);
+    if (bgSig.startsWith('u:')) {
+      return `u:${globalFrame}`;
+    }
+    bgSuffix = `|bg:${bgSig}`;
+  }
+
+  // Advance search hint monotonically when scanning ascending frames
+  while (
+    searchState.ayahIdx < ayahEntries.length &&
+    relFrame >= ayahEntries[searchState.ayahIdx].endRel
+  ) {
+    searchState.ayahIdx++;
+  }
+
+  if (searchState.ayahIdx >= ayahEntries.length) {
+    return `empty${bgSuffix}`;
+  }
+
+  const entry = ayahEntries[searchState.ayahIdx];
+  const ayahData = entry.ayahData;
+  const localFrame = relFrame - entry.startRel;
+
+  if (entry.isDedicatedPreamble) {
+    return `u:${globalFrame}`;
+  }
+
+  if (ayahData.isInterstitial) {
+    if (entry.isHiddenInterstitial) {
+      return `empty${bgSuffix}`;
+    }
+    const fadeFrames = Math.min(15, Math.floor(entry.durationFrames / 3));
+    if (localFrame < fadeFrames || localFrame > entry.durationFrames - fadeFrames) {
+      return `u:${globalFrame}`;
+    }
+    return `int:${entry.ayahIdx}${bgSuffix}`;
+  }
+
+  const ayahKey = `${ayahData.surah}:${ayahData.ayah}`;
+  const override = config.ayahFontOverrides?.[ayahKey];
+  const animIn: TextAnimationIn =
+    override?.animationIn && override.animationIn !== 'inherit'
+      ? override.animationIn
+      : config.animationIn || 'float-up';
+  const animOut: TextAnimationOut =
+    override?.animationOut && override.animationOut !== 'inherit'
+      ? override.animationOut
+      : config.animationOut || 'fade';
+
+  const maxAnimFrames = Math.max(4, Math.floor(entry.durationFrames / 2.5));
+  const configuredAnimFrames = config.animationDurationFrames || 18;
+  const inDuration = Math.min(configuredAnimFrames, maxAnimFrames);
+  const outDuration = Math.min(configuredAnimFrames, maxAnimFrames);
+  const exitStartFrame = Math.max(inDuration, entry.durationFrames - outDuration);
+  const staggerFrames =
+    config.staggerSubtitles !== false && animIn !== 'none'
+      ? Math.min(5, Math.floor(inDuration / 3))
+      : 0;
+
+  if (
+    localFrame <= staggerFrames + inDuration ||
+    (animOut !== 'none' && localFrame >= exitStartFrame)
+  ) {
+    return `u:${globalFrame}`;
+  }
+
+  const currentMs = (localFrame / fps) * 1000;
+  const segments = ayahData.segments || [];
+
+  let activeSegment = segments.find(
+    (seg) => currentMs >= seg.startMs && currentMs <= seg.endMs
+  );
+  if (!activeSegment && pauseBridgeMs > 0 && segments.length > 0) {
+    const bridged = segments.filter(
+      (s) => s.endMs <= currentMs && currentMs - s.endMs <= pauseBridgeMs
+    );
+    if (bridged.length > 0) {
+      activeSegment = bridged[bridged.length - 1];
+    }
+  }
+  const activeWordIndex = activeSegment ? activeSegment.wordIndex : -1;
+
+  const chunks = entry.chunks;
+  const isChunked = chunks.length > 1;
+  const chunkWithActiveWord =
+    isChunked && activeWordIndex !== -1
+      ? chunks.find((ch) => ch.words.some((w) => w.word === activeWordIndex))
+      : null;
+  const activeChunk =
+    chunkWithActiveWord ||
+    chunks.find((ch) => currentMs >= ch.startMs && currentMs < ch.endMs) ||
+    chunks[chunks.length - 1] ||
+    chunks[0];
+
+  const chunkStartFrame = Math.floor((activeChunk.startMs / 1000) * fps);
+  const chunkRelFrame = localFrame - chunkStartFrame;
+  const isChunkAnimating =
+    activeChunk.chunkIndex > 0 &&
+    chunkTransitionType !== 'none' &&
+    chunkRelFrame > 0 &&
+    chunkRelFrame < 7;
+
+  if (isChunkAnimating) {
+    return `u:${globalFrame}`;
+  }
+
+  const chunkPKey =
+    activeChunk.chunkIndex > 0 &&
+    chunkTransitionType !== 'none' &&
+    chunkRelFrame <= 0
+      ? 'ct:0'
+      : 'ct:1';
+
+  const displayWords = isChunked ? activeChunk.words : ayahData.words;
+  let strengthVec = '';
+  if (segments.length > 0) {
+    const parts: string[] = [];
+    for (let wIdx = 0; wIdx < displayWords.length; wIdx++) {
+      const w = displayWords[wIdx];
+      parts.push(
+        computeWordHighlightStrength(
+          w.word,
+          segments,
+          currentMs,
+          activeWordIndex,
+          highlightTransitionMs
+        ).toFixed(4)
+      );
+    }
+    strengthVec = parts.join(',');
+  }
+
+  return `ayah:${entry.ayahIdx}|c:${activeChunk.chunkIndex}|${chunkPKey}|aw:${activeWordIndex}|w:${strengthVec}${bgSuffix}`;
+}
+
+export function planChunkForegroundFrames({
+  config,
+  ayahs,
+  totalDurationInFrames,
+  chunkStartFrame,
+  chunkEndFrame,
+  isHybridVideoBackground,
+}: {
+  config: VideoTemplateConfig;
+  ayahs: AyahSequenceData[];
+  totalDurationInFrames: number;
+  chunkStartFrame: number;
+  chunkEndFrame: number;
+  isHybridVideoBackground: boolean;
+}): ChunkFrameDedupPlan {
+  const totalFrames = Math.max(1, chunkEndFrame - chunkStartFrame + 1);
+  const ctx = buildTimelineDedupContext({
+    config,
+    ayahs,
+    totalDurationInFrames,
+    isHybridVideoBackground,
+  });
 
   const uniqueFrames: number[] = [];
   const frameToSource = new Int32Array(totalFrames);
@@ -313,163 +520,11 @@ export function planChunkForegroundFrames({
 
   let prevSig = '';
   let prevSourceFrame = chunkStartFrame;
-  let ayahSearchHint = 0;
+  const searchState = { ayahIdx: 0 };
 
   for (let i = 0; i < totalFrames; i++) {
     const globalFrame = chunkStartFrame + i;
-    let sig: string;
-
-    if (globalFrame < scriptureStartFrame || globalFrame >= outroStartFrame) {
-      sig = `u:${globalFrame}`;
-    } else {
-      const relFrame = globalFrame - scriptureStartFrame;
-
-      if (hasPrecedingFadeIn && relFrame <= 12) {
-        sig = `u:${globalFrame}`;
-      } else {
-        let bgSuffix = '';
-        let forceUnique = false;
-        if (!isHybridVideoBackground && staticBgSlots.length > 0) {
-          const bgSig = getStaticBgSignature(staticBgSlots, relFrame);
-          if (bgSig.startsWith('u:')) {
-            forceUnique = true;
-          } else {
-            bgSuffix = `|bg:${bgSig}`;
-          }
-        }
-
-        if (forceUnique) {
-          sig = `u:${globalFrame}`;
-        } else {
-          // Advance ayahSearchHint monotonically
-          while (
-            ayahSearchHint < ayahEntries.length &&
-            relFrame >= ayahEntries[ayahSearchHint].endRel
-          ) {
-            ayahSearchHint++;
-          }
-
-          if (ayahSearchHint >= ayahEntries.length) {
-            sig = `empty${bgSuffix}`;
-          } else {
-            const entry = ayahEntries[ayahSearchHint];
-            const ayahData = entry.ayahData;
-            const localFrame = relFrame - entry.startRel;
-
-            if (entry.isDedicatedPreamble) {
-              sig = `u:${globalFrame}`;
-            } else if (ayahData.isInterstitial) {
-              if (entry.isHiddenInterstitial) {
-                sig = `empty${bgSuffix}`;
-              } else {
-                const fadeFrames = Math.min(15, Math.floor(entry.durationFrames / 3));
-                if (localFrame < fadeFrames || localFrame > entry.durationFrames - fadeFrames) {
-                  sig = `u:${globalFrame}`;
-                } else {
-                  sig = `int:${entry.ayahIdx}${bgSuffix}`;
-                }
-              }
-            } else {
-              const ayahKey = `${ayahData.surah}:${ayahData.ayah}`;
-              const override = config.ayahFontOverrides?.[ayahKey];
-              const animIn: TextAnimationIn =
-                override?.animationIn && override.animationIn !== 'inherit'
-                  ? override.animationIn
-                  : config.animationIn || 'float-up';
-              const animOut: TextAnimationOut =
-                override?.animationOut && override.animationOut !== 'inherit'
-                  ? override.animationOut
-                  : config.animationOut || 'fade';
-
-              const maxAnimFrames = Math.max(4, Math.floor(entry.durationFrames / 2.5));
-              const configuredAnimFrames = config.animationDurationFrames || 18;
-              const inDuration = Math.min(configuredAnimFrames, maxAnimFrames);
-              const outDuration = Math.min(configuredAnimFrames, maxAnimFrames);
-              const exitStartFrame = Math.max(inDuration, entry.durationFrames - outDuration);
-              const staggerFrames =
-                config.staggerSubtitles !== false && animIn !== 'none'
-                  ? Math.min(5, Math.floor(inDuration / 3))
-                  : 0;
-
-              if (
-                localFrame <= staggerFrames + inDuration ||
-                (animOut !== 'none' && localFrame >= exitStartFrame)
-              ) {
-                sig = `u:${globalFrame}`;
-              } else {
-                const currentMs = (localFrame / fps) * 1000;
-                const segments = ayahData.segments || [];
-
-                let activeSegment = segments.find(
-                  (seg) => currentMs >= seg.startMs && currentMs <= seg.endMs
-                );
-                if (!activeSegment && pauseBridgeMs > 0 && segments.length > 0) {
-                  const bridged = segments.filter(
-                    (s) => s.endMs <= currentMs && currentMs - s.endMs <= pauseBridgeMs
-                  );
-                  if (bridged.length > 0) {
-                    activeSegment = bridged[bridged.length - 1];
-                  }
-                }
-                const activeWordIndex = activeSegment ? activeSegment.wordIndex : -1;
-
-                const chunks = entry.chunks;
-                const isChunked = chunks.length > 1;
-                const chunkWithActiveWord =
-                  isChunked && activeWordIndex !== -1
-                    ? chunks.find((ch) => ch.words.some((w) => w.word === activeWordIndex))
-                    : null;
-                const activeChunk =
-                  chunkWithActiveWord ||
-                  chunks.find((ch) => currentMs >= ch.startMs && currentMs < ch.endMs) ||
-                  chunks[chunks.length - 1] ||
-                  chunks[0];
-
-                const chunkStartFrame = Math.floor((activeChunk.startMs / 1000) * fps);
-                const chunkRelFrame = localFrame - chunkStartFrame;
-                const isChunkAnimating =
-                  activeChunk.chunkIndex > 0 &&
-                  chunkTransitionType !== 'none' &&
-                  chunkRelFrame > 0 &&
-                  chunkRelFrame < 7;
-
-                if (isChunkAnimating) {
-                  sig = `u:${globalFrame}`;
-                } else {
-                  const chunkPKey =
-                    activeChunk.chunkIndex > 0 &&
-                    chunkTransitionType !== 'none' &&
-                    chunkRelFrame <= 0
-                      ? 'ct:0'
-                      : 'ct:1';
-
-                  const displayWords = isChunked ? activeChunk.words : ayahData.words;
-                  let strengthVec = '';
-                  if (segments.length > 0) {
-                    const parts: string[] = [];
-                    for (let wIdx = 0; wIdx < displayWords.length; wIdx++) {
-                      const w = displayWords[wIdx];
-                      parts.push(
-                        computeWordHighlightStrength(
-                          w.word,
-                          segments,
-                          currentMs,
-                          activeWordIndex,
-                          highlightTransitionMs
-                        ).toFixed(4)
-                      );
-                    }
-                    strengthVec = parts.join(',');
-                  }
-
-                  sig = `ayah:${entry.ayahIdx}|c:${activeChunk.chunkIndex}|${chunkPKey}|aw:${activeWordIndex}|w:${strengthVec}${bgSuffix}`;
-                }
-              }
-            }
-          }
-        }
-      }
-    }
+    const sig = evaluateFrameSignature(ctx, globalFrame, searchState);
 
     if (!sig.startsWith('u:') && sig === prevSig && i > 0) {
       frameToSource[i] = prevSourceFrame;
@@ -497,6 +552,63 @@ export function planChunkForegroundFrames({
     skippedFrames,
     savingsPercent,
   };
+}
+
+/**
+ * Computes exact unique Chromium frame counts per chunk in a single timeline pass
+ * with zero per-chunk array allocations. Matches planChunkForegroundFrames exactly
+ * (including forcing the first frame of every chunk to be unique).
+ */
+export function computeChunkUniqueFrameCounts({
+  config,
+  ayahs,
+  totalDurationInFrames,
+  isHybridVideoBackground,
+  chunks,
+}: {
+  config: VideoTemplateConfig;
+  ayahs: AyahSequenceData[];
+  totalDurationInFrames: number;
+  isHybridVideoBackground: boolean;
+  chunks: Array<{ startFrame: number; endFrame: number }>;
+}): number[] {
+  const ctx = buildTimelineDedupContext({
+    config,
+    ayahs,
+    totalDurationInFrames,
+    isHybridVideoBackground,
+  });
+
+  const searchState = { ayahIdx: 0 };
+  const counts: number[] = new Array(chunks.length);
+  let lastGlobalFrame = -1;
+
+  for (let c = 0; c < chunks.length; c++) {
+    const startFrame = chunks[c].startFrame;
+    const endFrame = chunks[c].endFrame;
+    if (startFrame < lastGlobalFrame) {
+      searchState.ayahIdx = 0;
+    }
+
+    let prevSig = '';
+    let uniqueCount = 0;
+    const chunkLen = Math.max(1, endFrame - startFrame + 1);
+
+    for (let i = 0; i < chunkLen; i++) {
+      const globalFrame = startFrame + i;
+      lastGlobalFrame = globalFrame;
+      const sig = evaluateFrameSignature(ctx, globalFrame, searchState);
+      if (!sig.startsWith('u:') && sig === prevSig && i > 0) {
+        continue;
+      }
+      uniqueCount++;
+      prevSig = sig;
+    }
+
+    counts[c] = uniqueCount;
+  }
+
+  return counts;
 }
 
 export function estimateTimelineDedupSummary({
