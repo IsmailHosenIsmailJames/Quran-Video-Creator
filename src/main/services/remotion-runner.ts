@@ -1675,9 +1675,7 @@ class RemotionRunnerService {
           if (ayahs && ayahs.length > 0) {
             const firstMainAyah = ayahs.find((a) => !a.isSeparatePreambleAudio) || ayahs[0];
             const offsetMs = firstMainAyah.audioStartMs || 0;
-            const isBeginning =
-              firstMainAyah.ayah === -1 || firstMainAyah.ayah === 0 || firstMainAyah.ayah === 1;
-            if (!(isBeginning && (config.fromAyah === 1 || !firstMainAyah.audioStartMs)) && offsetMs > 0) {
+            if (offsetMs > 0) {
               recitationStartFromFrame = Math.max(0, Math.round((offsetMs / 1000) * fps));
             }
           }

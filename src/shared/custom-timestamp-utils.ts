@@ -57,6 +57,7 @@ function parsePreambleWords(rawWords: any): WhisperWordTiming[] | undefined {
       text_uthmani: String(rawWord.text_uthmani || '').trim(),
       start_ms: wStartMs,
       end_ms: wEndMs,
+      matched: typeof rawWord.matched === 'boolean' ? rawWord.matched : undefined,
       intervals,
     });
   }
@@ -80,6 +81,12 @@ function parsePreambleItem(rawItem: any): WhisperPreambleItem | null {
     words,
     timeline_segments: timelineSegments,
   };
+}
+
+function parseOptionalUrl(raw: unknown): string | null | undefined {
+  if (raw === null) return null;
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  return undefined;
 }
 
 function parsePreambleMeta(rawPreamble: any): WhisperPreamble | undefined {
@@ -222,6 +229,7 @@ export function validateAndParseTimestampJson(rawInput: string | unknown): Parse
           text_uthmani: String(rawWord.text_uthmani || '').trim(),
           start_ms: wStartMs,
           end_ms: wEndMs,
+          matched: typeof rawWord.matched === 'boolean' ? rawWord.matched : undefined,
           intervals,
         });
       }
@@ -261,13 +269,19 @@ export function validateAndParseTimestampJson(rawInput: string | unknown): Parse
     end_ayah: endAyah,
     is_partial: Boolean(parsed.is_partial),
     total_duration_ms: totalDurationMs,
-    parts_processed: parsed.parts_processed ? Number(parsed.parts_processed) : undefined,
+    parts_processed: parsed.parts_processed !== undefined ? Number(parsed.parts_processed) : undefined,
     model_used: parsed.model_used ? String(parsed.model_used) : undefined,
     model_choice: parsed.model_choice ? String(parsed.model_choice) : undefined,
+    requested_model_choice: parsed.requested_model_choice ? String(parsed.requested_model_choice) : undefined,
+    fallback_used: typeof parsed.fallback_used === 'boolean' ? parsed.fallback_used : undefined,
     device: parsed.device ? String(parsed.device) : undefined,
     compute_type: parsed.compute_type ? String(parsed.compute_type) : undefined,
     preamble: parsePreambleMeta(parsed.preamble),
     ayahs: validatedAyahs,
+    is_video: parsed.is_video !== undefined ? Boolean(parsed.is_video) : undefined,
+    video_url: parseOptionalUrl(parsed.video_url),
+    audio_url: parseOptionalUrl(parsed.audio_url),
+    filename: typeof parsed.filename === 'string' && parsed.filename.trim() ? parsed.filename.trim() : undefined,
   };
 
   return {
@@ -375,6 +389,7 @@ function validateSalatJammatManifest(parsed: any): ParseResult {
             text_uthmani: String(rawWord.text_uthmani || '').trim(),
             start_ms: wStartMs,
             end_ms: wEndMs,
+            matched: typeof rawWord.matched === 'boolean' ? rawWord.matched : undefined,
             intervals,
           });
         }
@@ -442,14 +457,16 @@ function validateSalatJammatManifest(parsed: any): ParseResult {
     segments_count: validatedSegments.length,
     model_used: parsed.model_used ? String(parsed.model_used) : undefined,
     model_choice: parsed.model_choice ? String(parsed.model_choice) : undefined,
+    requested_model_choice: parsed.requested_model_choice ? String(parsed.requested_model_choice) : undefined,
+    fallback_used: typeof parsed.fallback_used === 'boolean' ? parsed.fallback_used : undefined,
     device: parsed.device ? String(parsed.device) : undefined,
     compute_type: parsed.compute_type ? String(parsed.compute_type) : undefined,
     segments: validatedSegments,
     all_ayahs: allAyahsCollected,
-    is_video: Boolean(parsed.is_video),
-    video_url: parsed.video_url ? String(parsed.video_url) : undefined,
-    audio_url: parsed.audio_url ? String(parsed.audio_url) : undefined,
-    filename: parsed.filename ? String(parsed.filename) : undefined,
+    is_video: parsed.is_video !== undefined ? Boolean(parsed.is_video) : undefined,
+    video_url: parseOptionalUrl(parsed.video_url),
+    audio_url: parseOptionalUrl(parsed.audio_url),
+    filename: typeof parsed.filename === 'string' && parsed.filename.trim() ? parsed.filename.trim() : undefined,
   };
 
   return {
@@ -459,6 +476,114 @@ function validateSalatJammatManifest(parsed: any): ParseResult {
 }
 
 const BASMALA_SKELETONS = ['بسم', 'الله', 'الرحمن', 'الرحيم'];
+
+export type ManifestBismillahLocation = 'ayah-1' | 'preamble' | 'none';
+
+export interface ManifestPreambleInfo {
+  hasIstiadha: boolean;
+  istiadha: WhisperPreambleItem | null;
+  /** True when Bismillah exists in the JSON (either as a separate preamble or as Ayah 1 of Al-Fatihah). */
+  hasBismillah: boolean;
+  /** Distinguishes separate preamble Basmala vs Surah 1 Ayah 1 Bismillah vs absent. */
+  bismillahLocation: ManifestBismillahLocation;
+  /** Separate preamble Basmala item (only populated when bismillahLocation === 'preamble'). */
+  bismillah: WhisperPreambleItem | null;
+  /** Ayah 1 timing when Surah 1 includes Bismillah as verse 1 (bismillahLocation === 'ayah-1'). */
+  bismillahAyah1: WhisperAyahTiming | null;
+}
+
+function isUsablePreambleItem(item: WhisperPreambleItem | null | undefined): item is WhisperPreambleItem {
+  if (!item) return false;
+  return item.end_ms > item.start_ms || item.duration_ms > 0;
+}
+
+/**
+ * Single source of truth for inspecting Isti'adha and Bismillah presence in a single-surah manifest.
+ * Explicitly detects Surah Al-Fatihah (1) where Ayah 1 IS Bismillah, preventing double Bismillah
+ * even if an aligner emits `preamble.has_basmala: true` alongside Ayah 1.
+ */
+export function inspectManifestPreamble(
+  manifest: WhisperTimestampManifest | null | undefined
+): ManifestPreambleInfo {
+  if (!manifest) {
+    return {
+      hasIstiadha: false,
+      istiadha: null,
+      hasBismillah: false,
+      bismillahLocation: 'none',
+      bismillah: null,
+      bismillahAyah1: null,
+    };
+  }
+
+  const rawIstiadha = manifest.preamble?.istiadha || null;
+  const hasIstiadha = Boolean(manifest.preamble?.has_istiadha && isUsablePreambleItem(rawIstiadha));
+  const istiadha = hasIstiadha ? rawIstiadha : null;
+
+  // Surah 9 (At-Tawbah) never has Bismillah
+  if (manifest.surah_number === 9) {
+    return {
+      hasIstiadha,
+      istiadha,
+      hasBismillah: false,
+      bismillahLocation: 'none',
+      bismillah: null,
+      bismillahAyah1: null,
+    };
+  }
+
+  // Surah 1 (Al-Fatihah): if Ayah 1 is present in ayahs[], Bismillah IS Ayah 1 (never add a second preamble)
+  if (manifest.surah_number === 1) {
+    const ayah1 = (manifest.ayahs || []).find((a) => a.ayah_number === 1) || null;
+    if (ayah1) {
+      return {
+        hasIstiadha,
+        istiadha,
+        hasBismillah: true,
+        bismillahLocation: 'ayah-1',
+        bismillah: null,
+        bismillahAyah1: ayah1,
+      };
+    }
+  }
+
+  const rawBasmala = manifest.preamble?.basmala || null;
+  if (manifest.preamble?.has_basmala && isUsablePreambleItem(rawBasmala)) {
+    return {
+      hasIstiadha,
+      istiadha,
+      hasBismillah: true,
+      bismillahLocation: 'preamble',
+      bismillah: rawBasmala,
+      bismillahAyah1: null,
+    };
+  }
+
+  return {
+    hasIstiadha,
+    istiadha,
+    hasBismillah: false,
+    bismillahLocation: 'none',
+    bismillah: null,
+    bismillahAyah1: null,
+  };
+}
+
+/**
+ * Adapts a Surah 1 Ayah 1 timing entry into a WhisperPreambleItem so it can drive
+ * the Bismillah opening animation when a user starts display from Ayah 2.
+ */
+export function ayahTimingToPreambleItem(ayah: WhisperAyahTiming): WhisperPreambleItem {
+  return {
+    text: ayah.text_uthmani,
+    start_ms: ayah.start_ms,
+    end_ms: ayah.end_ms,
+    duration_ms: ayah.duration_ms || Math.max(0, ayah.end_ms - ayah.start_ms),
+    word_count: ayah.word_count || ayah.words?.length,
+    words: ayah.words,
+    timeline_segments: ayah.timeline_segments,
+  };
+}
 
 function normalizeArabicSkeleton(text: string): string {
   return (text || '')

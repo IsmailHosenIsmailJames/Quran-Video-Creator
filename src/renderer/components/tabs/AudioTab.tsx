@@ -30,7 +30,7 @@ import {
   HardDrive,
 } from 'lucide-react';
 import { AudioReverbPreset, WaveformType, isSalatJammatManifest } from '../../../shared/types';
-import { formatDurationMs } from '../../../shared/custom-timestamp-utils';
+import { formatDurationMs, inspectManifestPreamble } from '../../../shared/custom-timestamp-utils';
 import { getMediaUrl } from '../../../shared/media-url';
 import { PreambleOpeningSection } from '../PreambleOpeningSection';
 import { ReciterIdentityCard } from '../ReciterIdentityCard';
@@ -823,14 +823,24 @@ export const AudioTab: React.FC = () => {
         {customTimestamp ? (
           isSalatJammatManifest(customTimestamp) ? (
             /* Salat Jama'ah Active Manifest State */
-            <div className="p-4 rounded-xl bg-gradient-to-br from-indigo-950/40 via-purple-950/20 to-gray-950 border border-indigo-500/40 space-y-3.5 shadow-lg shadow-indigo-950/20">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shadow-inner">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDrop}
+              className={`p-4 rounded-xl bg-gradient-to-br from-indigo-950/40 via-purple-950/20 to-gray-950 border space-y-3.5 shadow-lg shadow-indigo-950/20 transition ${
+                isDragging ? 'border-amber-400 ring-1 ring-amber-400/50' : 'border-indigo-500/40'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shadow-inner shrink-0">
                     <CheckCircle2 className="w-5 h-5" />
                   </div>
-                  <div>
-                    <div className="font-semibold text-white text-xs flex items-center gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white text-xs flex items-center gap-2 flex-wrap">
                       <span>Salat Jama'ah Prayer Recitation</span>
                       <span className="text-[10px] px-2 py-0.5 rounded-md bg-indigo-500/30 text-indigo-300 font-mono font-medium">
                         {customTimestamp.segments.length} Segments
@@ -841,15 +851,27 @@ export const AudioTab: React.FC = () => {
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={clearCustomTimestamp}
-                  className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-lg bg-red-950/40 hover:bg-red-900/60 text-red-300 border border-red-800/40 transition hover:border-red-600 shrink-0"
-                  title="Remove JSON alignment and revert to standard CDN timings"
-                >
-                  <Trash2 className="w-3 h-3 text-red-400" />
-                  <span>Remove</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleSelectJsonDialog}
+                    disabled={isProcessingJson}
+                    className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 transition"
+                    title="Replace timestamp JSON file"
+                  >
+                    <Upload className="w-3 h-3 text-amber-400" />
+                    <span>Replace</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearCustomTimestamp}
+                    className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg bg-red-950/40 hover:bg-red-900/60 text-red-300 border border-red-800/40 transition hover:border-red-600 shrink-0"
+                    title="Remove JSON alignment and revert to standard CDN timings"
+                  >
+                    <Trash2 className="w-3 h-3 text-red-400" />
+                    <span>Remove</span>
+                  </button>
+                </div>
               </div>
 
               {/* Transition Cards (Interstitial Pause Cards) Toggle */}
@@ -986,104 +1008,185 @@ export const AudioTab: React.FC = () => {
             </div>
           ) : (
             /* Active Custom Timestamp State (Single Surah) */
-            <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-950/30 to-gray-950 border border-emerald-500/40 space-y-3.5 shadow-lg shadow-emerald-950/20">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shadow-inner">
-                    <CheckCircle2 className="w-5 h-5" />
+            (() => {
+              const preambleInfo = inspectManifestPreamble(customTimestamp);
+              const effectiveAudioName =
+                config.useRecitationVideoAudio && config.recitationVideoPath
+                  ? config.recitationVideoFileName || config.recitationVideoPath.split(/[/\\]/).pop()
+                  : config.customAudioFileName || config.customAudioPath?.split(/[/\\]/).pop();
+              const hasAudioSource = Boolean(
+                (config.useRecitationVideoAudio && config.recitationVideoPath) ||
+                  config.customAudioPath
+              );
+              const hasFilenameMismatch = Boolean(
+                customTimestamp.filename &&
+                  effectiveAudioName &&
+                  customTimestamp.filename.trim().toLowerCase() !== effectiveAudioName.trim().toLowerCase()
+              );
+
+              return (
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragging(true);
+                  }}
+                  onDragLeave={() => setIsDragging(false)}
+                  onDrop={handleDrop}
+                  className={`p-4 rounded-xl bg-gradient-to-br from-emerald-950/30 to-gray-950 border space-y-3.5 shadow-lg shadow-emerald-950/20 transition ${
+                    isDragging ? 'border-amber-400 ring-1 ring-amber-400/50' : 'border-emerald-500/40'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shadow-inner shrink-0">
+                        <CheckCircle2 className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-white text-xs flex items-center gap-2 flex-wrap">
+                          <span>Surah {customTimestamp.surah_name_en}</span>
+                          <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 font-mono">
+                            #{customTimestamp.surah_number}
+                          </span>
+                          {isLocalLibraryAudioActive && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-medium">
+                              Auto-Loaded
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-gray-400 mt-0.5">
+                          Verses: <span className="text-gray-200 font-medium">{customTimestamp.start_ayah}–{customTimestamp.end_ayah}</span> ({customTimestamp.ayahs.length} ayahs synced)
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleSelectJsonDialog}
+                        disabled={isProcessingJson}
+                        className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 transition"
+                        title="Import a different timestamp JSON file"
+                      >
+                        <Upload className="w-3 h-3 text-amber-400" />
+                        <span>Replace</span>
+                      </button>
+                      {!isLocalLibraryAudioActive && (
+                        <button
+                          type="button"
+                          onClick={clearCustomTimestamp}
+                          className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg bg-red-950/40 hover:bg-red-900/60 text-red-300 border border-red-800/40 transition hover:border-red-600 shrink-0"
+                        >
+                          <Trash2 className="w-3 h-3 text-red-400" />
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div>
-                    <div className="font-semibold text-white text-xs flex items-center gap-2">
-                      <span>Surah {customTimestamp.surah_name_en}</span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 font-mono">
-                        #{customTimestamp.surah_number}
+
+                  {!hasAudioSource && (
+                    <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-[11px] text-amber-200">
+                      <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        Upload the matching audio file
+                        {customTimestamp.filename ? (
+                          <>
+                            {' '}(<strong className="font-mono">{customTimestamp.filename}</strong>)
+                          </>
+                        ) : null}{' '}
+                        above so playback stays synced with these timestamps.
                       </span>
-                      {isLocalLibraryAudioActive && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-medium">
-                          Auto-Loaded
+                    </div>
+                  )}
+
+                  {hasFilenameMismatch && (
+                    <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-950/35 border border-amber-500/35 text-[11px] text-amber-200">
+                      <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        JSON references <strong className="font-mono">{customTimestamp.filename}</strong>, but{' '}
+                        <strong className="font-mono">{effectiveAudioName}</strong> is loaded. Verify they belong to the same recording.
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
+                    <div className="p-2.5 rounded-lg bg-gray-950/80 border border-gray-800 flex items-center gap-2">
+                      <Clock className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-gray-400 text-[10px]">Total Timeline</div>
+                        <div className="text-white font-mono font-medium truncate">
+                          {formatDurationMs(customTimestamp.total_duration_ms)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-lg bg-gray-950/80 border border-gray-800 flex items-center gap-2">
+                      <Cpu className="w-3.5 h-3.5 text-purple-400 flex-shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-gray-400 text-[10px]">Alignment Model</div>
+                        <div className="text-white font-medium truncate">
+                          {customTimestamp.model_choice || customTimestamp.model_used || 'Whisper SOTA'}
+                          {customTimestamp.fallback_used ? ' (Fallback)' : ''}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-gray-950/60 border border-gray-800 text-[11px] text-gray-400 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-medium text-gray-300">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Detected Opening Preambles</span>
+                      </span>
+                      {customTimestampPath && (
+                        <span className="text-[10px] text-gray-500 font-mono truncate max-w-[130px]" title={customTimestampPath}>
+                          {customTimestampPath.split(/[/\\]/).pop()}
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-gray-400 mt-0.5">
-                      Verses: <span className="text-gray-200 font-medium">{customTimestamp.start_ayah}–{customTimestamp.end_ayah}</span> ({customTimestamp.ayahs.length} ayahs synced)
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px]">
+                      <div className="px-2.5 py-1.5 rounded-md bg-gray-900/80 border border-gray-800/80 flex items-center justify-between gap-1.5">
+                        <span className="text-gray-400">Ta&apos;awwudh:</span>
+                        <span className={preambleInfo.hasIstiadha ? 'text-emerald-400 font-medium' : 'text-gray-500'}>
+                          {preambleInfo.hasIstiadha && preambleInfo.istiadha
+                            ? `${((preambleInfo.istiadha.duration_ms || 0) / 1000).toFixed(2)}s${
+                                preambleInfo.istiadha.words?.length
+                                  ? ` • ${preambleInfo.istiadha.words.length}w sync`
+                                  : ''
+                              }`
+                            : 'Not in audio'}
+                        </span>
+                      </div>
+                      <div className="px-2.5 py-1.5 rounded-md bg-gray-900/80 border border-gray-800/80 flex items-center justify-between gap-1.5">
+                        <span className="text-gray-400">Bismillah:</span>
+                        <span
+                          className={
+                            preambleInfo.bismillahLocation === 'preamble'
+                              ? 'text-emerald-400 font-medium'
+                              : preambleInfo.bismillahLocation === 'ayah-1'
+                              ? 'text-sky-300 font-medium'
+                              : 'text-gray-500'
+                          }
+                        >
+                          {preambleInfo.bismillahLocation === 'preamble' && preambleInfo.bismillah
+                            ? `${((preambleInfo.bismillah.duration_ms || 0) / 1000).toFixed(2)}s${
+                                preambleInfo.bismillah.words?.length
+                                  ? ` • ${preambleInfo.bismillah.words.length}w sync`
+                                  : ''
+                              }`
+                            : preambleInfo.bismillahLocation === 'ayah-1' && preambleInfo.bismillahAyah1
+                            ? `In Ayah 1 • ${((preambleInfo.bismillahAyah1.duration_ms || 0) / 1000).toFixed(2)}s${
+                                preambleInfo.bismillahAyah1.words?.length
+                                  ? ` • ${preambleInfo.bismillahAyah1.words.length}w`
+                                  : ''
+                              }`
+                            : 'Not in audio'}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>
-                {!isLocalLibraryAudioActive && (
-                  <button
-                    type="button"
-                    onClick={clearCustomTimestamp}
-                    className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-lg bg-red-950/40 hover:bg-red-900/60 text-red-300 border border-red-800/40 transition hover:border-red-600 shrink-0"
-                  >
-                    <Trash2 className="w-3 h-3 text-red-400" />
-                    <span>Remove</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
-                <div className="p-2.5 rounded-lg bg-gray-950/80 border border-gray-800 flex items-center gap-2">
-                  <Clock className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-gray-400 text-[10px]">Total Timeline</div>
-                    <div className="text-white font-mono font-medium truncate">
-                      {formatDurationMs(customTimestamp.total_duration_ms)}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="p-2.5 rounded-lg bg-gray-950/80 border border-gray-800 flex items-center gap-2">
-                  <Cpu className="w-3.5 h-3.5 text-purple-400 flex-shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-gray-400 text-[10px]">Alignment Model</div>
-                    <div className="text-white font-medium truncate">
-                      {customTimestamp.model_choice || customTimestamp.model_used || 'Whisper SOTA'}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-3 rounded-lg bg-gray-950/60 border border-gray-800 text-[11px] text-gray-400 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 font-medium text-gray-300">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Detected Opening Preambles</span>
-                  </span>
-                  {customTimestampPath && (
-                    <span className="text-[10px] text-gray-500 font-mono truncate max-w-[130px]" title={customTimestampPath}>
-                      {customTimestampPath.split(/[/\\]/).pop()}
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px]">
-                  <div className="px-2.5 py-1.5 rounded-md bg-gray-900/80 border border-gray-800/80 flex items-center justify-between">
-                    <span className="text-gray-400">Ta&apos;awwudh:</span>
-                    <span className={customTimestamp.preamble?.has_istiadha ? 'text-emerald-400 font-medium' : 'text-gray-500'}>
-                      {customTimestamp.preamble?.has_istiadha
-                        ? `${((customTimestamp.preamble.istiadha?.duration_ms || 0) / 1000).toFixed(2)}s${
-                            customTimestamp.preamble.istiadha?.words?.length
-                              ? ` • ${customTimestamp.preamble.istiadha.words.length}w sync`
-                              : ''
-                          }`
-                        : 'Not in audio'}
-                    </span>
-                  </div>
-                  <div className="px-2.5 py-1.5 rounded-md bg-gray-900/80 border border-gray-800/80 flex items-center justify-between">
-                    <span className="text-gray-400">Bismillah:</span>
-                    <span className={customTimestamp.preamble?.has_basmala ? 'text-emerald-400 font-medium' : 'text-gray-500'}>
-                      {customTimestamp.preamble?.has_basmala
-                        ? `${((customTimestamp.preamble.basmala?.duration_ms || 0) / 1000).toFixed(2)}s${
-                            customTimestamp.preamble.basmala?.words?.length
-                              ? ` • ${customTimestamp.preamble.basmala.words.length}w sync`
-                              : ''
-                          }`
-                        : 'Not in audio'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
+              );
+            })()
           )
         ) : (
           /* Empty / Upload Dropzone State */

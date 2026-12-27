@@ -21,6 +21,7 @@ import {
   isSalatJammatManifest,
 } from '../../shared/types';
 import { getMediaUrl } from '../../shared/media-url';
+import { inspectManifestPreamble } from '../../shared/custom-timestamp-utils';
 
 interface PreambleOpeningSectionProps {
   /** 'full' shows audio sources + animation picker; 'audio-only' shows audio controls + quick link to animation */
@@ -47,6 +48,7 @@ export const PreambleOpeningSection: React.FC<PreambleOpeningSectionProps> = ({
     clearBismillahAudio,
     selectTaawwudhAudio,
     clearTaawwudhAudio,
+    changeAyahRange,
     navigateToTabSection,
   } = useStudioStore(
     useShallow((s) => ({
@@ -59,6 +61,7 @@ export const PreambleOpeningSection: React.FC<PreambleOpeningSectionProps> = ({
       clearBismillahAudio: s.clearBismillahAudio,
       selectTaawwudhAudio: s.selectTaawwudhAudio,
       clearTaawwudhAudio: s.clearTaawwudhAudio,
+      changeAyahRange: s.changeAyahRange,
       navigateToTabSection: s.navigateToTabSection,
     }))
   );
@@ -82,12 +85,26 @@ export const PreambleOpeningSection: React.FC<PreambleOpeningSectionProps> = ({
       Boolean(config.customAudioPath)
   );
 
+  const manifestPreambleInfo =
+    isCustomTimingActive && singleManifest ? inspectManifestPreamble(singleManifest) : null;
   const hasEmbeddedBasmala = Boolean(
-    isCustomTimingActive && singleManifest?.preamble?.has_basmala
+    manifestPreambleInfo?.bismillahLocation === 'preamble' && manifestPreambleInfo.bismillah
   );
+  const isFatihahAyah1Bismillah = Boolean(
+    manifestPreambleInfo?.bismillahLocation === 'ayah-1' && manifestPreambleInfo.bismillahAyah1
+  );
+  const hasFatihahAyah1Option = isFatihahAyah1Bismillah && config.fromAyah === 2;
   const hasEmbeddedIstiadha = Boolean(
-    isCustomTimingActive && singleManifest?.preamble?.has_istiadha
+    manifestPreambleInfo?.hasIstiadha && manifestPreambleInfo.istiadha
   );
+  const isAtRecordingStart =
+    !isCustomTimingActive || config.fromAyah === (singleManifest?.start_ayah || 1);
+  const canUseEmbeddedBismillah = isAtRecordingStart || hasFatihahAyah1Option;
+  const canUseEmbeddedIstiadha =
+    isAtRecordingStart ||
+    (hasFatihahAyah1Option &&
+      config.includeBismillah !== false &&
+      (config.bismillahAudioSource === 'embedded' || !config.bismillahAudioSource));
 
   const hasSalatPreambles = Boolean(
     isSalat &&
@@ -406,7 +423,7 @@ export const PreambleOpeningSection: React.FC<PreambleOpeningSectionProps> = ({
         {taawwudhEnabled && (
           <div className="space-y-2.5 pt-2 border-t border-gray-800/80">
             <div className="flex flex-wrap gap-1.5">
-              {(hasEmbeddedIstiadha || isFullAudioMode) && (
+              {(hasEmbeddedIstiadha || (!isCustomTimingActive && isFullAudioMode)) && (
                 <button
                   type="button"
                   onClick={() => updateConfig({ taawwudhAudioSource: 'embedded' })}
@@ -445,11 +462,11 @@ export const PreambleOpeningSection: React.FC<PreambleOpeningSectionProps> = ({
 
             {activeTaawwudhSource === 'embedded' && (
               <div className="p-2.5 rounded-xl bg-emerald-950/30 border border-emerald-500/30 space-y-2 text-[11px]">
-                {hasEmbeddedIstiadha ? (
+                {hasEmbeddedIstiadha && canUseEmbeddedIstiadha ? (
                   <div className="flex items-center justify-between text-emerald-300">
                     <span>
                       ✓ Using Ta&apos;awwudh directly from uploaded audio (
-                      {((singleManifest?.preamble?.istiadha?.duration_ms || 0) / 1000).toFixed(2)}s)
+                      {((manifestPreambleInfo?.istiadha?.duration_ms || 0) / 1000).toFixed(2)}s)
                     </span>
                     {taawwudhSeq?.segments?.length ? (
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30">
@@ -457,6 +474,27 @@ export const PreambleOpeningSection: React.FC<PreambleOpeningSectionProps> = ({
                       </span>
                     ) : null}
                   </div>
+                ) : hasEmbeddedIstiadha && !canUseEmbeddedIstiadha ? (
+                  <div className="flex items-center justify-between gap-2 text-amber-200">
+                    <span className="leading-snug">
+                      Embedded Ta&apos;awwudh is at the start of the recording (Ayah{' '}
+                      {singleManifest?.start_ayah || 1}). Start from Ayah{' '}
+                      {singleManifest?.start_ayah || 1} to include it, or switch to Built-in Qari.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        changeAyahRange(singleManifest?.start_ayah || 1, config.toAyah)
+                      }
+                      className="text-[10px] px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 shrink-0 transition"
+                    >
+                      From Ayah {singleManifest?.start_ayah || 1}
+                    </button>
+                  </div>
+                ) : isCustomTimingActive ? (
+                  <p className="text-[10px] text-amber-200 leading-snug">
+                    No Ta&apos;awwudh was detected in this JSON alignment. Switch to Built-in Qari or Custom Audio to add one.
+                  </p>
                 ) : (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-emerald-200">
@@ -619,7 +657,9 @@ export const PreambleOpeningSection: React.FC<PreambleOpeningSectionProps> = ({
             </span>
           ) : isFatihahStart ? (
             <span className="text-[10px] bg-sky-500/20 text-sky-300 border border-sky-500/30 px-2 py-0.5 rounded-full font-medium shrink-0">
-              Ayah 1 is Bismillah
+              {isFatihahAyah1Bismillah && manifestPreambleInfo?.bismillahAyah1
+                ? `In Ayah 1 • ${((manifestPreambleInfo.bismillahAyah1.duration_ms || 0) / 1000).toFixed(2)}s`
+                : 'Ayah 1 is Bismillah'}
             </span>
           ) : (
             <label className="relative inline-flex items-center cursor-pointer shrink-0">
@@ -637,7 +677,7 @@ export const PreambleOpeningSection: React.FC<PreambleOpeningSectionProps> = ({
         {bismillahEnabled && (
           <div className="space-y-2.5 pt-2 border-t border-gray-800/80">
             <div className="flex flex-wrap gap-1.5">
-              {(hasEmbeddedBasmala || isFullAudioMode) && (
+              {(hasEmbeddedBasmala || hasFatihahAyah1Option || (!isCustomTimingActive && isFullAudioMode)) && (
                 <button
                   type="button"
                   onClick={() => updateConfig({ bismillahAudioSource: 'embedded' })}
@@ -647,7 +687,11 @@ export const PreambleOpeningSection: React.FC<PreambleOpeningSectionProps> = ({
                       : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-gray-200'
                   }`}
                 >
-                  {hasEmbeddedBasmala ? 'In Recording' : 'In Uploaded Audio'}
+                  {hasFatihahAyah1Option
+                    ? 'In Recording (Ayah 1)'
+                    : hasEmbeddedBasmala
+                    ? 'In Recording'
+                    : 'In Uploaded Audio'}
                 </button>
               )}
               <button
@@ -693,11 +737,11 @@ export const PreambleOpeningSection: React.FC<PreambleOpeningSectionProps> = ({
 
             {activeBismillahSource === 'embedded' && (
               <div className="p-2.5 rounded-xl bg-emerald-950/30 border border-emerald-500/30 space-y-2 text-[11px]">
-                {hasEmbeddedBasmala ? (
+                {hasEmbeddedBasmala && canUseEmbeddedBismillah ? (
                   <div className="flex items-center justify-between text-emerald-300">
                     <span>
                       ✓ Using Bismillah from uploaded audio (
-                      {((singleManifest?.preamble?.basmala?.duration_ms || 0) / 1000).toFixed(2)}s)
+                      {((manifestPreambleInfo?.bismillah?.duration_ms || 0) / 1000).toFixed(2)}s)
                     </span>
                     {bismillahSeq?.segments?.length ? (
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30">
@@ -705,6 +749,26 @@ export const PreambleOpeningSection: React.FC<PreambleOpeningSectionProps> = ({
                       </span>
                     ) : null}
                   </div>
+                ) : hasFatihahAyah1Option && manifestPreambleInfo?.bismillahAyah1 ? (
+                  <div className="flex items-center justify-between text-emerald-300">
+                    <span>
+                      ✓ Reusing Al-Fatihah Ayah 1 as Bismillah opening (
+                      {((manifestPreambleInfo.bismillahAyah1.duration_ms || 0) / 1000).toFixed(2)}s)
+                    </span>
+                    {bismillahSeq?.segments?.length ? (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30">
+                        {bismillahSeq.segments.length}w Sync
+                      </span>
+                    ) : null}
+                  </div>
+                ) : (hasEmbeddedBasmala || isFatihahAyah1Bismillah) && !canUseEmbeddedBismillah ? (
+                  <p className="text-[10px] text-amber-200 leading-snug">
+                    Embedded Bismillah only plays from the recording start. Switch to Main Qari, Select Qari, or Custom Audio for mid-Surah clips.
+                  </p>
+                ) : isCustomTimingActive ? (
+                  <p className="text-[10px] text-amber-200 leading-snug">
+                    No separate Bismillah preamble was detected in this JSON alignment. Switch to Main Qari, Select Qari, or Custom Audio to add one.
+                  </p>
                 ) : (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-emerald-200">

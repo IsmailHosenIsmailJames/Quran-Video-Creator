@@ -119,6 +119,7 @@ export interface WhisperWordTiming {
   text_uthmani: string;
   start_ms: number;
   end_ms: number;
+  matched?: boolean;
   intervals?: WhisperWordInterval[];
 }
 
@@ -169,10 +170,16 @@ export interface WhisperTimestampManifest {
   parts_processed?: number;
   model_used?: string;
   model_choice?: string;
+  requested_model_choice?: string;
+  fallback_used?: boolean;
   device?: string;
   compute_type?: string;
   preamble?: WhisperPreamble;
   ayahs: WhisperAyahTiming[];
+  is_video?: boolean;
+  video_url?: string | null;
+  audio_url?: string | null;
+  filename?: string;
 }
 
 export interface WhisperSalatAyahTiming extends WhisperAyahTiming {
@@ -207,13 +214,15 @@ export interface SalatJammatManifest {
   segments_count: number;
   model_used?: string;
   model_choice?: string;
+  requested_model_choice?: string;
+  fallback_used?: boolean;
   device?: string;
   compute_type?: string;
   segments: WhisperSalatSegment[];
   all_ayahs?: WhisperSalatAyahTiming[];
   is_video?: boolean;
-  video_url?: string;
-  audio_url?: string;
+  video_url?: string | null;
+  audio_url?: string | null;
   filename?: string;
 }
 
