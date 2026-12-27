@@ -510,10 +510,11 @@ export interface VideoTemplateConfig {
   ayahFontOverrides?: Record<string, AyahFontOverride>;
   autoAdjustFontSizeByLength?: boolean;
   textScaleMultiplier?: number;            // Global scale multiplier (0.8x to 2.0x, default 1.0, recommended 1.5 for mobile)
-  enableAyahChunking?: boolean;             // Divide long Ayahs into natural Waqf/pause phrases (default: true)
+  enableAyahChunking?: boolean;             // Divide long Ayahs into natural Waqf/pause phrases (default: false)
   maxWordsPerChunk?: number;               // Word ceiling per chunk (6 to 18 words, default: 10)
   chunkTransition?: 'fade' | 'float-up' | 'none'; // Transition between Ayah chunks (default: 'fade')
   splitTranslationsWithChunks?: boolean;   // Synchronously paginate translations per chunk (default: true)
+  translationChunkMode?: 'sentence-hold' | 'weighted-clause'; // Hold full sentences across chunks vs weighted clause split (default: 'sentence-hold')
 
   // Subtitles
   showPrimaryTranslation: boolean;

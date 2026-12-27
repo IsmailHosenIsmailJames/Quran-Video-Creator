@@ -58,6 +58,7 @@ export const PERSISTABLE_CONFIG_KEYS: Array<keyof VideoTemplateConfig> = [
   'maxWordsPerChunk',
   'chunkTransition',
   'splitTranslationsWithChunks',
+  'translationChunkMode',
 
   // Subtitles
   'showPrimaryTranslation',

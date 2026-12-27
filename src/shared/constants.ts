@@ -138,10 +138,11 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   ayahFontOverrides: {},
   autoAdjustFontSizeByLength: true,
   textScaleMultiplier: 1.0,
-  enableAyahChunking: true,
+  enableAyahChunking: false,
   maxWordsPerChunk: 10,
   chunkTransition: 'fade',
   splitTranslationsWithChunks: true,
+  translationChunkMode: 'sentence-hold',
 
   // Subtitles
   showPrimaryTranslation: true,

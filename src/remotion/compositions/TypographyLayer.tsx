@@ -621,6 +621,18 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
     activeChunk.chunkIndex > 0 && chunkTransitionType === 'float-up' ? (1 - chunkP) * 14 : 0;
 
   // Combine Ayah entrance/exit and chunk transition
+  // When Sentence-Hold keeps the exact same translation text across consecutive chunks,
+  // hold the subtitle steady instead of fading/re-bouncing on every Arabic phrase switch.
+  const prevChunk = activeChunk.chunkIndex > 0 ? chunks[activeChunk.chunkIndex - 1] : null;
+  const primaryChangedOnChunk =
+    config.showPrimaryTranslation &&
+    activeChunk.primaryTranslation !== prevChunk?.primaryTranslation;
+  const secondaryChangedOnChunk =
+    config.showSecondaryTranslation &&
+    activeChunk.secondaryTranslation !== prevChunk?.secondaryTranslation;
+  const subtitleShouldTransition =
+    activeChunk.chunkIndex === 0 || primaryChangedOnChunk || secondaryChangedOnChunk;
+
   const finalArabicOpacity =
     activeChunk.chunkIndex === 0
       ? arabicOpacity
@@ -629,7 +641,9 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
   const finalSubOpacity =
     activeChunk.chunkIndex === 0
       ? subOpacity
-      : Number((chunkP * outValues.opacity).toFixed(4));
+      : subtitleShouldTransition
+      ? Number((chunkP * outValues.opacity).toFixed(4))
+      : outValues.opacity;
 
   const finalArabicTranslateY = Math.round(
     activeChunk.chunkIndex === 0
@@ -640,7 +654,9 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
   const finalSubTranslateY = Math.round(
     activeChunk.chunkIndex === 0
       ? subTranslateY
-      : chunkTranslateY + outValues.translateY
+      : subtitleShouldTransition
+      ? chunkTranslateY + outValues.translateY
+      : outValues.translateY
   );
 
   const finalArabicTranslateX = Math.round(

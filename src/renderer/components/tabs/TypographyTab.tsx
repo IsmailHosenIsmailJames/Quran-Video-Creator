@@ -1165,12 +1165,12 @@ export const TypographyTab: React.FC = () => {
               badge={
                 <span
                   className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                    config.enableAyahChunking !== false
+                    config.enableAyahChunking === true
                       ? 'bg-amber-500/20 text-amber-300'
                       : 'bg-gray-800 text-gray-400'
                   }`}
                 >
-                  {config.enableAyahChunking !== false ? 'ON' : 'OFF'}
+                  {config.enableAyahChunking === true ? 'ON' : 'OFF'}
                 </span>
               }
               defaultOpen={false}
@@ -1179,13 +1179,13 @@ export const TypographyTab: React.FC = () => {
               <span className="text-xs text-white font-medium">Enable Natural Waqf Chunking</span>
               <input
                 type="checkbox"
-                checked={config.enableAyahChunking !== false}
+                checked={config.enableAyahChunking === true}
                 onChange={(e) => updateConfig({ enableAyahChunking: e.target.checked })}
                 className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
               />
             </div>
 
-            {config.enableAyahChunking !== false && (
+            {config.enableAyahChunking === true && (
               <div className="space-y-3 pt-1">
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs">
@@ -1210,7 +1210,7 @@ export const TypographyTab: React.FC = () => {
                       Sync Translations With Chunks
                     </span>
                     <span className="text-[10px] text-gray-500">
-                      Split long translations evenly across Waqf segments
+                      Hold complete sentences or split long translations safely
                     </span>
                   </div>
                   <input
@@ -1220,6 +1220,24 @@ export const TypographyTab: React.FC = () => {
                     className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
                   />
                 </div>
+
+                {config.splitTranslationsWithChunks !== false && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs text-gray-400">Translation Sync Mode</label>
+                    <select
+                      value={config.translationChunkMode || 'sentence-hold'}
+                      onChange={(e) =>
+                        updateConfig({
+                          translationChunkMode: e.target.value as 'sentence-hold' | 'weighted-clause',
+                        })
+                      }
+                      className="w-full bg-gray-950 border border-gray-800 rounded-xl px-3 py-2 text-white text-xs focus:ring-1 focus:ring-amber-500 focus:outline-none cursor-pointer"
+                    >
+                      <option value="sentence-hold">Sentence Hold (Recommended)</option>
+                      <option value="weighted-clause">Weighted Clause Split</option>
+                    </select>
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <label className="text-xs text-gray-400">Phrase Switch Transition</label>

@@ -31,7 +31,7 @@ app.whenReady().then(async () => {
     'surahNumber', 'fromAyah', 'toAyah', 'includeBismillah', 'recitationMode', 'salatSegments',
     // Scripture Typography
     'script', 'selectedQuranFont', 'arabicFontSize', 'arabicLineHeight', 'arabicTextColor', 'arabicActiveColor', 'arabicActiveGlow',
-    'ayahFontOverrides', 'autoAdjustFontSizeByLength', 'textScaleMultiplier', 'enableAyahChunking', 'maxWordsPerChunk', 'chunkTransition', 'splitTranslationsWithChunks',
+    'ayahFontOverrides', 'autoAdjustFontSizeByLength', 'textScaleMultiplier', 'enableAyahChunking', 'maxWordsPerChunk', 'chunkTransition', 'splitTranslationsWithChunks', 'translationChunkMode',
     // Subtitles
     'showPrimaryTranslation', 'primaryTranslationLang', 'primaryTranslationFile', 'primaryFontSize', 'primaryTextColor',
     'showSecondaryTranslation', 'secondaryTranslationLang', 'secondaryTranslationFile', 'secondaryFontSize', 'secondaryTextColor',
