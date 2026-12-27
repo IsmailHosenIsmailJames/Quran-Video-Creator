@@ -1,5 +1,119 @@
 import { VideoTemplateConfig } from './types';
 
+export type VideoPresetScope = 'colors' | 'atmosphere' | 'full';
+
+export const VIDEO_PRESET_COLOR_KEYS: ReadonlyArray<keyof VideoTemplateConfig> = [
+  'arabicTextColor',
+  'arabicActiveColor',
+  'waveformColor',
+  'waveformColorSecondary',
+  'introThemeColor',
+  'titleCardThemeColor',
+  'ambientEffectColor',
+];
+
+export const VIDEO_PRESET_ATMOSPHERE_KEYS: ReadonlyArray<keyof VideoTemplateConfig> = [
+  ...VIDEO_PRESET_COLOR_KEYS,
+  'backgroundColorGrade',
+  'ambientEffect',
+  'ambientEffectIntensity',
+  'ambientEffectSpeed',
+  'kenBurnsEffect',
+  'kenBurnsMotion',
+  'kenBurnsIntensity',
+  'bgBreathPulse',
+  'backgroundBlur',
+  'backgroundFilmGrain',
+  'overlayOpacity',
+  'vignetteIntensity',
+];
+
+export function getVideoPresetScopeKeys(
+  scope: VideoPresetScope
+): ReadonlyArray<keyof VideoTemplateConfig> {
+  if (scope === 'colors') return VIDEO_PRESET_COLOR_KEYS;
+  if (scope === 'atmosphere') return VIDEO_PRESET_ATMOSPHERE_KEYS;
+  return [
+    ...VIDEO_PRESET_ATMOSPHERE_KEYS,
+    'script',
+    'selectedQuranFont',
+    'arabicActiveGlow',
+    'arabicHighlightStyle',
+    'arabicActiveScale',
+    'arabicHighlightTransitionMs',
+    'arabicShadowStrength',
+    'arabicTextScrim',
+    'arabicSurfaceEffect',
+    'arabicPlateStyle',
+    'enableRecitedWordTrail',
+    'ayahEndMarkerStyle',
+    'mushafFrameStyle',
+    'textScaleMultiplier',
+    'showTranslationContainer',
+    'subtitleTextEffect',
+    'animationIn',
+    'animationOut',
+    'animationDurationFrames',
+    'showWaveform',
+    'waveformType',
+    'waveformGlow',
+    'waveformGlowIntensity',
+    'waveformHeight',
+    'waveformPositionY',
+    'waveformFillArea',
+    'readingProgressBar',
+    'aspectRatio',
+    'verticalAlignment',
+    'verticalCustomOffset',
+    'shortsSafePadding',
+  ];
+}
+
+/**
+ * Extracts only the fields belonging to the requested scope so applying a color theme
+ * or scene atmosphere never silently resets unrelated user preferences (fonts, script,
+ * translation box, aspect ratio, waveform visibility/type, animations, etc.).
+ */
+export function extractVideoPresetPatch(
+  preset: VideoStylePreset,
+  scope: VideoPresetScope = 'colors',
+  currentConfig?: Partial<VideoTemplateConfig>
+): Partial<VideoTemplateConfig> {
+  if (scope === 'full') {
+    return { ...preset.config };
+  }
+
+  const patch: Partial<VideoTemplateConfig> = {};
+  const allowedKeys =
+    scope === 'colors' ? VIDEO_PRESET_COLOR_KEYS : VIDEO_PRESET_ATMOSPHERE_KEYS;
+
+  for (const key of allowedKeys) {
+    if (key === 'ambientEffectColor' && scope === 'colors') {
+      // Only recolor an active ambient effect without turning effects on/off
+      if (currentConfig?.ambientEffect && currentConfig.ambientEffect !== 'none') {
+        patch.ambientEffectColor = preset.config.ambientEffectColor ?? preset.color;
+      }
+      continue;
+    }
+    const value = preset.config[key];
+    if (value !== undefined) {
+      (patch as Record<string, unknown>)[key] = value;
+    }
+  }
+
+  // Ensure waveform accent colors still harmonize when a preset omits them (e.g. minimalist/cream)
+  // without ever changing showWaveform, waveformType, height, or position.
+  if (patch.waveformColor === undefined) {
+    patch.waveformColor = preset.color;
+  }
+  if (patch.waveformColorSecondary === undefined) {
+    patch.waveformColorSecondary =
+      preset.config.arabicActiveColor ?? preset.color;
+  }
+
+  return patch;
+}
+
 export interface VideoStylePreset {
   id: string;
   name: string;

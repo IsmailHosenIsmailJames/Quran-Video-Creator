@@ -96,6 +96,7 @@ export const TypographyTab: React.FC = () => {
   const [showAyahList, setShowAyahList] = useState(true);
   const [ayahSearchQuery, setAyahSearchQuery] = useState('');
   const [showCustomizedOnly, setShowCustomizedOnly] = useState(false);
+  const [typoPresetFull, setTypoPresetFull] = useState(false);
 
   // Script Layout Order
   const currentOrder: ScriptBlockType[] = config.scriptLayoutOrder || ['arabic', 'secondary', 'primary'];
@@ -239,9 +240,35 @@ export const TypographyTab: React.FC = () => {
             searchQuery={searchFilterQuery}
             defaultOpen={true}
           >
-            {/* 1-Click Typography & Highlight Presets */}
+            {/* Scoped Typography & Highlight Presets */}
             <div className="space-y-1.5">
-              <label className="text-xs text-gray-400">Quick Look Presets</label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs text-gray-400">Quick Look Presets</label>
+                <div className="flex items-center bg-gray-900 p-0.5 rounded-md border border-gray-800 text-[9px]">
+                  <button
+                    type="button"
+                    onClick={() => setTypoPresetFull(false)}
+                    className={`px-1.5 py-0.5 rounded font-semibold transition ${
+                      !typoPresetFull
+                        ? 'bg-amber-500 text-black'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    Colors & Highlight
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTypoPresetFull(true)}
+                    className={`px-1.5 py-0.5 rounded font-semibold transition ${
+                      typoPresetFull
+                        ? 'bg-amber-500 text-black'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    Full Text Look
+                  </button>
+                </div>
+              </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {TYPOGRAPHY_LOOK_PRESETS.map((preset) => {
                   const currentHighlight =
@@ -250,14 +277,40 @@ export const TypographyTab: React.FC = () => {
                     preset.config.arabicHighlightStyle === currentHighlight &&
                     preset.config.arabicActiveColor?.toLowerCase() ===
                       (config.arabicActiveColor || '#FBBF24').toLowerCase() &&
-                    (preset.config.ayahEndMarkerStyle || 'ornate') ===
-                      (config.ayahEndMarkerStyle || 'ornate');
+                    (!typoPresetFull ||
+                      (preset.config.ayahEndMarkerStyle || 'ornate') ===
+                        (config.ayahEndMarkerStyle || 'ornate'));
+                  const handleApplyTypoPreset = () => {
+                    if (typoPresetFull) {
+                      updateConfig(preset.config);
+                      return;
+                    }
+                    const colorHighlightPatch: Partial<typeof config> = {};
+                    const safeKeys = [
+                      'arabicTextColor',
+                      'arabicActiveColor',
+                      'arabicActiveGlow',
+                      'arabicHighlightStyle',
+                      'arabicActiveScale',
+                      'arabicHighlightTransitionMs',
+                    ] as const;
+                    for (const key of safeKeys) {
+                      if (preset.config[key] !== undefined) {
+                        (colorHighlightPatch as Record<string, unknown>)[key] = preset.config[key];
+                      }
+                    }
+                    updateConfig(colorHighlightPatch);
+                  };
                   return (
                     <button
                       key={preset.id}
                       type="button"
-                      onClick={() => updateConfig(preset.config)}
-                      title={preset.description}
+                      onClick={handleApplyTypoPreset}
+                      title={
+                        typoPresetFull
+                          ? preset.description
+                          : `${preset.description} (Colors & highlight only — keeps markers, plate, frame & shadow)`
+                      }
                       className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left transition ${
                         isActive
                           ? 'bg-amber-500/15 border-amber-500/60 text-amber-200'

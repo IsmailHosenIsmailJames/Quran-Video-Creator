@@ -11,6 +11,7 @@ import { VideoTemplateConfig, TransitionType, ReciterInfo } from '../../shared/t
 import { getSurahByNumber } from '../../shared/surahs';
 import { getLocalizedHeader, getTranslationBookName } from '../../shared/surah-localization';
 import { resolveActiveReciterInfo } from '../../shared/reciter-utils';
+import { getIslamicPracticeById } from '../../shared/islamic-practices';
 
 interface SurahTitleCardProps {
   config: VideoTemplateConfig;
@@ -34,6 +35,19 @@ export const SurahTitleCard: React.FC<SurahTitleCardProps> = ({
   const surahMeta = getSurahByNumber(config.surahNumber);
   const surahLigatureCode = `surah${String(config.surahNumber).padStart(3, '0')}`;
   const localized = getLocalizedHeader(config, config.surahNumber, 0);
+  const practiceRaw = getIslamicPracticeById(config.islamicPracticeId);
+  const activePractice =
+    config.showPracticeBadgeInTitleCard !== false &&
+    practiceRaw &&
+    practiceRaw.surah === config.surahNumber
+      ? practiceRaw
+      : undefined;
+  const practiceLang =
+    config.headerLanguage === 'bn'
+      ? 'bn'
+      : config.headerLanguage === 'ar'
+      ? 'ar'
+      : 'en';
 
   const preset = config.titleCardPreset || 'royal-gold';
   const themeColor = config.titleCardThemeColor || '#F59E0B';
@@ -260,6 +274,54 @@ export const SurahTitleCard: React.FC<SurahTitleCardProps> = ({
             position: 'relative',
           }}
         >
+          {/* Optional Target Islamic Practice / Occasion Pill */}
+          {activePractice && (
+            <div
+              style={{
+                transform: `scale(${emblemSpring})`,
+                opacity: emblemSpring,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: isPortrait
+                  ? '5px 16px'
+                  : `${Math.round(6 * userScale)}px ${Math.round(20 * userScale)}px`,
+                borderRadius: '9999px',
+                background: `linear-gradient(90deg, ${themeColor}28, ${themeColor}14)`,
+                border: `1px solid ${themeColor}66`,
+                marginBottom: isPortrait ? '10px' : `${Math.round(12 * userScale)}px`,
+                boxShadow: `0 0 24px ${themeColor}28`,
+              }}
+            >
+              <span
+                style={{
+                  fontSize: `${badgeTextSize}px`,
+                  color: themeColor,
+                  lineHeight: 1,
+                }}
+              >
+                ✦
+              </span>
+              <span
+                style={{
+                  fontFamily:
+                    practiceLang === 'bn'
+                      ? "'Hind Siliguri', 'Noto Sans Bengali', sans-serif"
+                      : practiceLang === 'ar'
+                      ? "'Amiri', sans-serif"
+                      : 'Inter, sans-serif',
+                  fontSize: `${badgeTextSize}px`,
+                  fontWeight: 700,
+                  color: '#F8FAFC',
+                  letterSpacing: practiceLang === 'en' ? '0.07em' : '0em',
+                  textTransform: practiceLang === 'en' ? 'uppercase' : 'none',
+                }}
+              >
+                {activePractice.occasionLabel[practiceLang]}
+              </span>
+            </div>
+          )}
+
           {/* Top Surah Number & Revelation Type Badge */}
           <div
             style={{

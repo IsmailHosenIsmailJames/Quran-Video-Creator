@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStudioStore } from '../../store/studio-store';
 import { VerseSelector } from '../VerseSelector';
@@ -6,6 +6,13 @@ import { AccordionSection } from '../common/AccordionSection';
 import { isSalatJammatManifest } from '../../../shared/types';
 import { resolveActiveReciterInfo } from '../../../shared/reciter-utils';
 import { getMediaUrl } from '../../../shared/media-url';
+import {
+  ISLAMIC_PRACTICE_PRESETS,
+  ISLAMIC_PRACTICE_CATEGORIES,
+  AUTHENTICITY_GRADE_META,
+  IslamicPracticeCategory,
+  getIslamicPracticeById,
+} from '../../../shared/islamic-practices';
 import {
   BookOpen,
   Music,
@@ -36,6 +43,7 @@ export const ScriptureTab: React.FC = () => {
     setActiveTab,
     setWorkspaceMode,
     applyVideoStylePreset,
+    applyIslamicPractice,
     activeVideoPresetId,
     navigateToTabSection,
   } = useStudioStore(
@@ -50,10 +58,19 @@ export const ScriptureTab: React.FC = () => {
       setActiveTab: s.setActiveTab,
       setWorkspaceMode: s.setWorkspaceMode,
       applyVideoStylePreset: s.applyVideoStylePreset,
+      applyIslamicPractice: s.applyIslamicPractice,
       activeVideoPresetId: s.activeVideoPresetId,
       navigateToTabSection: s.navigateToTabSection,
     }))
   );
+
+  const [practiceCategory, setPracticeCategory] = useState<IslamicPracticeCategory | 'all'>('all');
+  const [practiceLoadSurah, setPracticeLoadSurah] = useState(true);
+  const activePractice = getIslamicPracticeById(config.islamicPracticeId);
+  const filteredPractices =
+    practiceCategory === 'all'
+      ? ISLAMIC_PRACTICE_PRESETS
+      : ISLAMIC_PRACTICE_PRESETS.filter((p) => p.category === practiceCategory);
 
   const currentReciter = resolveActiveReciterInfo(config, reciters);
   const isSalat = isSalatJammatManifest(customTimestamp);
@@ -194,13 +211,15 @@ export const ScriptureTab: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  applyVideoStylePreset('royal-gold');
-                  updateConfig({
-                    aspectRatio: '16:9',
-                    textScaleMultiplier: 1.0,
-                    shortsSafePadding: false,
-                    enableSurahTitleCard: true,
-                  });
+                  applyVideoStylePreset('royal-gold', { scope: 'colors' });
+                  updateConfig(
+                    {
+                      aspectRatio: '16:9',
+                      shortsSafePadding: false,
+                      enableSurahTitleCard: true,
+                    },
+                    { preservePreset: true }
+                  );
                 }}
                 className={`p-2 rounded-xl border text-left transition ${
                   config.aspectRatio === '16:9' && !hasSinglePhotoLook && !isSalat
@@ -220,12 +239,16 @@ export const ScriptureTab: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  applyVideoStylePreset('viral-shorts-neon');
-                  updateConfig({
-                    skipIntroForShorts: true,
-                    skipTitleCardForShorts: true,
-                    skipOutroForShorts: true,
-                  });
+                  updateConfig(
+                    {
+                      aspectRatio: '9:16',
+                      shortsSafePadding: true,
+                      skipIntroForShorts: true,
+                      skipTitleCardForShorts: true,
+                      skipOutroForShorts: true,
+                    },
+                    { preservePreset: true }
+                  );
                 }}
                 className={`p-2 rounded-xl border text-left transition ${
                   config.aspectRatio === '9:16'
@@ -245,7 +268,7 @@ export const ScriptureTab: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  applyVideoStylePreset('single-photo-golden-rays');
+                  applyVideoStylePreset('single-photo-golden-rays', { scope: 'atmosphere' });
                   navigateToTabSection('visuals', 'visuals-single-photo-effects');
                 }}
                 className={`p-2 rounded-xl border text-left transition ${
@@ -284,6 +307,204 @@ export const ScriptureTab: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* 0. Target Islamic Practice / Occasion (1-Click Full Studio Setup) */}
+      <AccordionSection
+        id="scripture-practices"
+        title="Islamic Practice & Occasion Mode"
+        subtitle="Friday Kahf, Nightly Mulk, Morning Ya-Sin, Ruqyah, Adhkar & more"
+        keywords="friday kahf jumuah sleep mulk morning yasin evening waqiah rahman ayat al kursi ruqyah baqarah fatihah ramadan laylatul qadr sunnah hadith occasion practice"
+        icon={Sparkles}
+        searchQuery={searchFilterQuery}
+        defaultOpen={Boolean(activePractice)}
+        badge={
+          activePractice ? (
+            <span
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                AUTHENTICITY_GRADE_META[activePractice.authenticity].className
+              }`}
+            >
+              {activePractice.occasionLabel.en}
+            </span>
+          ) : (
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-400">
+              Optional
+            </span>
+          )
+        }
+      >
+        <div className="space-y-2.5">
+          {activePractice && (
+            <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5 flex-wrap">
+                    <span>{activePractice.name.en}</span>
+                    <span
+                      className={`text-[9px] px-1.5 py-0.5 rounded-full border font-semibold ${
+                        AUTHENTICITY_GRADE_META[activePractice.authenticity].className
+                      }`}
+                    >
+                      {AUTHENTICITY_GRADE_META[activePractice.authenticity].shortLabel}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-gray-300 mt-0.5">
+                    Timing: {activePractice.timing.en}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => applyIslamicPractice(undefined)}
+                  className="text-[10px] px-2 py-0.5 rounded-md bg-gray-900 hover:bg-gray-800 border border-gray-700 text-gray-300 shrink-0"
+                >
+                  Clear
+                </button>
+              </div>
+              <div className="text-[10px] text-gray-300/90 leading-relaxed">
+                {activePractice.hadithRef?.en ? (
+                  <span>
+                    <strong className="text-emerald-300">Source:</strong> {activePractice.hadithRef.en}
+                  </span>
+                ) : (
+                  <span className="text-amber-200/90">{activePractice.authenticityNote.en}</span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyIslamicPractice(activePractice.id, {
+                      loadSurah: false,
+                      applyLook: true,
+                      syncThumbnail: false,
+                    })
+                  }
+                  className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-[10px] font-semibold text-amber-200 transition"
+                  title="Optional: apply recommended theme colors & grade without changing fonts, layout, or waveform"
+                >
+                  Apply Colors
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyIslamicPractice(activePractice.id, {
+                      loadSurah: false,
+                      applyLook: false,
+                      syncThumbnail: true,
+                    })
+                  }
+                  className="px-2 py-1 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-750 text-[10px] font-semibold text-sky-300 transition"
+                  title="Optional: update Thumbnail badge & hook title to match this practice"
+                >
+                  Sync Badge
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceMode('thumbnail')}
+                  className="px-2 py-1 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-750 text-[10px] font-semibold text-amber-300 transition"
+                >
+                  Open Thumbnail
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceMode('publish')}
+                  className="px-2 py-1 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-750 text-[10px] font-semibold text-red-300 transition"
+                >
+                  Open YouTube Kit
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Category Filter Pills */}
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => setPracticeCategory('all')}
+              className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition ${
+                practiceCategory === 'all'
+                  ? 'bg-amber-500 text-black border-amber-400'
+                  : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+              }`}
+            >
+              All ({ISLAMIC_PRACTICE_PRESETS.length})
+            </button>
+            {ISLAMIC_PRACTICE_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setPracticeCategory(cat.id)}
+                className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition ${
+                  practiceCategory === cat.id
+                    ? 'bg-amber-500 text-black border-amber-400'
+                    : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-white'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Option: Keep existing Surah/Ayah range when tagging a practice */}
+          <label className="flex items-center gap-2 text-[10px] text-gray-300 cursor-pointer select-none px-0.5">
+            <input
+              type="checkbox"
+              checked={practiceLoadSurah}
+              onChange={(e) => setPracticeLoadSurah(e.target.checked)}
+              className="w-3.5 h-3.5 accent-amber-500 rounded cursor-pointer"
+            />
+            <span>Also set Surah & Ayah range when selecting a practice</span>
+          </label>
+
+          {/* Practice Cards */}
+          <div className="grid grid-cols-1 gap-1.5 max-h-64 overflow-y-auto pr-0.5 custom-scrollbar">
+            {filteredPractices.map((practice) => {
+              const isSelected = activePractice?.id === practice.id;
+              const gradeMeta = AUTHENTICITY_GRADE_META[practice.authenticity];
+              return (
+                <button
+                  key={practice.id}
+                  type="button"
+                  onClick={() =>
+                    applyIslamicPractice(practice.id, {
+                      loadSurah: practiceLoadSurah,
+                      applyLook: false,
+                      syncThumbnail: false,
+                    })
+                  }
+                  className={`p-2 rounded-xl border text-left transition ${
+                    isSelected
+                      ? 'bg-amber-500/15 border-amber-500/60'
+                      : 'bg-gray-950/90 border-gray-800 hover:border-gray-700'
+                  }`}
+                  title={practice.authenticityNote.en}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[11px] font-bold text-gray-100 leading-snug">
+                      {practice.name.en}
+                    </span>
+                    <span
+                      className={`text-[9px] px-1.5 py-0.5 rounded-full border font-semibold shrink-0 ${gradeMeta.className}`}
+                    >
+                      {gradeMeta.shortLabel}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 mt-1 text-[10px] text-gray-400">
+                    <span className="truncate">{practice.timing.en}</span>
+                    <span className="font-mono text-amber-300/90 shrink-0">
+                      {practice.surah}:{practice.fromAyah}
+                      {practice.fromAyah !== practice.toAyah ? `–${practice.toAyah}` : ''}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[10px] text-gray-500 leading-relaxed">
+            Selecting a practice sets the occasion tag, optional Surah/Ayah range, and SEO context without changing your fonts, colors, layout, waveform, or effects. Use <strong className="text-amber-300/80">Apply Colors</strong> or <strong className="text-sky-300/80">Sync Badge</strong> above only when you want them. <strong className="text-amber-300/80">Popular</strong> labels denote practices without a Sahih time-specific hadith.
+          </p>
+        </div>
+      </AccordionSection>
 
       {/* 1. Surah, Verse Range, Bismillah & Script Orthography */}
       <AccordionSection

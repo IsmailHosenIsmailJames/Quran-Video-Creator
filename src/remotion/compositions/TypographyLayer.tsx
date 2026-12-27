@@ -17,6 +17,7 @@ import {
   toBengaliDigits,
 } from '../../shared/surah-localization';
 import { getSurahByNumber } from '../../shared/surahs';
+import { getIslamicPracticeById } from '../../shared/islamic-practices';
 
 interface TypographyLayerProps {
   config: VideoTemplateConfig;
@@ -1608,6 +1609,46 @@ export const TypographyLayer: React.FC<TypographyLayerProps> = ({
           >
             {localizedHeader.fullTitle}
           </span>
+          {(() => {
+            if (isPortrait) return null;
+            const p = getIslamicPracticeById(config.islamicPracticeId);
+            if (!p || p.surah !== config.surahNumber) return null;
+            const pLang =
+              config.headerLanguage === 'bn'
+                ? 'bn'
+                : config.headerLanguage === 'ar'
+                ? 'ar'
+                : 'en';
+            return (
+              <>
+                <div
+                  style={{
+                    height: '20px',
+                    width: '1px',
+                    backgroundColor: 'rgba(251, 191, 36, 0.35)',
+                  }}
+                />
+                <span
+                  style={{
+                    fontFamily:
+                      pLang === 'bn'
+                        ? "'Hind Siliguri', 'Noto Sans Bengali', sans-serif"
+                        : pLang === 'ar'
+                        ? "'Amiri', sans-serif"
+                        : 'Inter, sans-serif',
+                    color: '#FDE68A',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    letterSpacing: pLang === 'en' ? '0.05em' : '0em',
+                    textTransform: pLang === 'en' ? 'uppercase' : 'none',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  ✦ {p.occasionLabel[pLang]}
+                </span>
+              </>
+            );
+          })()}
         </div>
       )}
 

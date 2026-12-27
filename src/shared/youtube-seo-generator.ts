@@ -25,6 +25,7 @@ import {
   getPhoneticSearchVariants,
 } from './quran-seo-knowledge';
 import { getResolvedReciterDisplayName } from './reciter-utils';
+import { getIslamicPracticeById } from './islamic-practices';
 
 function resolveSeoReciterStrings(reciterInfo: ReciterInfo | undefined, fallbackEn: string) {
   const reciterBn = getResolvedReciterDisplayName(reciterInfo, 'bn');
@@ -85,6 +86,8 @@ export const DESCRIPTION_TEMPLATE_TOKENS: Array<{ token: string; label: string }
   { token: '{{surah_number}}', label: 'Surah #' },
   { token: '{{surah_meaning}}', label: 'Meaning' },
   { token: '{{passage_name}}', label: 'Famous Passage' },
+  { token: '{{practice_name}}', label: 'Practice / Occasion' },
+  { token: '{{practice_timing}}', label: 'Practice Timing' },
   { token: '{{ayah_range}}', label: 'Ayah Range' },
   { token: '{{reciter}}', label: 'Reciter' },
   { token: '{{translation}}', label: 'Translation' },
@@ -1241,6 +1244,8 @@ export function generateYouTubeTitles(
   const surah = getSurahByNumber(config.surahNumber);
   const isFull = config.fromAyah === 1 && config.toAyah === surah.totalAyahs;
   const passage = detectFamousPassage(config.surahNumber, config.fromAyah, config.toAyah);
+  const practiceRaw = getIslamicPracticeById(config.islamicPracticeId);
+  const practice = practiceRaw && practiceRaw.surah === config.surahNumber ? practiceRaw : undefined;
 
   const { reciterBn, reciterEn, reciterAr, reciterStyle } = resolveSeoReciterStrings(
     reciterInfo,
@@ -1256,6 +1261,16 @@ export function generateYouTubeTitles(
 
     if (resolvedFormat === 'shorts') {
       return [
+        ...(practice
+          ? [
+              {
+                id: 'ar-practice-shorts',
+                label: `✦ ${practice.occasionLabel.ar} (#Shorts)`,
+                angle: 'shorts' as const,
+                text: `${practice.occasionLabel.ar} • سورة ${surah.nameArabic} | ${reciterAr} #Shorts`,
+              },
+            ]
+          : []),
         {
           id: 'ar-shorts-1',
           label: '📱 شورتس موجز (#Shorts)',
@@ -1276,6 +1291,14 @@ export function generateYouTubeTitles(
     }
 
     const titlesAr: { id: string; label: string; text: string; angle: 'search' | 'reflective' | 'bilingual' }[] = [];
+    if (practice) {
+      titlesAr.push({
+        id: 'ar-practice-primary',
+        label: `✦ ${practice.occasionLabel.ar} (Practice Target)`,
+        angle: 'search',
+        text: `${practice.name.ar} | القارئ ${reciterAr}`,
+      });
+    }
     if (passage) {
       titlesAr.push({
         id: 'ar-passage-primary',
@@ -1325,6 +1348,16 @@ export function generateYouTubeTitles(
 
     if (resolvedFormat === 'shorts') {
       return [
+        ...(practice
+          ? [
+              {
+                id: 'bn-practice-shorts',
+                label: `✦ ${practice.occasionLabel.bn} (#Shorts)`,
+                angle: 'shorts' as const,
+                text: `${practice.occasionLabel.bn}: সূরা ${surahBn} | ${reciterBn} #Shorts`,
+              },
+            ]
+          : []),
         {
           id: 'bn-shorts-1',
           label: '📱 শর্টস ফরম্যাট (#Shorts)',
@@ -1345,6 +1378,14 @@ export function generateYouTubeTitles(
     }
 
     const titlesBn: { id: string; label: string; text: string; angle: 'search' | 'reflective' | 'bilingual' }[] = [];
+    if (practice) {
+      titlesBn.push({
+        id: 'bn-practice-primary',
+        label: `✦ ${practice.occasionLabel.bn} (Practice Target)`,
+        angle: 'search',
+        text: `${practice.name.bn} | ${reciterBn}`,
+      });
+    }
     if (passage) {
       titlesBn.push({
         id: 'bn-passage-featured',
@@ -1402,6 +1443,16 @@ export function generateYouTubeTitles(
 
   if (resolvedFormat === 'shorts') {
     return [
+      ...(practice
+        ? [
+            {
+              id: 'en-practice-shorts',
+              label: `✦ ${practice.occasionLabel.en} (#Shorts)`,
+              angle: 'shorts' as const,
+              text: `${practice.occasionLabel.en}: Surah ${surahName} | ${reciterEn} #Shorts`,
+            },
+          ]
+        : []),
       {
         id: 'en-shorts-1',
         label: '📱 Shorts Concise (#Shorts)',
@@ -1422,6 +1473,14 @@ export function generateYouTubeTitles(
   }
 
   const titlesEn: { id: string; label: string; text: string; angle: 'search' | 'reflective' | 'bilingual' }[] = [];
+  if (practice) {
+    titlesEn.push({
+      id: 'en-practice-primary',
+      label: `✦ ${practice.occasionLabel.en} (Practice Target)`,
+      angle: 'search',
+      text: `${practice.name.en} (${rangeText}) | ${reciterEn}`,
+    });
+  }
   if (passage) {
     titlesEn.push({
       id: 'en-passage-featured',
@@ -1517,21 +1576,26 @@ export function generateYouTubeHashtags(
     }
   } else {
     const passage = detectFamousPassage(config.surahNumber, config.fromAyah, config.toAyah);
+    const practiceRaw = getIslamicPracticeById(config.islamicPracticeId);
+    const practice = practiceRaw && practiceRaw.surah === config.surahNumber ? practiceRaw : undefined;
     if (lang === 'bn') {
       const surahBn = getSurahNameLocalized(config.surahNumber, 'bn').replace(/[\s-]+/g, '_');
       const cleanReciter = getResolvedReciterDisplayName(reciterInfo, 'bn').replace(/[\s-]+/g, '_');
+      if (practice) tags.push(...practice.hashtags.bn);
       tags.push(`#সূরা_${surahBn}`);
       if (passage) tags.push(`#${passage.name.bn.replace(/[\s-]+/g, '_')}`);
       tags.push(`#${cleanReciter}`, '#কুরআন_তিলাওয়াত', '#বাংলা_অনুবাদ', '#Quran');
     } else if (lang === 'ar') {
       const surahAr = surah.nameArabic.replace(/[\s-]+/g, '_');
       const reciterAr = getResolvedReciterDisplayName(reciterInfo, 'ar').replace(/[\s-]+/g, '_');
+      if (practice) tags.push(...practice.hashtags.ar);
       tags.push(`#سورة_${surahAr}`);
       if (passage) tags.push(`#${passage.name.ar.replace(/[\s()-]+/g, '_')}`);
       tags.push(`#${reciterAr}`, '#القرآن_الكريم', '#تلاوة_خاشعة', '#Quran');
     } else {
       const cleanSurah = surah.nameTransliterated.replace(/[^a-zA-Z0-9]/g, '');
       const cleanReciter = (reciterInfo?.name || 'Quran').replace(/[^a-zA-Z0-9]/g, '');
+      if (practice) tags.push(...practice.hashtags.en);
       tags.push(`#Surah${cleanSurah}`);
       if (passage) tags.push(`#${passage.name.en.replace(/[^a-zA-Z0-9]/g, '')}`);
       tags.push(`#${cleanReciter}`, '#QuranRecitation', '#HolyQuran', '#Islam');
@@ -1620,6 +1684,8 @@ export function generateYouTubeDescription(
   const surah = getSurahByNumber(config.surahNumber);
   const isFull = config.fromAyah === 1 && config.toAyah === surah.totalAyahs;
   const passage = detectFamousPassage(config.surahNumber, config.fromAyah, config.toAyah);
+  const practiceRaw = getIslamicPracticeById(config.islamicPracticeId);
+  const practice = practiceRaw && practiceRaw.surah === config.surahNumber ? practiceRaw : undefined;
 
   const surahBn = getSurahNameLocalized(config.surahNumber, 'bn');
   const surahEn = surah.nameTransliterated;
@@ -1696,6 +1762,8 @@ export function generateYouTubeDescription(
       surah_number: formatNum(surah.number),
       surah_meaning: lang === 'bn' ? meaningBn || meaningEn : meaningEn,
       passage_name: passage ? passage.name[lang] : '',
+      practice_name: practice ? practice.name[lang] : '',
+      practice_timing: practice ? practice.timing[lang] : '',
       ayah_range: ayahRangeDisplay,
       reciter: reciterForLang,
       translation: transForLang,
@@ -1734,11 +1802,13 @@ export function generateYouTubeDescription(
           : `সূরা ${surahBn} (${surahAr}) — ${rangeStr}`
       );
       shortLines.push(`ক্বারী: ${reciterBn}${config.showPrimaryTranslation && translationBookBn ? ` | অনুবাদ: ${translationBookBn}` : ''}`);
+      if (practice) shortLines.push(`${practice.occasionLabel.bn} — ${practice.timing.bn}`);
       if (passage) shortLines.push(passage.summary.bn);
     } else if (lang === 'ar') {
       const rangeStr = isFull ? `كاملة` : `الآيات ${formatNum(config.fromAyah)}-${formatNum(config.toAyah)}`;
       shortLines.push(passage ? `${passage.name.ar} — سورة ${surahAr} (${rangeStr})` : `سورة ${surahAr} — ${rangeStr}`);
       shortLines.push(`القارئ: ${reciterAr}`);
+      if (practice) shortLines.push(`${practice.occasionLabel.ar} — ${practice.timing.ar}`);
       if (passage) shortLines.push(passage.summary.ar);
     } else {
       const rangeStr = isFull ? `Full Surah` : `Ayah ${config.fromAyah}-${config.toAyah}`;
@@ -1748,6 +1818,7 @@ export function generateYouTubeDescription(
           : `Surah ${surahEn} (سورة ${surahAr}) — ${rangeStr}`
       );
       shortLines.push(`Reciter: ${reciterEn}${config.showPrimaryTranslation && translationBookEn ? ` | Translation: ${translationBookEn}` : ''}`);
+      if (practice) shortLines.push(`${practice.occasionLabel.en} — ${practice.timing.en}`);
       if (passage) shortLines.push(passage.summary.en);
     }
 
@@ -1961,7 +2032,9 @@ export function generateYouTubeDescription(
 
     if (options.mode === 'clean') {
       if (options.includeSurahMeta || options.includeReciterCredits || options.includeTranslationCredits) {
-        let metaCard = passage
+        let metaCard = practice
+          ? `${practice.name.bn}\nসময়: ${practice.timing.bn}\n`
+          : passage
           ? `${passage.name.bn} — সূরা ${surahBn}${meaningText}\n`
           : `সূরা ${surahBn}${meaningText}\n`;
         metaCard += `ক্বারী: ${reciterBn}\n`;
@@ -1986,14 +2059,25 @@ export function generateYouTubeDescription(
     // Detailed Bengali Mode
     if (options.includeHook) {
       sections.push(
-        passage
+        practice
+          ? `${practice.name.bn} (${practice.timing.bn})।\n${practice.summary.bn}`
+          : passage
           ? `${passage.name.bn} — পবিত্র কুরআনের সূরা ${surahBn} (سورة ${surahAr}, ${rangeText})-এর প্রশান্তিময় তিলাওয়াত। ${passage.summary.bn}`
           : `পবিত্র কুরআনের সূরা ${surahBn} (سورة ${surahAr})${meaningText}-এর সুন্দর ও স্পষ্ট তিলাওয়াত (${rangeText})।`
       );
     }
 
     if (options.includeVirtues) {
-      if (passage?.virtue?.bn) {
+      if (practice) {
+        let pText = practice.virtue?.bn
+          ? `${practice.occasionLabel.bn}-এর ফজিলত ও বিবরণ:\n${practice.virtue.bn}`
+          : `${practice.occasionLabel.bn} সম্পর্কে তথ্য:\n${practice.summary.bn}`;
+        if (practice.hadithRef?.bn) pText += `\nসূত্র: ${practice.hadithRef.bn}`;
+        if (practice.authenticity === 'popular-no-specific-hadith') {
+          pText += `\n${practice.authenticityNote.bn}`;
+        }
+        sections.push(pText);
+      } else if (passage?.virtue?.bn) {
         let vText = `${passage.name.bn}-এর ফজিলত ও মর্যাদা:\n${passage.virtue.bn}`;
         if (passage.hadithRef?.bn) vText += `\nসূত্র: ${passage.hadithRef.bn}`;
         sections.push(vText);
@@ -2053,7 +2137,11 @@ export function generateYouTubeDescription(
       : `الآيات ${formatNum(config.fromAyah)} إلى ${formatNum(config.toAyah)}`;
 
     if (options.mode === 'clean') {
-      let meta = passage ? `${passage.name.ar} — سورة ${surahAr}\n` : `سورة ${surahAr}\n`;
+      let meta = practice
+        ? `${practice.name.ar}\nالوقت: ${practice.timing.ar}\n`
+        : passage
+        ? `${passage.name.ar} — سورة ${surahAr}\n`
+        : `سورة ${surahAr}\n`;
       meta += `القارئ: ${reciterAr}\n`;
       meta += `عدد الآيات: ${formatNum(surah.totalAyahs)} | ${revelationAr}\n`;
       if (!isFull) meta += `المقطع: ${rangeAr}\n`;
@@ -2066,14 +2154,25 @@ export function generateYouTubeDescription(
 
     if (options.includeHook) {
       sections.push(
-        passage
+        practice
+          ? `${practice.name.ar} (${practice.timing.ar}).\n${practice.summary.ar}`
+          : passage
           ? `${passage.name.ar} — تلاوة عطرة من سورة ${surahAr} (${rangeAr}) بصوت القارئ ${reciterAr}. ${passage.summary.ar}`
           : `تلاوة هادئة ومرتلة لسورة ${surahAr} (${rangeAr}) بصوت القارئ ${reciterAr}.`
       );
     }
 
     if (options.includeVirtues) {
-      if (passage?.virtue?.ar) {
+      if (practice) {
+        let pText = practice.virtue?.ar
+          ? `فضل ${practice.occasionLabel.ar}:\n${practice.virtue.ar}`
+          : `حول ${practice.occasionLabel.ar}:\n${practice.summary.ar}`;
+        if (practice.hadithRef?.ar) pText += `\nالمصدر: ${practice.hadithRef.ar}`;
+        if (practice.authenticity === 'popular-no-specific-hadith') {
+          pText += `\n${practice.authenticityNote.ar}`;
+        }
+        sections.push(pText);
+      } else if (passage?.virtue?.ar) {
         sections.push(
           `فضل ${passage.name.ar}:\n${passage.virtue.ar}${passage.hadithRef?.ar ? `\nالمصدر: ${passage.hadithRef.ar}` : ''}`
         );
@@ -2122,7 +2221,9 @@ export function generateYouTubeDescription(
     : `Verses ${config.fromAyah} to ${config.toAyah}`;
 
   if (options.mode === 'clean') {
-    let cleanHeader = passage
+    let cleanHeader = practice
+      ? `${practice.name.en}\nRecommended Time: ${practice.timing.en}\n`
+      : passage
       ? `${passage.name.en} — Surah ${surahEn} (سورة ${surahAr})\n`
       : `Surah ${surahEn} (سورة ${surahAr})\n`;
     cleanHeader += `Reciter: ${reciterEn}${reciterStyle}\n`;
@@ -2142,14 +2243,25 @@ export function generateYouTubeDescription(
   // Detailed English Mode
   if (options.includeHook) {
     sections.push(
-      passage
+      practice
+        ? `${practice.name.en} (${practice.timing.en}).\n${practice.summary.en}`
+        : passage
         ? `${passage.name.en} — Tranquil recitation of Surah ${surahEn} (سورة ${surahAr}, ${rangeText}). ${passage.summary.en}`
         : `Tranquil and clear recitation of Surah ${surahEn} (سورة ${surahAr}) - ${rangeText}.\nListen with presence of heart and reflect upon the meanings of the Noble Quran.`
     );
   }
 
   if (options.includeVirtues) {
-    if (passage?.virtue?.en) {
+    if (practice) {
+      let pText =
+        `━━━━━━━━━━━━━━━━━━━━━━━━━\n✨ ${practice.occasionLabel.en.toUpperCase()}\n━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `${practice.virtue?.en || practice.summary.en}` +
+        `${practice.hadithRef?.en ? `\n📚 Source: ${practice.hadithRef.en}` : ''}`;
+      if (practice.authenticity === 'popular-no-specific-hadith') {
+        pText += `\nℹ️ ${practice.authenticityNote.en}`;
+      }
+      sections.push(pText);
+    } else if (passage?.virtue?.en) {
       sections.push(
         `━━━━━━━━━━━━━━━━━━━━━━━━━\n✨ VIRTUES OF ${passage.name.en.toUpperCase()}\n━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
           `${passage.virtue.en}` +
@@ -2238,6 +2350,8 @@ export function generateYouTubeTags(
   const arabicName = surah.nameArabic;
   const surahName = surah.nameTransliterated;
   const passage = !isSalat ? detectFamousPassage(config.surahNumber, config.fromAyah, config.toAyah) : null;
+  const practiceRaw = !isSalat ? getIslamicPracticeById(config.islamicPracticeId) : undefined;
+  const practice = practiceRaw && practiceRaw.surah === config.surahNumber ? practiceRaw : undefined;
 
   let baseTags: string[];
   if (isSalat && salatMeta) {
@@ -2316,6 +2430,7 @@ export function generateYouTubeTags(
     const phonetic = includePhonetic ? getPhoneticSearchVariants(config.surahNumber, reciterInfo?.name, 'bn') : [];
 
     baseTags = [
+      ...(practice ? practice.keywords.bn : []),
       ...(passage ? passage.keywords.bn : []),
       `সূরা ${surahBn}`,
       `সূরা ${surahBn} সম্পূর্ণ`,
@@ -2340,6 +2455,7 @@ export function generateYouTubeTags(
     const phonetic = includePhonetic ? getPhoneticSearchVariants(config.surahNumber, reciterInfo?.name, 'ar') : [];
 
     baseTags = [
+      ...(practice ? practice.keywords.ar : []),
       ...(passage ? passage.keywords.ar : []),
       `سورة ${arabicName}`,
       `سورة ${arabicName} كاملة`,
@@ -2360,6 +2476,7 @@ export function generateYouTubeTags(
     const phonetic = includePhonetic ? getPhoneticSearchVariants(config.surahNumber, reciterInfo?.name, 'en') : [];
 
     baseTags = [
+      ...(practice ? practice.keywords.en : []),
       ...(passage ? passage.keywords.en : []),
       `Surah ${surahName}`,
       `Surah ${surahName} Full`,
@@ -2646,6 +2763,8 @@ export function generatePinnedComment(
   const surah = getSurahByNumber(config.surahNumber);
   const surahBn = getSurahNameLocalized(config.surahNumber, 'bn');
   const { reciterBn, reciterEn, reciterAr } = resolveSeoReciterStrings(reciterInfo, 'Holy Quran');
+  const practiceRaw = !isSalat ? getIslamicPracticeById(config.islamicPracticeId) : undefined;
+  const practice = practiceRaw && practiceRaw.surah === config.surahNumber ? practiceRaw : undefined;
 
   // Pick a meaningful recited verse (> 0) for reflection quote
   const sampleAyah = ayahs.find((a) => !a.isInterstitial && a.ayah > 0);
@@ -2677,6 +2796,9 @@ export function generatePinnedComment(
     if (resolvedFormat === 'shorts') {
       lines.push(`পূর্ণ সূরা ও তিলাওয়াত: [এখানে সম্পূর্ণ ভিডিওর লিংক দিন]`);
     }
+    if (practice) {
+      lines.push(`✦ ${practice.occasionLabel.bn} — ${practice.timing.bn}${practice.id === 'friday-kahf' ? '\nজুমুআর দিন বেশি বেশি দরুদ (সাল্লাল্লাহু আলাইহি ওয়া সাল্লাম) পাঠ করতে ভুলবেন না।' : ''}`);
+    }
     lines.push(
       isSalat
         ? `ক্বারী ${reciterBn}-এর কণ্ঠে সালাতের এই অংশের কোন আয়াতটি আপনার হৃদয় ছুঁয়ে গেছে?`
@@ -2687,12 +2809,18 @@ export function generatePinnedComment(
     if (resolvedFormat === 'shorts') {
       lines.push(`التلاوة الكاملة: [أضف رابط الفيديو الكامل هنا]`);
     }
+    if (practice) {
+      lines.push(`✦ ${practice.occasionLabel.ar} — ${practice.timing.ar}${practice.id === 'friday-kahf' ? '\nلا تنسوا الإكثار من الصلاة والسلام على النبي ﷺ يوم الجمعة.' : ''}`);
+    }
     lines.push(
       `بصوت القارئ ${reciterAr} — أي آية من سورة ${surah.nameArabic} توقفت عندها وتأثرت بها اليوم؟\nنسأل الله أن يجعل القرآن ربيع قلوبنا.`
     );
   } else {
     if (resolvedFormat === 'shorts') {
       lines.push(`Full Surah Recitation: [Paste Full Video Link Here]`);
+    }
+    if (practice) {
+      lines.push(`✦ ${practice.occasionLabel.en} — ${practice.timing.en}${practice.id === 'friday-kahf' ? '\nReminder: Send abundant Salawat upon the Prophet (SAW) today.' : ''}`);
     }
     lines.push(
       `Recited by ${reciterEn} — Which verse from Surah ${surah.nameTransliterated} spoke most to your heart today?\nMay Allah fill our hearts with peace through the Noble Quran.`

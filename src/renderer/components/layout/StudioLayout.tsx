@@ -30,7 +30,7 @@ const ExportDialog = React.lazy(() =>
 );
 import { SearchInput } from '../common/SearchInput';
 import { SETTINGS_SEARCH_INDEX, matchesSearchQuery } from '../common/settings-search';
-import { VIDEO_STYLE_PRESETS } from '../../../shared/video-presets';
+import { VIDEO_STYLE_PRESETS, VideoPresetScope } from '../../../shared/video-presets';
 import { getMediaUrl } from '../../../shared/media-url';
 import { isSalatJammatManifest } from '../../../shared/types';
 import { resolveActiveReciterInfo } from '../../../shared/reciter-utils';
@@ -139,6 +139,7 @@ export const StudioLayout: React.FC = () => {
 
   const [isResizing, setIsResizing] = useState(false);
   const [showPresetsDrawer, setShowPresetsDrawer] = useState(false);
+  const [presetScope, setPresetScope] = useState<VideoPresetScope>('colors');
   const [publishAvatarError, setPublishAvatarError] = useState(false);
   const [feedViewport, setFeedViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [feedTheme, setFeedTheme] = useState<'dark' | 'light'>('dark');
@@ -377,7 +378,7 @@ export const StudioLayout: React.FC = () => {
                           ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                           : 'bg-gray-900 text-gray-300 border-gray-800 hover:border-gray-700'
                       }`}
-                      title="Toggle 1-Click Video Style Presets"
+                      title="Apply Color Themes & Style Presets"
                     >
                       <span
                         className="w-2 h-2 rounded-full shrink-0"
@@ -445,16 +446,44 @@ export const StudioLayout: React.FC = () => {
                   </div>
                 )}
 
-                {/* Collapsible 1-Click Video Style Presets Drawer */}
+                {/* Collapsible Scoped Color & Style Presets Drawer */}
                 {showPresetsDrawer && (
                   <div className="pt-2 border-t border-gray-900 space-y-2 animate-fade-in">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider flex items-center gap-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider flex items-center gap-1 shrink-0">
                         <Wand2 className="w-3 h-3 text-amber-400" />
-                        1-Click Video Style Presets
+                        Color & Style Presets
                       </span>
-                      <span className="text-[10px] text-gray-500">Applies font, wave & look</span>
+                      <div className="flex items-center bg-gray-900 p-0.5 rounded-md border border-gray-800 text-[9px]">
+                        {(
+                          [
+                            { id: 'colors', label: 'Colors' },
+                            { id: 'atmosphere', label: '+ Scene' },
+                            { id: 'full', label: 'Full' },
+                          ] as Array<{ id: VideoPresetScope; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setPresetScope(opt.id)}
+                            className={`px-1.5 py-0.5 rounded font-semibold transition ${
+                              presetScope === opt.id
+                                ? 'bg-amber-500 text-black'
+                                : 'text-gray-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
+                    <p className="text-[10px] text-gray-500 leading-tight">
+                      {presetScope === 'colors'
+                        ? 'Updates accent & text colors only — keeps fonts, script, layout, waveform & effects.'
+                        : presetScope === 'atmosphere'
+                        ? 'Updates colors, lighting, motion & color grade — keeps fonts, script, layout & waveform.'
+                        : 'Applies the entire preset including fonts, layout, waveform & effects.'}
+                    </p>
 
                     <div className="grid grid-cols-1 gap-1.5 max-h-52 overflow-y-auto pr-0.5 scrollbar-thin">
                       {VIDEO_STYLE_PRESETS.map((preset) => {
@@ -464,7 +493,7 @@ export const StudioLayout: React.FC = () => {
                             key={preset.id}
                             type="button"
                             onClick={() => {
-                              applyVideoStylePreset(preset.id);
+                              applyVideoStylePreset(preset.id, { scope: presetScope });
                               setShowPresetsDrawer(false);
                             }}
                             className={`flex items-center justify-between gap-2 p-2 rounded-xl text-left border transition ${

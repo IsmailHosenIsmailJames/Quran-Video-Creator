@@ -94,6 +94,8 @@ export const DEFAULT_TEMPLATE_CONFIG: VideoTemplateConfig = {
   fromAyah: 1,
   toAyah: 7,
   includeTaawwudh: false,
+  islamicPracticeId: undefined,
+  showPracticeBadgeInTitleCard: true,
   taawwudhAudioSource: 'qari',
   taawwudhReciterIndex: undefined,
   taawwudhCustomAudioPath: undefined,

@@ -11,7 +11,7 @@ import {
 } from '../../../shared/constants';
 import { getMediaUrl } from '../../../shared/media-url';
 import { COLOR_GRADE_PRESETS } from '../../../shared/visual-effects-utils';
-import { VIDEO_STYLE_PRESETS } from '../../../shared/video-presets';
+import { VIDEO_STYLE_PRESETS, VideoPresetScope } from '../../../shared/video-presets';
 import {
   TransitionType,
   BackgroundClip,
@@ -99,6 +99,7 @@ export const VisualsTab: React.FC = () => {
 
   const recitationFileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDraggingVideo, setIsDraggingVideo] = useState(false);
+  const [singlePhotoScope, setSinglePhotoScope] = useState<VideoPresetScope>('atmosphere');
 
   const handleSelectRecitationVideo = async () => {
     const api = window.electronAPI;
@@ -1051,14 +1052,42 @@ export const VisualsTab: React.FC = () => {
           ) : undefined
         }
       >
-        {/* 1-Click Single-Photo Masterpiece Looks */}
+        {/* Scoped Single-Photo Looks */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <label className="text-xs font-semibold text-gray-300">
-              1-Click Single-Photo Looks
+              Single-Photo Looks
             </label>
-            <span className="text-[10px] text-gray-500">Sets motion + light + text style</span>
+            <div className="flex items-center bg-gray-900 p-0.5 rounded-md border border-gray-800 text-[9px]">
+              {(
+                [
+                  { id: 'colors', label: 'Colors' },
+                  { id: 'atmosphere', label: '+ Scene' },
+                  { id: 'full', label: 'Full' },
+                ] as Array<{ id: VideoPresetScope; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSinglePhotoScope(opt.id)}
+                  className={`px-1.5 py-0.5 rounded font-semibold transition ${
+                    singlePhotoScope === opt.id
+                      ? 'bg-amber-500 text-black'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
+          <p className="text-[10px] text-gray-500 leading-tight">
+            {singlePhotoScope === 'colors'
+              ? 'Updates accent & text colors only — keeps motion, lighting, fonts & layout.'
+              : singlePhotoScope === 'atmosphere'
+              ? 'Updates lighting, motion, grade & colors — keeps fonts, script, translation & waveform.'
+              : 'Applies the entire look including fonts, plates, frame & waveform.'}
+          </p>
           <div className="grid grid-cols-2 gap-1.5">
             {VIDEO_STYLE_PRESETS.filter((p) => p.id.startsWith('single-photo-')).map((preset) => {
               const isSelected = activeVideoPresetId === preset.id;
@@ -1066,7 +1095,7 @@ export const VisualsTab: React.FC = () => {
                 <button
                   key={preset.id}
                   type="button"
-                  onClick={() => applyVideoStylePreset(preset.id)}
+                  onClick={() => applyVideoStylePreset(preset.id, { scope: singlePhotoScope })}
                   title={preset.tagline}
                   className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left transition ${
                     isSelected

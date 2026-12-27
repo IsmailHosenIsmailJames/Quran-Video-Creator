@@ -1469,12 +1469,71 @@ async function renderReciterPortraitLayer(
 // 6. COLLISION-FREE BADGE, QUOTE, LOGO & SVG RENDERERS
 // =============================================================================
 
+type TextAlign3 = 'left' | 'center' | 'right';
+
+function resolveStackAlign(config: ThumbnailConfig, defaultAlign: TextAlign3): TextAlign3 {
+  const pref = config.titleTextAlign;
+  if (pref === 'left' || pref === 'center' || pref === 'right') return pref;
+  return defaultAlign;
+}
+
+function getAlignedAnchorX(zoneLeft: number, zoneWidth: number, align: TextAlign3): number {
+  if (align === 'center') return zoneLeft + zoneWidth / 2;
+  if (align === 'right') return zoneLeft + zoneWidth;
+  return zoneLeft;
+}
+
+function getAlignedBoundsX(anchorX: number, itemWidth: number, align: TextAlign3): number {
+  if (align === 'center') return anchorX - itemWidth / 2;
+  if (align === 'right') return anchorX - itemWidth;
+  return anchorX;
+}
+
+function getAlignedVerticalY(
+  stageTop: number,
+  stageHeight: number,
+  contentHeight: number,
+  verticalAlign: ThumbnailConfig['titleVerticalAlign'] = 'center'
+): number {
+  const slack = Math.max(0, stageHeight - contentHeight);
+  if (verticalAlign === 'top') return stageTop;
+  if (verticalAlign === 'bottom') return stageTop + slack;
+  return stageTop + slack / 2;
+}
+
+function drawDirectionalRule(
+  ctx: CanvasRenderingContext2D,
+  anchorX: number,
+  y: number,
+  barW: number,
+  align: TextAlign3,
+  themeColor: string
+): void {
+  if (align === 'center') {
+    drawGoldDivider(ctx, anchorX, y + 2, Math.max(barW * 1.4, 120), themeColor);
+    return;
+  }
+  const barX = align === 'right' ? anchorX - barW : anchorX;
+  ctx.save();
+  const grad =
+    align === 'right'
+      ? ctx.createLinearGradient(anchorX, 0, barX, 0)
+      : ctx.createLinearGradient(barX, 0, barX + barW, 0);
+  grad.addColorStop(0, '#FEF3C7');
+  grad.addColorStop(0.5, themeColor);
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
+  roundRect(ctx, barX, y, barW, 3, 1.5);
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawEyebrowBadge(
   ctx: CanvasRenderingContext2D,
   text: string,
   anchorX: number,
   y: number,
-  align: 'left' | 'center',
+  align: TextAlign3,
   fontSize: number,
   fontFamily: string,
   accentColor: string,
@@ -1490,7 +1549,7 @@ function drawEyebrowBadge(
   const padX = 14;
   const pillW = textW + padX * 2 + iconSpace;
   const pillH = Math.round(fontSize * 1.95);
-  const px = align === 'center' ? anchorX - pillW / 2 : anchorX;
+  const px = align === 'center' ? anchorX - pillW / 2 : align === 'right' ? anchorX - pillW : anchorX;
 
   if (config && config.glassStyle && config.glassStyle !== 'none') {
     drawGlassPanel(
@@ -1535,7 +1594,7 @@ function drawReciterCreditLine(
   nameText: string,
   x: number,
   centerY: number,
-  align: 'left' | 'center',
+  align: TextAlign3,
   fontSize: number,
   fontFamily: string,
   color: string,
@@ -1558,7 +1617,7 @@ function drawReciterCreditLine(
     }
   }
   const totalW = Math.min(textW + micGap, maxWidth ?? Infinity);
-  const startX = align === 'center' ? x - totalW / 2 : x;
+  const startX = align === 'center' ? x - totalW / 2 : align === 'right' ? x - totalW : x;
   const availableTextW = maxWidth ? Math.max(30, maxWidth - micGap) : undefined;
 
   ctx.shadowColor = 'rgba(0,0,0,0.9)';
@@ -1585,7 +1644,7 @@ function drawHookBannerCard(
   x: number,
   y: number,
   maxWidth: number,
-  align: 'left' | 'center',
+  align: TextAlign3,
   fontFamily: string,
   themeColor: string,
   scale: number = 1
@@ -1611,7 +1670,7 @@ function drawHookBannerCard(
 
   const cardW = Math.min(maxWidth, Math.max(titleW, subW) + padX * 2);
   const cardH = (titleText ? fittedFs * 1.35 : 0) + (subText ? subFs * 1.45 + 2 : 0) + (bgStyle === 'none' ? 6 : 16);
-  const bx = align === 'center' ? x - cardW / 2 : x;
+  const bx = align === 'center' ? x - cardW / 2 : align === 'right' ? x - cardW : x;
 
   if (bgStyle === 'glass-card' && config.glassStyle !== 'none') {
     drawGlassPanel(
@@ -1639,7 +1698,8 @@ function drawHookBannerCard(
     ctx.stroke();
   }
 
-  const textX = align === 'center' ? bx + cardW / 2 : bx + padX;
+  const textX =
+    align === 'center' ? bx + cardW / 2 : align === 'right' ? bx + cardW - padX : bx + padX;
   let ty = y + (bgStyle === 'none' ? 2 : 9);
 
   if (config.hookTitleGlow !== false) {
@@ -1652,21 +1712,25 @@ function drawHookBannerCard(
   ctx.shadowOffsetY = 2;
 
   if (titleText) {
+    if (isRtlScriptText(titleText)) ctx.direction = 'rtl';
     ctx.font = `700 ${fittedFs}px ${fontFamily}`;
     ctx.fillStyle = accentColor;
     ctx.textAlign = align;
     ctx.textBaseline = 'top';
     ctx.fillText(titleText, textX, ty, cardW - padX * 2);
+    ctx.direction = 'ltr';
     ty += fittedFs * 1.35 + 2;
   }
 
   if (subText) {
+    if (isRtlScriptText(subText)) ctx.direction = 'rtl';
     ctx.shadowBlur = 6;
     ctx.font = `500 ${subFs}px 'Inter', ${fontFamily}`;
     ctx.fillStyle = 'rgba(226, 232, 240, 0.90)';
     ctx.textAlign = align;
     ctx.textBaseline = 'top';
     ctx.fillText(subText, textX, ty, cardW - padX * 2);
+    ctx.direction = 'ltr';
   }
   ctx.restore();
 
@@ -1680,7 +1744,7 @@ function measureAndDrawColumnAyahQuote(
   x: number,
   y: number,
   maxWidth: number,
-  align: 'left' | 'center',
+  align: TextAlign3,
   config: ThumbnailConfig,
   themeColor: string
 ): { x: number; y: number; width: number; height: number } {
@@ -1714,7 +1778,7 @@ function measureAndDrawColumnAyahQuote(
   const contentW = Math.max(arLayout.width, trLayout?.width || 0);
   const boxW = Math.min(maxWidth, Math.max(260, contentW + 34));
   const boxH = arLayout.height + (trLayout ? trLayout.height + 6 : 0) + 22;
-  const bx = align === 'center' ? x - boxW / 2 : x;
+  const bx = align === 'center' ? x - boxW / 2 : align === 'right' ? x - boxW : x;
 
   ctx.save();
   const quoteStyle = config.ayahQuoteStyle || 'glass-plaque';
@@ -1729,8 +1793,8 @@ function measureAndDrawColumnAyahQuote(
         { kind: 'rect', x: bx, y, width: boxW, height: boxH, radius: Math.min(18, config.glassCornerRadius ?? 14) },
         resolveGlassOptions(config, themeColor, {
           style: quoteStyle === 'mushaf-ribbon' ? 'deep-glass' : config.glassStyle,
-          accentStripe: align === 'left' || isRtlScriptText(arLayout.lines[0] || ''),
-          accentStripeSide: isRtlScriptText(arLayout.lines[0] || '') ? 'right' : 'left',
+          accentStripe: align !== 'center' || isRtlScriptText(arLayout.lines[0] || ''),
+          accentStripeSide: align === 'right' || isRtlScriptText(arLayout.lines[0] || '') ? 'right' : 'left',
           dropShadow: true,
         })
       );
@@ -1742,15 +1806,16 @@ function measureAndDrawColumnAyahQuote(
       ctx.lineWidth = 1.2;
       ctx.stroke();
 
-      if (align === 'left') {
+      if (align === 'left' || align === 'right') {
         ctx.fillStyle = themeColor;
-        roundRect(ctx, bx, y + 6, 3.5, boxH - 12, 2);
+        roundRect(ctx, align === 'right' ? bx + boxW - 3.5 : bx, y + 6, 3.5, boxH - 12, 2);
         ctx.fill();
       }
     }
   }
 
-  const textAnchorX = align === 'center' ? bx + boxW / 2 : bx + 18;
+  const textAnchorX =
+    align === 'center' ? bx + boxW / 2 : align === 'right' ? bx + boxW - 18 : bx + 18;
   ctx.textAlign = align;
   ctx.textBaseline = 'middle';
   ctx.font = `700 ${arLayout.fontSize}px ${arFont}`;
@@ -2414,26 +2479,10 @@ export async function renderThumbnailToCanvas(
   if (layoutMode === 'reciter-focus') {
     await renderReciterPortraitLayer(ctx, w, h, config, reciterInfo, themeColor, boundsOut, warningsOut);
 
-    if (config.directionalShadowRamp !== false && !isPortrait) {
-      const rampOpacity = Math.min(0.95, Math.max(0.2, config.directionalShadowOpacity ?? 0.88));
-      const rampW = w * Math.min(0.9, Math.max(0.4, config.directionalShadowWidth ?? 0.62));
-      const isRight = (config.reciterPortraitPosition || 'right') === 'right';
-      ctx.save();
-      const grad = isRight
-        ? ctx.createLinearGradient(0, 0, rampW, 0)
-        : ctx.createLinearGradient(w, 0, w - rampW, 0);
-      grad.addColorStop(0, `rgba(5, 8, 16, ${rampOpacity})`);
-      grad.addColorStop(0.55, `rgba(5, 8, 16, ${(rampOpacity * 0.72).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(5, 8, 16, 0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(isRight ? 0 : w - rampW, 0, rampW, h);
-      ctx.restore();
-    }
-
-    // Protective directional shadow ramp on the text side
+    // Single protective directional shadow ramp on the text side (removed duplicate stacked ramp)
     const isRightPortrait = (config.reciterPortraitPosition || 'right') === 'right';
     if (config.directionalShadowRamp !== false) {
-      const opacity = config.directionalShadowOpacity ?? 0.90;
+      const opacity = Math.min(0.95, Math.max(0.2, config.directionalShadowOpacity ?? 0.90));
       ctx.save();
       if (isPortrait) {
         const ramp = ctx.createLinearGradient(0, h * 0.40, 0, h * 0.72);
@@ -2443,7 +2492,7 @@ export async function renderThumbnailToCanvas(
         ctx.fillStyle = ramp;
         ctx.fillRect(0, h * 0.40, w, h * 0.60);
       } else {
-        const rampW = w * (config.directionalShadowWidth || 0.62);
+        const rampW = w * Math.min(0.9, Math.max(0.38, config.directionalShadowWidth || 0.62));
         if (isRightPortrait) {
           const ramp = ctx.createLinearGradient(0, 0, rampW, 0);
           ramp.addColorStop(0, `rgba(0,0,0,${opacity})`);
@@ -2471,14 +2520,15 @@ export async function renderThumbnailToCanvas(
     const hookT = getLayerTransform(config, 'hook-card');
     const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
 
-    const textAlign: 'left' | 'center' = isPortrait ? 'center' : 'left';
+    const defaultAlign: TextAlign3 = isPortrait
+      ? 'center'
+      : langMode === 'arabic' && !isRightPortrait
+      ? 'right'
+      : 'left';
+    const textAlign = resolveStackAlign(config, defaultAlign);
     const textMaxW = isPortrait ? w * 0.86 : isSquare ? w * 0.48 : w * 0.45;
-    const anchorX =
-      (isPortrait
-        ? w * 0.5
-        : isRightPortrait
-        ? w * 0.065
-        : w * 0.495) + titleT.offsetX;
+    const zoneLeft = isPortrait ? (w - textMaxW) / 2 : isRightPortrait ? w * 0.065 : w * 0.485;
+    const anchorX = getAlignedAnchorX(zoneLeft, textMaxW, textAlign) + titleT.offsetX;
 
     // Measure components so whole stack centers cleanly inside its zone
     const baseHeroSize = Math.round(
@@ -2577,7 +2627,8 @@ export async function renderThumbnailToCanvas(
 
     const stageTop = isPortrait ? h * 0.49 : h * 0.08;
     const stageH = isPortrait ? h * 0.40 : h * 0.84;
-    let cursorY = Math.max(stageTop, stageTop + (stageH - totalStackH) / 2) + titleT.offsetY;
+    let cursorY =
+      getAlignedVerticalY(stageTop, stageH, totalStackH, config.titleVerticalAlign) + titleT.offsetY;
 
     // 1. Optional eyebrow pill
     if (eyebrowH > 0) {
@@ -2644,7 +2695,7 @@ export async function renderThumbnailToCanvas(
     const titleStartTop = cursorY;
     if (hasMainTitle) {
       ctx.save();
-      applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+      applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0, resolvedTitle);
       ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
       ctx.textAlign = textAlign;
       ctx.textBaseline = 'middle';
@@ -2668,7 +2719,7 @@ export async function renderThumbnailToCanvas(
 
     if (bilingualHeroEnLayout) {
       ctx.save();
-      applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+      applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0, bilingualHeroEnText);
       ctx.font = `800 ${bilingualHeroEnLayout.fontSize}px ${enFont}`;
       ctx.textAlign = textAlign;
       ctx.textBaseline = 'middle';
@@ -2704,19 +2755,7 @@ export async function renderThumbnailToCanvas(
     // 4. Thin Ornamental Accent Rule
     if (showDivider) {
       const barW = Math.min(textMaxW * 0.45, 90);
-      if (isPortrait) {
-        drawGoldDivider(ctx, anchorX, cursorY + 10, barW * 1.6, themeColor);
-      } else {
-        ctx.save();
-        const barGrad = ctx.createLinearGradient(anchorX, 0, anchorX + barW, 0);
-        barGrad.addColorStop(0, '#FEF3C7');
-        barGrad.addColorStop(0.5, themeColor);
-        barGrad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = barGrad;
-        roundRect(ctx, anchorX, cursorY + 8, barW, 3, 1.5);
-        ctx.fill();
-        ctx.restore();
-      }
+      drawDirectionalRule(ctx, anchorX, cursorY + 8, barW, textAlign, themeColor);
       cursorY += dividerH;
     } else {
       cursorY += 8;
@@ -2763,13 +2802,14 @@ export async function renderThumbnailToCanvas(
       cursorY += reciterH;
     }
 
+    const titleBlockW = Math.max(titleLayout.width, 220);
     boundsOut.push({
       id: 'title-block',
       label: 'Title & Reciter',
       kind: 'builtin',
-      x: isPortrait ? anchorX - titleLayout.width / 2 : anchorX,
+      x: getAlignedBoundsX(anchorX, titleBlockW, textAlign),
       y: titleStartTop,
-      width: Math.max(titleLayout.width, 220),
+      width: titleBlockW,
       height: cursorY - titleStartTop,
       locked: titleT.locked,
     });
@@ -2880,8 +2920,9 @@ export async function renderThumbnailToCanvas(
       }
     }
 
-    const rightX = w * 0.49 + titleT.offsetX;
     const rightMaxW = w * 0.45;
+    const splitAlign = resolveStackAlign(config, langMode === 'arabic' ? 'right' : 'left');
+    const rightX = getAlignedAnchorX(w * 0.49, rightMaxW, splitAlign) + titleT.offsetX;
     const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
     const heroBase = Math.round((langMode === 'bengali' ? 84 : 76) * fontScale);
     const titleLayout = layoutAutoFitText(ctx, resolvedTitle, heroBase, 800, titleFontSpec, rightMaxW, 2, 34);
@@ -2897,7 +2938,7 @@ export async function renderThumbnailToCanvas(
       (hasHook ? hookCardH + 22 : 16) +
       36;
 
-    let cy = Math.max(54, (h - totalH) / 2) + titleT.offsetY;
+    let cy = getAlignedVerticalY(54, h - 108, totalH, config.titleVerticalAlign) + titleT.offsetY;
 
     if (hasEyebrow) {
       const b = drawEyebrowBadge(
@@ -2905,7 +2946,7 @@ export async function renderThumbnailToCanvas(
         eyebrowText,
         rightX + badgeT.offsetX,
         cy + badgeT.offsetY,
-        'left',
+        splitAlign,
         14,
         bnFont,
         eyebrowColor,
@@ -2918,9 +2959,9 @@ export async function renderThumbnailToCanvas(
 
     const titleStartTop = cy;
     ctx.save();
-    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0, resolvedTitle);
     ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
-    ctx.textAlign = 'left';
+    ctx.textAlign = splitAlign;
     ctx.textBaseline = 'middle';
     titleLayout.lines.forEach((line, idx) => {
       const ly = cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48;
@@ -2933,7 +2974,7 @@ export async function renderThumbnailToCanvas(
       ctx.save();
       ctx.font = '600 21px Inter, sans-serif';
       ctx.fillStyle = subtitleColor;
-      ctx.textAlign = 'left';
+      ctx.textAlign = splitAlign;
       ctx.textBaseline = 'top';
       ctx.fillText(surahEnglishMeaning, rightX, cy + 4, rightMaxW);
       ctx.restore();
@@ -2946,7 +2987,7 @@ export async function renderThumbnailToCanvas(
       id: 'title-block',
       label: 'Surah Title',
       kind: 'builtin',
-      x: rightX,
+      x: getAlignedBoundsX(rightX, titleLayout.width, splitAlign),
       y: titleStartTop,
       width: titleLayout.width,
       height: cy - titleStartTop,
@@ -2954,56 +2995,25 @@ export async function renderThumbnailToCanvas(
     });
 
     if (hasHook) {
-      const hx = rightX + hookT.offsetX;
-      const hy = cy + 6 + hookT.offsetY;
-      ctx.save();
-      ctx.font = `700 ${Math.round(18 * hookT.scale)}px ${bnFont}`;
-      const hm = ctx.measureText(config.hookTitleText);
-      const subW = config.hookTitleSubtitle
-        ? (() => {
-            ctx.font = '500 13px Inter, sans-serif';
-            return ctx.measureText(config.hookTitleSubtitle).width;
-          })()
-        : 0;
-      const cardW = Math.min(rightMaxW, Math.max(hm.width, subW) + 42);
-      if (config.glassStyle && config.glassStyle !== 'none') {
-        drawGlassPanel(
-          ctx,
-          { kind: 'rect', x: hx, y: hy, width: cardW, height: hookCardH, radius: Math.min(18, config.glassCornerRadius ?? 14) },
-          resolveGlassOptions(config, themeColor, { dropShadow: true })
-        );
-      } else {
-        roundRect(ctx, hx, hy, cardW, hookCardH, 12);
-        ctx.fillStyle = config.hookTitleBgColor || 'rgba(12, 16, 26, 0.82)';
-        ctx.fill();
-        ctx.strokeStyle = `${themeColor}66`;
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-      }
-
-      ctx.font = `700 ${Math.round(18 * hookT.scale)}px ${bnFont}`;
-      ctx.fillStyle = config.hookTitleColor || '#FDE68A';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(config.hookTitleText, hx + 18, hy + 11, cardW - 32);
-
-      if (config.hookTitleSubtitle) {
-        ctx.font = '500 13px Inter, sans-serif';
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
-        ctx.fillText(config.hookTitleSubtitle, hx + 18, hy + 36, cardW - 32);
-      }
-      ctx.restore();
+      const hb = drawHookBannerCard(
+        ctx,
+        config,
+        rightX + hookT.offsetX,
+        cy + 6 + hookT.offsetY,
+        rightMaxW,
+        splitAlign,
+        bnFont,
+        themeColor,
+        hookT.scale
+      );
       boundsOut.push({
         id: 'hook-card',
         label: 'Subtitle Banner',
         kind: 'builtin',
-        x: hx,
-        y: hy,
-        width: cardW,
-        height: hookCardH,
+        ...hb,
         locked: hookT.locked,
       });
-      cy = hy + hookCardH + 18;
+      cy = hb.y + hb.height + 18;
     } else {
       cy += 8;
     }
@@ -3019,13 +3029,13 @@ export async function renderThumbnailToCanvas(
         footerStr,
         rightX,
         cy + 14,
-        'left',
+        splitAlign,
         Math.round(21 * reciterScale),
         reciterFontSpec,
         reciterTextColor,
         themeColor,
         config.showMicIcon !== false,
-        w - rightX - 48
+        rightMaxW
       );
     }
   } else if (layoutMode === 'centerpiece') {
@@ -3089,7 +3099,9 @@ export async function renderThumbnailToCanvas(
 
     const totalStackH = bismillahH + calligH + titleLayout.height + subTitleH + quoteEstH + reciterH + gapsTotal;
     const availH = bottomSafeY - topSafeY;
-    let cy = topSafeY + Math.max(0, (availH - totalStackH) / 2);
+    let cy = getAlignedVerticalY(topSafeY, availH, totalStackH, config.titleVerticalAlign);
+    const centerAlign = resolveStackAlign(config, 'center');
+    const alignedCenterX = getAlignedAnchorX((w - maxCenterW) / 2, maxCenterW, centerAlign);
 
     // 1. Preset Bismillah ornament cleanly above Surah glyph
     if (ornamentLayer && ornamentLayer.svgAssetId) {
@@ -3166,12 +3178,12 @@ export async function renderThumbnailToCanvas(
     const titleTop = cy;
     ctx.save();
     ctx.font = `800 ${titleLayout.fontSize}px ${langMode === 'arabic' ? arFont : titleFontSpec}`;
-    ctx.textAlign = 'center';
+    ctx.textAlign = centerAlign;
     ctx.textBaseline = 'middle';
     drawHeroTextLine(
       ctx,
       titleLayout.lines[0],
-      centerX + titleT.offsetX,
+      alignedCenterX + titleT.offsetX,
       cy + titleLayout.lineHeight * 0.48 + titleT.offsetY,
       titleLayout.fontSize,
       resolvedMaterialFinish,
@@ -3186,9 +3198,9 @@ export async function renderThumbnailToCanvas(
       ctx.save();
       ctx.font = '600 20px Inter, sans-serif';
       ctx.fillStyle = subtitleColor;
-      ctx.textAlign = 'center';
+      ctx.textAlign = centerAlign;
       ctx.textBaseline = 'top';
-      ctx.fillText(subTitleStr, centerX + titleT.offsetX, cy + 4 + titleT.offsetY, maxCenterW);
+      ctx.fillText(subTitleStr, alignedCenterX + titleT.offsetX, cy + 4 + titleT.offsetY, maxCenterW);
       ctx.restore();
       cy += subTitleH;
     }
@@ -3197,7 +3209,7 @@ export async function renderThumbnailToCanvas(
       id: 'title-block',
       label: 'Title Block',
       kind: 'builtin',
-      x: centerX - titleLayout.width / 2 + titleT.offsetX,
+      x: getAlignedBoundsX(alignedCenterX, titleLayout.width, centerAlign) + titleT.offsetX,
       y: titleTop + titleT.offsetY,
       width: titleLayout.width,
       height: cy - titleTop,
@@ -3331,7 +3343,9 @@ export async function renderThumbnailToCanvas(
     const safeBottomReserve =
       config.showChannelLogo && (config.channelLogoPosition || 'top-left') === 'bottom-center' ? 102 : 44;
     const availH = h - 48 - safeBottomReserve;
-    let cy = Math.max(46, 48 + (availH - totalH) * 0.44);
+    let cy = getAlignedVerticalY(48, availH, totalH, config.titleVerticalAlign);
+    const scenicAlign = resolveStackAlign(config, 'center');
+    const scenicAnchorX = getAlignedAnchorX((w - maxW) / 2, maxW, scenicAlign);
 
     // Optional Glass Hero Container wrapping the centerpiece typography stack
     if (config.glassHeroFrame && config.glassStyle && config.glassStyle !== 'none') {
@@ -3392,15 +3406,15 @@ export async function renderThumbnailToCanvas(
 
     const tTop = cy;
     ctx.save();
-    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 2.5, resolvedTitle);
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 2.5, displayTitle);
     ctx.font = `800 ${titleLayout.fontSize}px ${heroFont}`;
-    ctx.textAlign = 'center';
+    ctx.textAlign = scenicAlign;
     ctx.textBaseline = 'middle';
     titleLayout.lines.forEach((line, idx) => {
       drawHeroTextLine(
         ctx,
         line,
-        centerX + titleT.offsetX,
+        scenicAnchorX + titleT.offsetX,
         cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48 + titleT.offsetY,
         titleLayout.fontSize,
         resolvedMaterialFinish,
@@ -3419,9 +3433,9 @@ export async function renderThumbnailToCanvas(
           : `'Inter', 'Oswald', sans-serif`;
       const subSize = Math.round((config.hookTitleFontSize || (isPortrait ? 24 : 26)));
       ctx.save();
-      applyLetterSpacing(ctx, 4.5, surahEnglishMeaning);
+      applyLetterSpacing(ctx, 4.5, subtitleText);
       ctx.font = `600 ${subSize}px ${subFont}`;
-      ctx.textAlign = 'center';
+      ctx.textAlign = scenicAlign;
       ctx.textBaseline = 'top';
       ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
       ctx.shadowBlur = 14;
@@ -3429,7 +3443,7 @@ export async function renderThumbnailToCanvas(
       if (config.hookTitleBgStyle === 'glass-card' || config.hookTitleBgStyle === 'solid-banner') {
         const subW = Math.min(maxW, ctx.measureText(subtitleText).width + 44);
         const subPillH = Math.round(subSize * 1.75);
-        const subX = centerX - subW / 2 + hookT.offsetX;
+        const subX = getAlignedBoundsX(scenicAnchorX, subW, scenicAlign) + hookT.offsetX;
         const subY = cy + 6 + hookT.offsetY;
         if (config.hookTitleBgStyle === 'glass-card' && config.glassStyle !== 'none') {
           drawGlassPanel(ctx, { kind: 'rect', x: subX, y: subY, width: subW, height: subPillH, radius: subPillH / 2 }, resolveGlassOptions(config, themeColor, { dropShadow: true }));
@@ -3439,12 +3453,13 @@ export async function renderThumbnailToCanvas(
           ctx.fill();
         }
         ctx.fillStyle = config.hookTitleColor || 'rgba(248, 250, 252, 0.94)';
+        ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(subtitleText, centerX + hookT.offsetX, subY + subPillH / 2, subW - 28);
+        ctx.fillText(subtitleText, subX + subW / 2, subY + subPillH / 2, subW - 28);
         cy += subPillH + 14;
       } else {
         ctx.fillStyle = config.hookTitleColor || 'rgba(248, 250, 252, 0.94)';
-        ctx.fillText(subtitleText, centerX + titleT.offsetX, cy + 8 + titleT.offsetY, maxW);
+        ctx.fillText(subtitleText, scenicAnchorX + titleT.offsetX, cy + 8 + titleT.offsetY, maxW);
         cy += subH + 10;
       }
       ctx.restore();
@@ -3454,7 +3469,7 @@ export async function renderThumbnailToCanvas(
       id: 'title-block',
       label: 'Hero Title',
       kind: 'builtin',
-      x: centerX - titleLayout.width / 2 + titleT.offsetX,
+      x: getAlignedBoundsX(scenicAnchorX, titleLayout.width, scenicAlign) + titleT.offsetX,
       y: tTop + titleT.offsetY,
       width: titleLayout.width,
       height: cy - tTop,
@@ -3570,15 +3585,17 @@ export async function renderThumbnailToCanvas(
       })
     );
 
-    let cy = cardY + Math.max(24, (cardH - stackH) / 2);
+    let cy = getAlignedVerticalY(cardY + 24, cardH - 48, stackH, config.titleVerticalAlign);
+    const glassAlign = resolveStackAlign(config, 'center');
+    const glassAnchorX = getAlignedAnchorX(cardX + (cardW - innerMaxW) / 2, innerMaxW, glassAlign);
 
     if (hasEyebrow) {
       const b = drawEyebrowBadge(
         ctx,
         eyebrowText,
-        centerX + badgeT.offsetX,
+        glassAnchorX + badgeT.offsetX,
         cy + badgeT.offsetY,
-        'center',
+        glassAlign,
         14,
         bnFont,
         eyebrowColor,
@@ -3596,10 +3613,10 @@ export async function renderThumbnailToCanvas(
         surahLigatureCode,
         calligArabicTitle,
         arFont,
-        centerX + calligT.offsetX,
+        glassAnchorX + calligT.offsetX,
         cy + calligH * 0.54 + calligT.offsetY,
         cSize,
-        'center',
+        glassAlign,
         resolvedMaterialFinish,
         themeColor,
         effectiveCalligraphyStyle,
@@ -3613,13 +3630,13 @@ export async function renderThumbnailToCanvas(
     ctx.save();
     applyLetterSpacing(ctx, config.titleLetterSpacing ?? 1, resolvedTitle);
     ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
-    ctx.textAlign = 'center';
+    ctx.textAlign = glassAlign;
     ctx.textBaseline = 'middle';
     titleLayout.lines.forEach((line, idx) => {
       drawHeroTextLine(
         ctx,
         line,
-        centerX + titleT.offsetX,
+        glassAnchorX + titleT.offsetX,
         cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48 + titleT.offsetY,
         titleLayout.fontSize,
         resolvedMaterialFinish,
@@ -3635,9 +3652,9 @@ export async function renderThumbnailToCanvas(
       ctx.save();
       ctx.font = '600 20px Inter, sans-serif';
       ctx.fillStyle = subtitleColor;
-      ctx.textAlign = 'center';
+      ctx.textAlign = glassAlign;
       ctx.textBaseline = 'top';
-      ctx.fillText(meaningStr, centerX + titleT.offsetX, cy + 4 + titleT.offsetY, innerMaxW);
+      ctx.fillText(meaningStr, glassAnchorX + titleT.offsetX, cy + 4 + titleT.offsetY, innerMaxW);
       ctx.restore();
       cy += meaningH;
     }
@@ -3646,7 +3663,7 @@ export async function renderThumbnailToCanvas(
       id: 'title-block',
       label: 'Hero Title',
       kind: 'builtin',
-      x: centerX - titleLayout.width / 2 + titleT.offsetX,
+      x: getAlignedBoundsX(glassAnchorX, titleLayout.width, glassAlign) + titleT.offsetX,
       y: tTop + titleT.offsetY,
       width: titleLayout.width,
       height: cy - tTop,
@@ -3654,7 +3671,7 @@ export async function renderThumbnailToCanvas(
     });
 
     if (showDivider) {
-      drawGoldDivider(ctx, centerX, cy + 12, Math.min(220, innerMaxW * 0.45), themeColor);
+      drawDirectionalRule(ctx, glassAnchorX, cy + 12, Math.min(220, innerMaxW * 0.45), glassAlign, themeColor);
       cy += 26;
     } else {
       cy += 10;
@@ -3665,10 +3682,10 @@ export async function renderThumbnailToCanvas(
         ctx,
         quoteData.arabic,
         quoteData.translation,
-        centerX + quoteT.offsetX,
+        glassAnchorX + quoteT.offsetX,
         cy + quoteT.offsetY,
         innerMaxW * 0.92,
-        'center',
+        glassAlign,
         config,
         themeColor
       );
@@ -3680,9 +3697,9 @@ export async function renderThumbnailToCanvas(
       drawReciterCreditLine(
         ctx,
         resolvedReciter,
-        centerX,
+        glassAnchorX,
         cy + 14,
-        'center',
+        glassAlign,
         Math.round(21 * reciterScale),
         reciterFontSpec,
         reciterTextColor,
@@ -3732,8 +3749,9 @@ export async function renderThumbnailToCanvas(
       // 1. Main Hero Bento Tile (Left)
       drawGlassPanel(ctx, { kind: 'rect', x: mainX, y: mainY, width: mainW, height: mainH, radius }, glassBase);
 
-      const innerX = mainX + 36 + titleT.offsetX;
       const innerMaxW = mainW - 72;
+      const bentoAlign = resolveStackAlign(config, langMode === 'arabic' ? 'right' : 'left');
+      const innerX = getAlignedAnchorX(mainX + 36, innerMaxW, bentoAlign) + titleT.offsetX;
       const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
       const titleLayout = layoutAutoFitText(
         ctx,
@@ -3758,7 +3776,7 @@ export async function renderThumbnailToCanvas(
         (meaningStr ? 32 : 8) +
         24 +
         34;
-      let cy = mainY + Math.max(24, (mainH - totalMainH) / 2) + titleT.offsetY;
+      let cy = getAlignedVerticalY(mainY + 24, mainH - 48, totalMainH, config.titleVerticalAlign) + titleT.offsetY;
 
       if (hasEyebrow) {
         const b = drawEyebrowBadge(
@@ -3766,7 +3784,7 @@ export async function renderThumbnailToCanvas(
           eyebrowText,
           innerX + badgeT.offsetX,
           cy + badgeT.offsetY,
-          'left',
+          bentoAlign,
           14,
           bnFont,
           eyebrowColor,
@@ -3787,7 +3805,7 @@ export async function renderThumbnailToCanvas(
           innerX + calligT.offsetX,
           cy + calligH * 0.54 + calligT.offsetY,
           cSize,
-          'left',
+          bentoAlign,
           resolvedMaterialFinish,
           themeColor,
           effectiveCalligraphyStyle,
@@ -3799,9 +3817,9 @@ export async function renderThumbnailToCanvas(
 
       const tTop = cy;
       ctx.save();
-      applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+      applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0, resolvedTitle);
       ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
-      ctx.textAlign = 'left';
+      ctx.textAlign = bentoAlign;
       ctx.textBaseline = 'middle';
       titleLayout.lines.forEach((line, idx) => {
         drawHeroTextLine(
@@ -3823,7 +3841,7 @@ export async function renderThumbnailToCanvas(
         ctx.save();
         ctx.font = '600 19px Inter, sans-serif';
         ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
-        ctx.textAlign = 'left';
+        ctx.textAlign = bentoAlign;
         ctx.textBaseline = 'top';
         ctx.fillText(meaningStr, innerX, cy + 4, innerMaxW);
         ctx.restore();
@@ -3836,7 +3854,7 @@ export async function renderThumbnailToCanvas(
         id: 'title-block',
         label: 'Hero Tile',
         kind: 'builtin',
-        x: innerX,
+        x: getAlignedBoundsX(innerX, titleLayout.width, bentoAlign),
         y: tTop,
         width: titleLayout.width,
         height: cy - tTop,
@@ -3845,11 +3863,7 @@ export async function renderThumbnailToCanvas(
 
       // Accent rule + reciter credit
       if (showDivider) {
-        ctx.save();
-        ctx.fillStyle = themeColor;
-        roundRect(ctx, innerX, cy + 8, 72, 3, 1.5);
-        ctx.fill();
-        ctx.restore();
+        drawDirectionalRule(ctx, innerX, cy + 8, 72, bentoAlign, themeColor);
         cy += 24;
       } else {
         cy += 10;
@@ -3861,7 +3875,7 @@ export async function renderThumbnailToCanvas(
           resolvedReciter,
           innerX,
           cy + 14,
-          'left',
+          bentoAlign,
           Math.round(22 * reciterScale),
           reciterFontSpec,
           reciterTextColor,
@@ -4110,8 +4124,12 @@ export async function renderThumbnailToCanvas(
       })
     );
 
-    const innerX = panelX + 34 + titleT.offsetX;
     const innerMaxW = panelW - 68;
+    const panelAlign = resolveStackAlign(
+      config,
+      langMode === 'arabic' && !portraitRight ? 'right' : 'left'
+    );
+    const innerX = getAlignedAnchorX(panelX + 34, innerMaxW, panelAlign) + titleT.offsetX;
     const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
     const titleLayout = layoutAutoFitText(ctx, resolvedTitle, Math.round(72 * fontScale), 800, titleFontSpec, innerMaxW, 2, 32);
 
@@ -4130,10 +4148,10 @@ export async function renderThumbnailToCanvas(
       32 +
       (quoteH ? quoteH + 14 : 0);
 
-    let cy = panelY + Math.max(20, (panelH - totalH) / 2) + titleT.offsetY;
+    let cy = getAlignedVerticalY(panelY + 20, panelH - 40, totalH, config.titleVerticalAlign) + titleT.offsetY;
 
     if (hasEyebrow) {
-      const b = drawEyebrowBadge(ctx, eyebrowText, innerX + badgeT.offsetX, cy + badgeT.offsetY, 'left', 14, bnFont, eyebrowColor, config.activeBadge, config);
+      const b = drawEyebrowBadge(ctx, eyebrowText, innerX + badgeT.offsetX, cy + badgeT.offsetY, panelAlign, 14, bnFont, eyebrowColor, config.activeBadge, config);
       boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', ...b, locked: badgeT.locked });
       cy += b.height + 24;
     }
@@ -4148,7 +4166,7 @@ export async function renderThumbnailToCanvas(
         innerX + calligT.offsetX,
         cy + calligH * 0.54 + calligT.offsetY,
         cSize,
-        'left',
+        panelAlign,
         resolvedMaterialFinish,
         themeColor,
         effectiveCalligraphyStyle,
@@ -4160,9 +4178,9 @@ export async function renderThumbnailToCanvas(
 
     const tTop = cy;
     ctx.save();
-    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0, resolvedTitle);
     ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
-    ctx.textAlign = 'left';
+    ctx.textAlign = panelAlign;
     ctx.textBaseline = 'middle';
     titleLayout.lines.forEach((line, idx) => {
       drawHeroTextLine(ctx, line, innerX, cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48, titleLayout.fontSize, resolvedMaterialFinish, config.englishSurahNameColor, themeColor, effectiveTitleStyle);
@@ -4174,7 +4192,7 @@ export async function renderThumbnailToCanvas(
       ctx.save();
       ctx.font = '600 19px Inter, sans-serif';
       ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
-      ctx.textAlign = 'left';
+      ctx.textAlign = panelAlign;
       ctx.textBaseline = 'top';
       ctx.fillText(meaningStr, innerX, cy + 4, innerMaxW);
       ctx.restore();
@@ -4183,26 +4201,22 @@ export async function renderThumbnailToCanvas(
       cy += 8;
     }
 
-    boundsOut.push({ id: 'title-block', label: 'Hero Panel', kind: 'builtin', x: innerX, y: tTop, width: titleLayout.width, height: cy - tTop, locked: titleT.locked });
+    boundsOut.push({ id: 'title-block', label: 'Hero Panel', kind: 'builtin', x: getAlignedBoundsX(innerX, titleLayout.width, panelAlign), y: tTop, width: titleLayout.width, height: cy - tTop, locked: titleT.locked });
 
     if (showDivider) {
-      ctx.save();
-      ctx.fillStyle = themeColor;
-      roundRect(ctx, innerX, cy + 8, 68, 3, 1.5);
-      ctx.fill();
-      ctx.restore();
+      drawDirectionalRule(ctx, innerX, cy + 8, 68, panelAlign, themeColor);
       cy += 24;
     } else {
       cy += 10;
     }
 
     if (config.showReciterBadge !== false) {
-      drawReciterCreditLine(ctx, resolvedReciter, innerX, cy + 12, 'left', Math.round(21 * reciterScale), reciterFontSpec, reciterTextColor, themeColor, config.showMicIcon !== false, innerMaxW);
+      drawReciterCreditLine(ctx, resolvedReciter, innerX, cy + 12, panelAlign, Math.round(21 * reciterScale), reciterFontSpec, reciterTextColor, themeColor, config.showMicIcon !== false, innerMaxW);
       cy += 36;
     }
 
     if (quoteData && !quoteT.hidden) {
-      const qb = measureAndDrawColumnAyahQuote(ctx, quoteData.arabic, quoteData.translation, innerX + quoteT.offsetX, cy + 8 + quoteT.offsetY, innerMaxW, 'left', config, themeColor);
+      const qb = measureAndDrawColumnAyahQuote(ctx, quoteData.arabic, quoteData.translation, innerX + quoteT.offsetX, cy + 8 + quoteT.offsetY, innerMaxW, panelAlign, config, themeColor);
       boundsOut.push({ id: 'ayah-quote', label: 'Ayah Quote', kind: 'builtin', ...qb, locked: quoteT.locked });
     }
   } else if (layoutMode === 'spotlight-aurora') {
@@ -4243,10 +4257,12 @@ export async function renderThumbnailToCanvas(
       32 +
       dockH;
 
-    let cy = Math.max(44, (h - totalH) * 0.40);
+    let cy = getAlignedVerticalY(44, h - 88, totalH, config.titleVerticalAlign);
+    const auroraAlign = resolveStackAlign(config, 'center');
+    const auroraAnchorX = getAlignedAnchorX((w - maxW) / 2, maxW, auroraAlign);
 
     if (hasEyebrow) {
-      const b = drawEyebrowBadge(ctx, eyebrowText, centerX + badgeT.offsetX, cy + badgeT.offsetY, 'center', 14, bnFont, eyebrowColor, config.activeBadge, config);
+      const b = drawEyebrowBadge(ctx, eyebrowText, auroraAnchorX + badgeT.offsetX, cy + badgeT.offsetY, auroraAlign, 14, bnFont, eyebrowColor, config.activeBadge, config);
       boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', ...b, locked: badgeT.locked });
       cy += b.height + 24;
     }
@@ -4258,10 +4274,10 @@ export async function renderThumbnailToCanvas(
         surahLigatureCode,
         calligArabicTitle,
         arFont,
-        centerX + calligT.offsetX,
+        auroraAnchorX + calligT.offsetX,
         cy + calligH * 0.54 + calligT.offsetY,
         cSize,
-        'center',
+        auroraAlign,
         resolvedMaterialFinish,
         themeColor,
         effectiveCalligraphyStyle,
@@ -4275,10 +4291,10 @@ export async function renderThumbnailToCanvas(
     ctx.save();
     applyLetterSpacing(ctx, config.titleLetterSpacing ?? 1.5, resolvedTitle);
     ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
-    ctx.textAlign = 'center';
+    ctx.textAlign = auroraAlign;
     ctx.textBaseline = 'middle';
     titleLayout.lines.forEach((line, idx) => {
-      drawHeroTextLine(ctx, line, centerX + titleT.offsetX, cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48 + titleT.offsetY, titleLayout.fontSize, resolvedMaterialFinish, config.englishSurahNameColor, themeColor, effectiveTitleStyle);
+      drawHeroTextLine(ctx, line, auroraAnchorX + titleT.offsetX, cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48 + titleT.offsetY, titleLayout.fontSize, resolvedMaterialFinish, config.englishSurahNameColor, themeColor, effectiveTitleStyle);
     });
     ctx.restore();
     cy += titleLayout.height;
@@ -4287,14 +4303,14 @@ export async function renderThumbnailToCanvas(
       ctx.save();
       ctx.font = '500 21px Inter, sans-serif';
       ctx.fillStyle = subtitleColor;
-      ctx.textAlign = 'center';
+      ctx.textAlign = auroraAlign;
       ctx.textBaseline = 'top';
-      ctx.fillText(subStr, centerX + titleT.offsetX, cy + 4 + titleT.offsetY, maxW);
+      ctx.fillText(subStr, auroraAnchorX + titleT.offsetX, cy + 4 + titleT.offsetY, maxW);
       ctx.restore();
       cy += subH;
     }
 
-    boundsOut.push({ id: 'title-block', label: 'Aurora Hero Title', kind: 'builtin', x: centerX - titleLayout.width / 2 + titleT.offsetX, y: tTop + titleT.offsetY, width: titleLayout.width, height: cy - tTop, locked: titleT.locked });
+    boundsOut.push({ id: 'title-block', label: 'Aurora Hero Title', kind: 'builtin', x: getAlignedBoundsX(auroraAnchorX, titleLayout.width, auroraAlign) + titleT.offsetX, y: tTop + titleT.offsetY, width: titleLayout.width, height: cy - tTop, locked: titleT.locked });
 
     // Bottom floating Glass Dock
     cy += 24;
@@ -4352,15 +4368,24 @@ export async function renderThumbnailToCanvas(
       ctx.restore();
     }
 
-    const anchorX = (isPortrait ? w * 0.095 : w * 0.07) + titleT.offsetX;
-    const maxW = isPortrait ? w * 0.81 : w * 0.50;
+    const isRightPortraitHI = (config.reciterPortraitPosition || 'right') === 'right';
+    const maxW = isPortrait ? w * 0.81 : w * 0.46;
+    const zoneLeftHI = isPortrait ? w * 0.095 : isRightPortraitHI ? w * 0.07 : w * 0.47;
+    const hiAlign = resolveStackAlign(
+      config,
+      !isPortrait && !isRightPortraitHI && langMode === 'arabic' ? 'right' : 'left'
+    );
+    const anchorX = getAlignedAnchorX(zoneLeftHI, maxW, hiAlign) + titleT.offsetX;
     const fontScale = (config.titleFontSizeMultiplier || 1.0) * titleT.scale;
     const titleLayout = layoutAutoFitText(ctx, resolvedTitle, Math.round((isPortrait ? 104 : 96) * fontScale), 800, titleFontSpec, maxW, 2, 38);
 
     const hasHook = Boolean(config.showHookTitle && config.hookTitleText && !hookT.hidden);
     const hasEyebrow = !badgeT.hidden && Boolean(eyebrowText);
     const stackH = (hasEyebrow ? 46 : 0) + titleLayout.height + 18 + (hasHook ? 54 : 0) + 38;
-    let cy = Math.max(54, (isPortrait ? h * 0.59 : (h - stackH) / 2)) + titleT.offsetY;
+    let cy =
+      (isPortrait
+        ? Math.max(54, h * 0.59)
+        : getAlignedVerticalY(54, h - 108, stackH, config.titleVerticalAlign)) + titleT.offsetY;
 
     // Glowing vertical pillar alongside text stack (theme-aware metallic gradient)
     ctx.save();
@@ -4377,21 +4402,22 @@ export async function renderThumbnailToCanvas(
     ctx.fillStyle = pillarGrad;
     ctx.shadowColor = themeColor;
     ctx.shadowBlur = 16;
-    roundRect(ctx, anchorX - 26, cy + 4, 6, Math.min(stackH - 8, h * 0.55), 3);
+    const pillarX = hiAlign === 'right' ? anchorX + 20 : hiAlign === 'center' ? zoneLeftHI - 26 + titleT.offsetX : anchorX - 26;
+    roundRect(ctx, pillarX, cy + 4, 6, Math.min(stackH - 8, h * 0.55), 3);
     ctx.fill();
     ctx.restore();
 
     if (hasEyebrow) {
-      const b = drawEyebrowBadge(ctx, eyebrowText, anchorX + badgeT.offsetX, cy + badgeT.offsetY, 'left', 15, bnFont, eyebrowColor, config.activeBadge, config);
+      const b = drawEyebrowBadge(ctx, eyebrowText, anchorX + badgeT.offsetX, cy + badgeT.offsetY, hiAlign, 15, bnFont, eyebrowColor, config.activeBadge, config);
       boundsOut.push({ id: 'badge', label: 'Status Badge', kind: 'builtin', ...b, locked: badgeT.locked });
       cy += b.height + 14;
     }
 
     const tTop = cy;
     ctx.save();
-    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0);
+    applyLetterSpacing(ctx, config.titleLetterSpacing ?? 0, resolvedTitle);
     ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
-    ctx.textAlign = 'left';
+    ctx.textAlign = hiAlign;
     ctx.textBaseline = 'middle';
     titleLayout.lines.forEach((line, idx) => {
       drawHeroTextLine(ctx, line, anchorX, cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48, titleLayout.fontSize, resolvedMaterialFinish, config.englishSurahNameColor, themeColor, effectiveTitleStyle);
@@ -4399,7 +4425,7 @@ export async function renderThumbnailToCanvas(
     ctx.restore();
     cy += titleLayout.height + 14;
 
-    boundsOut.push({ id: 'title-block', label: 'High-Contrast Title', kind: 'builtin', x: anchorX, y: tTop, width: titleLayout.width, height: cy - tTop, locked: titleT.locked });
+    boundsOut.push({ id: 'title-block', label: 'High-Contrast Title', kind: 'builtin', x: getAlignedBoundsX(anchorX, titleLayout.width, hiAlign), y: tTop, width: titleLayout.width, height: cy - tTop, locked: titleT.locked });
 
     if (hasHook) {
       const hookFs = Math.round(Math.max(15, Math.min(30, config.hookTitleFontSize || 20)));
@@ -4408,23 +4434,27 @@ export async function renderThumbnailToCanvas(
       const pillW = Math.min(maxW, ctx.measureText(config.hookTitleText).width + 38);
       const pillH = Math.round(hookFs * 2.15);
       ctx.restore();
+      const pillX = getAlignedBoundsX(anchorX, pillW, hiAlign) + hookT.offsetX;
+      const pillY = cy + hookT.offsetY;
       drawGlassPanel(
         ctx,
-        { kind: 'rect', x: anchorX + hookT.offsetX, y: cy + hookT.offsetY, width: pillW, height: pillH, radius: 12 },
+        { kind: 'rect', x: pillX, y: pillY, width: pillW, height: pillH, radius: 12 },
         resolveGlassOptions(config, themeColor, { dropShadow: true })
       );
       ctx.save();
+      if (isRtlScriptText(config.hookTitleText)) ctx.direction = 'rtl';
       ctx.font = `700 ${hookFs}px ${bnFont}`;
       ctx.fillStyle = config.hookTitleColor || '#FDE68A';
-      ctx.textAlign = 'left';
+      ctx.textAlign = hiAlign;
       ctx.textBaseline = 'middle';
-      ctx.fillText(config.hookTitleText, anchorX + 18 + hookT.offsetX, cy + pillH / 2 + hookT.offsetY, pillW - 32);
+      const hookTextX = hiAlign === 'center' ? pillX + pillW / 2 : hiAlign === 'right' ? pillX + pillW - 18 : pillX + 18;
+      ctx.fillText(config.hookTitleText, hookTextX, pillY + pillH / 2, pillW - 32);
       ctx.restore();
       cy += pillH + 14;
     }
 
     if (config.showReciterBadge !== false) {
-      drawReciterCreditLine(ctx, resolvedReciter, anchorX, cy + 14, 'left', Math.round(24 * reciterScale), reciterFontSpec, reciterTextColor, themeColor, config.showMicIcon !== false, maxW);
+      drawReciterCreditLine(ctx, resolvedReciter, anchorX, cy + 14, hiAlign, Math.round(24 * reciterScale), reciterFontSpec, reciterTextColor, themeColor, config.showMicIcon !== false, maxW);
     }
   } else {
     // -----------------------------------------------------------------------
@@ -4452,7 +4482,9 @@ export async function renderThumbnailToCanvas(
     const meaningH = config.showEnglishMeaning && surahEnglishMeaning ? 32 : 0;
     const quoteH = quoteData && !quoteT.hidden ? 86 : 0;
     const totalH = (calligH ? calligH + 14 : 0) + titleLayout.height + meaningH + 28 + (quoteH ? quoteH + 18 : 0) + 34;
-    let cy = Math.max(48, (h - totalH) / 2);
+    let cy = getAlignedVerticalY(48, h - 96, totalH, config.titleVerticalAlign);
+    const cinAlign = resolveStackAlign(config, 'center');
+    const cinAnchorX = getAlignedAnchorX((w - maxW) / 2, maxW, cinAlign);
 
     if (config.glassHeroFrame && config.glassStyle && config.glassStyle !== 'none') {
       const cardW = Math.min(w - 80, Math.max(titleLayout.width + 130, 620));
@@ -4478,10 +4510,10 @@ export async function renderThumbnailToCanvas(
         surahLigatureCode,
         calligArabicTitle,
         arFont,
-        centerX + calligT.offsetX,
+        cinAnchorX + calligT.offsetX,
         cy + calligH * 0.50 + calligT.offsetY,
         cSize,
-        'center',
+        cinAlign,
         resolvedMaterialFinish,
         themeColor,
         effectiveCalligraphyStyle,
@@ -4495,13 +4527,13 @@ export async function renderThumbnailToCanvas(
     ctx.save();
     applyLetterSpacing(ctx, config.titleLetterSpacing ?? 2, resolvedTitle);
     ctx.font = `800 ${titleLayout.fontSize}px ${titleFontSpec}`;
-    ctx.textAlign = 'center';
+    ctx.textAlign = cinAlign;
     ctx.textBaseline = 'middle';
     titleLayout.lines.forEach((line, idx) => {
       drawHeroTextLine(
         ctx,
         line,
-        centerX + titleT.offsetX,
+        cinAnchorX + titleT.offsetX,
         cy + idx * titleLayout.lineHeight + titleLayout.lineHeight * 0.48 + titleT.offsetY,
         titleLayout.fontSize,
         resolvedMaterialFinish,
@@ -4517,9 +4549,9 @@ export async function renderThumbnailToCanvas(
       ctx.save();
       ctx.font = '600 22px Inter, sans-serif';
       ctx.fillStyle = subtitleColor;
-      ctx.textAlign = 'center';
+      ctx.textAlign = cinAlign;
       ctx.textBaseline = 'top';
-      ctx.fillText(surahEnglishMeaning, centerX + titleT.offsetX, cy + 4 + titleT.offsetY, maxW);
+      ctx.fillText(surahEnglishMeaning, cinAnchorX + titleT.offsetX, cy + 4 + titleT.offsetY, maxW);
       ctx.restore();
       cy += 34;
     }
@@ -4528,7 +4560,7 @@ export async function renderThumbnailToCanvas(
       id: 'title-block',
       label: 'Hero Title',
       kind: 'builtin',
-      x: centerX - titleLayout.width / 2 + titleT.offsetX,
+      x: getAlignedBoundsX(cinAnchorX, titleLayout.width, cinAlign) + titleT.offsetX,
       y: tTop + titleT.offsetY,
       width: titleLayout.width,
       height: cy - tTop,
@@ -4536,7 +4568,7 @@ export async function renderThumbnailToCanvas(
     });
 
     if (showDivider) {
-      drawGoldDivider(ctx, centerX, cy + 12, 200, themeColor);
+      drawDirectionalRule(ctx, cinAnchorX, cy + 12, 200, cinAlign, themeColor);
       cy += 28;
     } else {
       cy += 12;
@@ -4547,10 +4579,10 @@ export async function renderThumbnailToCanvas(
         ctx,
         quoteData.arabic,
         quoteData.translation,
-        centerX + quoteT.offsetX,
+        cinAnchorX + quoteT.offsetX,
         cy + quoteT.offsetY,
         maxW * 0.85,
-        'center',
+        cinAlign,
         config,
         themeColor
       );
@@ -4562,9 +4594,9 @@ export async function renderThumbnailToCanvas(
       drawReciterCreditLine(
         ctx,
         resolvedReciter,
-        centerX,
+        cinAnchorX,
         cy + 12,
-        'center',
+        cinAlign,
         Math.round(23 * reciterScale),
         reciterFontSpec,
         reciterTextColor,

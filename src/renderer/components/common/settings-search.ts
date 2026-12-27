@@ -14,6 +14,13 @@ export const SETTINGS_SEARCH_INDEX: SearchIndexEntry[] = [
   {
     tab: 'scripture',
     tabLabel: 'Scripture',
+    sectionId: 'scripture-practices',
+    title: 'Islamic Practice & Occasion Mode',
+    keywords: 'friday kahf jumuah sleep mulk morning yasin evening waqiah rahman ayat al kursi ruqyah baqarah fatihah ramadan laylatul qadr sunnah hadith occasion practice',
+  },
+  {
+    tab: 'scripture',
+    tabLabel: 'Scripture',
     sectionId: 'scripture-selection',
     title: 'Surah, Ayah Range & Quran Script',
     keywords: 'surah chapter ayah verse range bismillah hafs indopak imlaei script sqlite salat',

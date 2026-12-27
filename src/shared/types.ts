@@ -494,6 +494,8 @@ export interface VideoTemplateConfig {
   preambleShowKaraoke?: boolean;
   recitationMode?: 'single-surah' | 'salat-jammat';
   salatSegments?: WhisperSalatSegment[];
+  islamicPracticeId?: string;
+  showPracticeBadgeInTitleCard?: boolean;
 
   // Scripture Typography & Styling
   script: ScriptType;

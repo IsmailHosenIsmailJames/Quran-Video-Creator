@@ -362,6 +362,17 @@ export const BrandingTab: React.FC = () => {
                       />
                       <span>Translation Book</span>
                     </label>
+                    <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer col-span-2">
+                      <input
+                        type="checkbox"
+                        checked={config.showPracticeBadgeInTitleCard !== false}
+                        onChange={(e) =>
+                          updateConfig({ showPracticeBadgeInTitleCard: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                      />
+                      <span>Islamic Practice / Occasion Badge (when selected)</span>
+                    </label>
                   </div>
                   <ActiveReciterTitleCardChip />
                 </div>

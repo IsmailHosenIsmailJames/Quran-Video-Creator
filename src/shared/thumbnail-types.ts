@@ -441,7 +441,16 @@ export type ThumbnailBadgeId =
   | 'tahajjud-qiyam'
   | 'jumuah-salat'
   | 'rakah-1-2'
-  | 'imam-recitation';
+  | 'imam-recitation'
+  // Islamic Practice & Occasion Badges
+  | 'friday-kahf'
+  | 'before-sleep'
+  | 'morning-recitation'
+  | 'evening-recitation'
+  | 'after-salah'
+  | 'ruqyah-protection'
+  | 'daily-sunnah'
+  | 'ramadan-special';
 
 export interface ThumbnailPresetOption {
   id: ThumbnailPresetId;
@@ -498,6 +507,8 @@ export interface ThumbnailPresetOption {
   reciterPortraitGlow?: boolean;
   reciterPortraitWarmth?: number;
   reciterPortraitRimColor?: string;
+  titleTextAlign?: 'auto' | 'left' | 'center' | 'right';
+  titleVerticalAlign?: 'top' | 'center' | 'bottom';
   titleLanguageMode?: 'bengali' | 'english' | 'arabic' | 'calligraphy-english' | 'bilingual';
   showHookTitle?: boolean;
   hookTitleBgStyle?: ThumbnailConfig['hookTitleBgStyle'];
@@ -696,6 +707,8 @@ export interface ThumbnailConfig {
   reciterPortraitSaturation?: number;
   reciterPortraitWarmth?: number;
   reciterPortraitRimColor?: string;
+  titleTextAlign?: 'auto' | 'left' | 'center' | 'right';
+  titleVerticalAlign?: 'top' | 'center' | 'bottom';
 
   // Clickable Eye-Catching Badges / Ribbons
   activeBadge: ThumbnailBadgeId;
@@ -2615,6 +2628,14 @@ export const THUMBNAIL_HOOK_SUGGESTIONS = [
 
 export const THUMBNAIL_BADGE_PRESETS: { id: ThumbnailBadgeId; label: string; dot: string }[] = [
   { id: 'none', label: 'None (Hidden)', dot: 'transparent' },
+  { id: 'friday-kahf', label: '✦ জুমার সুন্নাহ • FRIDAY SUNNAH', dot: '#F59E0B' },
+  { id: 'before-sleep', label: '🌙 ঘুমানোর আগে • BEFORE SLEEP', dot: '#93C5FD' },
+  { id: 'morning-recitation', label: '☀ সকালের তিলাওয়াত • MORNING', dot: '#FBBF24' },
+  { id: 'evening-recitation', label: '🌆 সন্ধ্যার তিলাওয়াত • EVENING', dot: '#34D399' },
+  { id: 'after-salah', label: '🕌 ফরজ নামাজের পর • AFTER SALAH', dot: '#F59E0B' },
+  { id: 'ruqyah-protection', label: '🛡 রুকইয়াহ ও হেফাজত • RUQYAH', dot: '#10B981' },
+  { id: 'daily-sunnah', label: '✦ দৈনিক সুন্নাহ • DAILY SUNNAH', dot: '#38BDF8' },
+  { id: 'ramadan-special', label: '🌙 রমজান • RAMADAN & QADR', dot: '#FDE68A' },
   { id: 'taraweeh', label: '🌙 তারাবীহ সালাত • TARAWEEH', dot: '#F59E0B' },
   { id: 'salat-jamaah', label: '🕌 জামাত সালাত • SALAT JAMAAH', dot: '#10B981' },
   { id: 'tahajjud-qiyam', label: '⭐ তাহাজ্জুদ • TAHAJJUD & QIYAM', dot: '#38BDF8' },
@@ -3869,6 +3890,8 @@ export const DEFAULT_THUMBNAIL_CONFIG: ThumbnailConfig = {
   reciterPortraitSaturation: 1.0,
   reciterPortraitWarmth: 0.18,
   reciterPortraitRimColor: '#F59E0B',
+  titleTextAlign: 'auto',
+  titleVerticalAlign: 'center',
 
   // Clickable Eye-Catching Badges / Ribbons
   activeBadge: 'none',

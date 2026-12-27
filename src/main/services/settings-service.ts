@@ -31,6 +31,8 @@ export const PERSISTABLE_CONFIG_KEYS: Array<keyof VideoTemplateConfig> = [
   'preambleShowKaraoke',
   'recitationMode',
   'salatSegments',
+  'islamicPracticeId',
+  'showPracticeBadgeInTitleCard',
 
   // Scripture Typography & Styling
   'script',

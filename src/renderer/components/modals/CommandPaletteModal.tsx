@@ -20,7 +20,7 @@ import { useStudioStore } from '../../store/studio-store';
 import { SETTINGS_SEARCH_INDEX, matchesSearchQuery } from '../common/settings-search';
 import { VIDEO_STYLE_PRESETS } from '../../../shared/video-presets';
 
-type PaletteCategory = 'Workspace' | 'Settings' | 'Style Look' | 'Action';
+type PaletteCategory = 'Workspace' | 'Settings' | 'Color Theme' | 'Action';
 
 interface CommandItem {
   id: string;
@@ -140,17 +140,17 @@ export const CommandPaletteModal: React.FC = () => {
 
     const lookItems: CommandItem[] = VIDEO_STYLE_PRESETS.map((preset) => ({
       id: `look-${preset.id}`,
-      category: 'Style Look',
-      title: `Apply Look: ${preset.name}`,
-      subtitle: preset.tagline,
-      keywords: `look preset style theme ${preset.name} ${preset.tagline} ${preset.badge}`,
+      category: 'Color Theme',
+      title: `Apply Color Theme: ${preset.name}`,
+      subtitle: 'Colors only — keeps fonts, script, layout & effects',
+      keywords: `look preset style theme color ${preset.name} ${preset.tagline} ${preset.badge}`,
       badge: preset.badge,
       colorDot: preset.color,
       isActive: activeVideoPresetId === preset.id,
       icon: Wand2,
       run: () => {
         setWorkspaceMode('video');
-        applyVideoStylePreset(preset.id);
+        applyVideoStylePreset(preset.id, { scope: 'colors' });
       },
     }));
 

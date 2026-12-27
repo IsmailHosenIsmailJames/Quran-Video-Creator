@@ -25,7 +25,15 @@ import {
   TA_AWWUDH_ARABIC_WORDS,
   TA_AWWUDH_TRANSLATIONS,
 } from '../../shared/constants';
-import { VIDEO_STYLE_PRESETS } from '../../shared/video-presets';
+import {
+  VIDEO_STYLE_PRESETS,
+  VideoPresetScope,
+  extractVideoPresetPatch,
+  getVideoPresetScopeKeys,
+} from '../../shared/video-presets';
+
+export type ThumbnailPresetScope = 'design' | 'style' | 'full';
+import { getIslamicPracticeById } from '../../shared/islamic-practices';
 import {
   ThumbnailConfig,
   ThumbnailPresetId,
@@ -39,6 +47,7 @@ import {
   cloneTextStyleConfig,
   DEFAULT_THUMBNAIL_CONFIG,
   resolveThumbnailPresetOption,
+  THUMBNAIL_BADGE_PRESETS,
 } from '../../shared/thumbnail-types';
 import {
   YouTubeDescriptionOptions,
@@ -53,6 +62,8 @@ import {
   convertAyahToRelativeSegments,
   convertPreambleToRelativeSegments,
   allocateWallClockFrames,
+  inspectManifestPreamble,
+  ayahTimingToPreambleItem,
 } from '../../shared/custom-timestamp-utils';
 
 export type WorkspaceMode = 'video' | 'thumbnail' | 'publish';
@@ -165,6 +176,7 @@ interface StudioState {
   searchFilterQuery: string;
   isProMode: boolean;
   activeVideoPresetId: string | null;
+  activeVideoPresetScope: VideoPresetScope;
   isSafeZoneOverlayEnabled: boolean;
   previewQuality: 'full' | 'half' | 'quarter';
   isHelpModalOpen: boolean;
@@ -226,7 +238,11 @@ interface StudioState {
   setSearchFilterQuery: (query: string) => void;
   setProMode: (isPro: boolean) => void;
   toggleProMode: () => void;
-  applyVideoStylePreset: (presetId: string) => void;
+  applyVideoStylePreset: (presetId: string, opts?: { scope?: VideoPresetScope }) => void;
+  applyIslamicPractice: (
+    practiceId: string | undefined,
+    opts?: { loadSurah?: boolean; applyLook?: boolean; syncThumbnail?: boolean }
+  ) => void;
   toggleSafeZoneOverlay: () => void;
   setSafeZoneOverlayEnabled: (enabled: boolean) => void;
   setPreviewQuality: (quality: 'full' | 'half' | 'quarter') => void;
@@ -247,7 +263,7 @@ interface StudioState {
   setExportModalOpen: (open: boolean) => void;
   setThumbnailModalOpen: (open: boolean) => void;
   updateThumbnailConfig: (partial: Partial<ThumbnailConfig>, options?: { skipHistory?: boolean }) => void;
-  applyThumbnailPreset: (presetId: ThumbnailPresetId) => void;
+  applyThumbnailPreset: (presetId: ThumbnailPresetId, opts?: { scope?: ThumbnailPresetScope }) => void;
   commitThumbnailHistorySnapshot: () => void;
   undoThumbnailConfig: () => void;
   redoThumbnailConfig: () => void;
@@ -284,7 +300,7 @@ interface StudioState {
   deleteSavedCustomReciterProfile: (profileId: string) => void;
   setCurrentFrame: (currentFrame: number) => void;
   setIsPlaying: (isPlaying: boolean) => void;
-  updateConfig: (partial: Partial<VideoTemplateConfig>) => void;
+  updateConfig: (partial: Partial<VideoTemplateConfig>, options?: { preservePreset?: boolean }) => void;
   undoConfig: () => void;
   redoConfig: () => void;
   saveProjectToFile: () => Promise<boolean>;
@@ -391,9 +407,9 @@ async function resolveLocalLibraryBundleState(
     }
 
     const manifest = parsed.data;
-    const hasBasmala =
-      Boolean(manifest.preamble?.has_basmala) && surahNumber !== 1 && surahNumber !== 9;
-    const hasIstiadha = Boolean(manifest.preamble?.has_istiadha);
+    const preambleInfo = inspectManifestPreamble(manifest);
+    const hasBasmala = preambleInfo.bismillahLocation === 'preamble';
+    const hasIstiadha = preambleInfo.hasIstiadha;
 
     const hasCustomBismillah =
       currentConfig.bismillahAudioSource === 'custom-audio' &&
@@ -535,6 +551,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   searchFilterQuery: '',
   isProMode: false,
   activeVideoPresetId: 'royal-gold',
+  activeVideoPresetScope: 'colors',
   isSafeZoneOverlayEnabled: false,
   previewQuality: 'full',
   isHelpModalOpen: false,
@@ -614,11 +631,132 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setSearchFilterQuery: (searchFilterQuery) => set({ searchFilterQuery }),
   setProMode: (isProMode) => set({ isProMode }),
   toggleProMode: () => set((state) => ({ isProMode: !state.isProMode })),
-  applyVideoStylePreset: (presetId) => {
+  applyVideoStylePreset: (presetId, opts) => {
     const preset = VIDEO_STYLE_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
-    get().updateConfig(preset.config);
-    set({ activeVideoPresetId: presetId });
+    const scope: VideoPresetScope = opts?.scope ?? 'colors';
+    const patch = extractVideoPresetPatch(preset, scope, get().config);
+    get().updateConfig(patch, { preservePreset: true });
+    set({
+      activeVideoPresetId: presetId,
+      activeVideoPresetScope: scope,
+      statusMessage:
+        scope === 'colors'
+          ? `Applied ${preset.name} colors (other settings kept)`
+          : scope === 'atmosphere'
+          ? `Applied ${preset.name} colors & scene (fonts & layout kept)`
+          : `Applied full ${preset.name} preset`,
+    });
+  },
+  applyIslamicPractice: (practiceId, opts) => {
+    const loadSurah = opts?.loadSurah !== false;
+    const applyLook = opts?.applyLook === true;
+    const syncThumbnail = opts?.syncThumbnail === true;
+
+    if (!practiceId) {
+      get().updateConfig({ islamicPracticeId: undefined }, { preservePreset: true });
+      set({
+        statusMessage: 'Cleared Islamic Practice tag (other settings kept)',
+      });
+      return;
+    }
+
+    const practice = getIslamicPracticeById(practiceId);
+    if (!practice) return;
+
+    const currentConfig = get().config;
+    const surahChanged = loadSurah && practice.surah !== currentConfig.surahNumber;
+    const videoPreset = applyLook
+      ? VIDEO_STYLE_PRESETS.find((p) => p.id === practice.recommendedVideoPresetId)
+      : undefined;
+    // Even when the user explicitly opts into matching colors, never overwrite
+    // fonts, script, translation box, waveform toggle/type, animations, or aspect ratio.
+    const lookColorsPatch = videoPreset
+      ? extractVideoPresetPatch(videoPreset, 'colors', currentConfig)
+      : {};
+
+    const patch: Partial<VideoTemplateConfig> = {
+      ...lookColorsPatch,
+      islamicPracticeId: practice.id,
+      ...(currentConfig.showPracticeBadgeInTitleCard === undefined
+        ? { showPracticeBadgeInTitleCard: true }
+        : {}),
+      ...(loadSurah
+        ? {
+            surahNumber: practice.surah,
+            fromAyah: practice.fromAyah,
+            toAyah: practice.toAyah,
+          }
+        : {}),
+      ...(applyLook
+        ? {
+            backgroundColorGrade: practice.recommendedColorGrade,
+            titleCardThemeColor: practice.recommendedThemeColor,
+          }
+        : {}),
+    };
+
+    get().updateConfig(patch, { preservePreset: !applyLook });
+
+    const stateAfter = get();
+    if (applyLook && videoPreset) {
+      set({
+        activeVideoPresetId: videoPreset.id,
+        activeVideoPresetScope: 'colors',
+      });
+    }
+
+    if (syncThumbnail) {
+      const thumb = stateAfter.thumbnailConfig;
+      const thumbLang =
+        thumb.titleLanguageMode === 'bengali'
+          ? 'bn'
+          : thumb.titleLanguageMode === 'arabic'
+          ? 'ar'
+          : 'en';
+      const badgePreset = THUMBNAIL_BADGE_PRESETS.find(
+        (b) => b.id === practice.recommendedBadgeId
+      );
+      const nextPast = [...stateAfter.pastThumbnailConfigs, thumb].slice(-30);
+      const shouldResetSurahTitles = surahChanged && thumb.autoSyncWithVideo !== false;
+      set({
+        thumbnailConfig: {
+          ...thumb,
+          ...(shouldResetSurahTitles
+            ? {
+                bengaliSurahTitleText: undefined,
+                englishSurahNameText: undefined,
+                englishMeaningText: undefined,
+                arabicCustomTitleText: undefined,
+                surahCalligraphySurahNumber: undefined,
+                surahCalligraphyCustomText: undefined,
+                ayahRangeBadgeText: undefined,
+              }
+            : {}),
+          activeBadge: practice.recommendedBadgeId,
+          badgeCustomText: badgePreset?.label || practice.occasionLabel[thumbLang],
+          showHookTitle: true,
+          hookTitleText: practice.hookTitle[thumbLang],
+          hookTitleSubtitle: practice.hookSubtitle[thumbLang],
+          ...(applyLook ? { accentThemeColor: practice.recommendedThemeColor } : {}),
+        },
+        pastThumbnailConfigs: nextPast,
+        futureThumbnailConfigs: [],
+        canUndoThumbnail: nextPast.length > 0,
+        canRedoThumbnail: false,
+      });
+    }
+
+    const updatedParts: string[] = [];
+    if (loadSurah) updatedParts.push(`S${practice.surah}:${practice.fromAyah}–${practice.toAyah}`);
+    if (applyLook) updatedParts.push('theme colors');
+    if (syncThumbnail) updatedParts.push('thumbnail badge');
+    set({
+      statusMessage:
+        updatedParts.length > 0
+          ? `Practice set: ${practice.name.en} (${updatedParts.join(', ')} — other settings kept)`
+          : `Practice tagged: ${practice.name.en} (other settings kept)`,
+    });
   },
   toggleSafeZoneOverlay: () => set((state) => ({ isSafeZoneOverlayEnabled: !state.isSafeZoneOverlayEnabled })),
   setSafeZoneOverlayEnabled: (isSafeZoneOverlayEnabled) => set({ isSafeZoneOverlayEnabled }),
@@ -1140,6 +1278,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         ? 'calligraphy-english'
         : undefined;
 
+    const activePractice = getIslamicPracticeById(config.islamicPracticeId);
+    const practiceThumbLang =
+      (mappedHeaderLang || thumbnailConfig.titleLanguageMode) === 'bengali'
+        ? 'bn'
+        : (mappedHeaderLang || thumbnailConfig.titleLanguageMode) === 'arabic'
+        ? 'ar'
+        : 'en';
+    const practiceBadgePreset = activePractice
+      ? THUMBNAIL_BADGE_PRESETS.find((b) => b.id === activePractice.recommendedBadgeId)
+      : undefined;
+
     const contentPatch: Partial<ThumbnailConfig> =
       mode === 'all' || mode === 'content'
         ? {
@@ -1159,7 +1308,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             reciterPortraitCustomUrl: config.customReciterImagePath || undefined,
             showChannelLogo: Boolean(config.logoPath || config.channelHandle?.trim()),
             ...(mappedHeaderLang ? { titleLanguageMode: mappedHeaderLang } : {}),
-            ...(config.introSubtitle?.trim() ? { hookTitleSubtitle: config.introSubtitle.trim() } : {}),
+            ...(activePractice && activePractice.surah === config.surahNumber
+              ? {
+                  activeBadge: activePractice.recommendedBadgeId,
+                  badgeCustomText:
+                    practiceBadgePreset?.label || activePractice.occasionLabel[practiceThumbLang],
+                  showHookTitle: true,
+                  hookTitleText: activePractice.hookTitle[practiceThumbLang],
+                  hookTitleSubtitle: activePractice.hookSubtitle[practiceThumbLang],
+                }
+              : config.introSubtitle?.trim()
+              ? { hookTitleSubtitle: config.introSubtitle.trim() }
+              : {}),
           }
         : {};
 
@@ -1444,19 +1604,108 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       console.warn('Failed to persist custom reciter deletion:', err)
     );
   },
-  applyThumbnailPreset: (presetId) => {
+  applyThumbnailPreset: (presetId, opts) => {
     const preset = resolveThumbnailPresetOption(presetId);
+    const scope: ThumbnailPresetScope = opts?.scope ?? 'design';
     set((state) => {
-      const nextPast = [...state.pastThumbnailConfigs, state.thumbnailConfig].slice(-30);
-      const nextAspect = preset.recommendedAspectRatio ?? state.thumbnailConfig.aspectRatio;
-      const nextDimensions =
-        nextAspect === '9:16'
-          ? { aspectRatio: '9:16' as const, width: 1080, height: 1920 }
-          : nextAspect === '1:1'
-          ? { aspectRatio: '1:1' as const, width: 1080, height: 1080 }
-          : { aspectRatio: '16:9' as const, width: 1280, height: 720 };
+      const current = state.thumbnailConfig;
+      const nextPast = [...state.pastThumbnailConfigs, current].slice(-30);
 
-      const preservedCustomLayers = (state.thumbnailConfig.customLayers || []).filter(
+      // Preserve user hidden/locked states when resetting dragged positions for a new preset layout
+      const preserveVisibilityOnlyTransforms = (
+        existing?: Record<string, { offsetX: number; offsetY: number; scale: number; hidden?: boolean; locked?: boolean }>
+      ) => {
+        if (!existing) return {};
+        const next: Record<string, { offsetX: number; offsetY: number; scale: number; hidden?: boolean; locked?: boolean }> = {};
+        for (const [id, tr] of Object.entries(existing)) {
+          if (tr?.hidden || tr?.locked) {
+            next[id] = {
+              offsetX: 0,
+              offsetY: 0,
+              scale: 1,
+              ...(tr.hidden ? { hidden: true } : {}),
+              ...(tr.locked ? { locked: true } : {}),
+            };
+          }
+        }
+        return next;
+      };
+
+      const stylePatch: Partial<ThumbnailConfig> = {
+        preset: preset.id,
+        accentThemeColor: preset.accentColor,
+        surahCalligraphyColor: preset.accentColor,
+        hookTitleColor: preset.secondaryColor,
+        hookTitleBgStyle: preset.hookTitleBgStyle ?? 'glass-card',
+        bgSceneStyle: preset.bgSceneStyle ?? 'mosque-bokeh',
+        bgGradientFrom: preset.bgGradientFrom ?? '#060a14',
+        bgGradientTo: preset.bgGradientTo ?? '#141a2b',
+        bgGradientAngle: preset.bgGradientAngle ?? 135,
+        bgOverlayOpacity: preset.bgOverlayOpacity,
+        bgOverlayColor: preset.bgOverlayColor,
+        bgBlur: preset.bgBlur ?? 0,
+        bgColorGrade: preset.bgColorGrade ?? 'natural',
+        bgFilmGrain: preset.bgFilmGrain ?? 0,
+        geometricLatticeOpacity: preset.geometricLatticeOpacity ?? 0,
+        mushafBorderStyle: preset.mushafBorderStyle ?? 'none',
+        showIslamicArchFrame: preset.showArchFrame,
+        showArabesqueCorners: preset.showArabesqueCorners,
+        showSunRays: preset.showSunRays,
+        showGoldenSparks: preset.showGoldenSparks,
+        goldGradientText: preset.goldGradientText,
+        titleMetallicGold: preset.goldGradientText,
+        titleMaterialFinish:
+          preset.titleMaterialFinish ?? (preset.goldGradientText ? 'liquid-gold' : 'pure-white'),
+        titleTextStyle: preset.titleTextStyle
+          ? cloneTextStyleConfig(preset.titleTextStyle)
+          : resolveLegacyFinishToTextStyle(
+              preset.titleMaterialFinish ?? (preset.goldGradientText ? 'liquid-gold' : 'pure-white')
+            ),
+        reciterPortraitGlow: preset.reciterPortraitGlow ?? false,
+        reciterPortraitWarmth: preset.reciterPortraitWarmth ?? 0,
+        reciterPortraitRimColor: preset.reciterPortraitRimColor,
+        directionalShadowRamp:
+          preset.directionalShadowRamp !== undefined ? preset.directionalShadowRamp : true,
+        directionalShadowOpacity: preset.directionalShadowOpacity ?? 0.88,
+        directionalShadowWidth: preset.directionalShadowWidth ?? 0.62,
+        glassStyle: preset.glassStyle ?? 'deep-glass',
+        glassBlur: preset.glassBlur ?? 22,
+        glassOpacity: preset.glassOpacity ?? 0.42,
+        glassTintColor: preset.glassTintColor ?? preset.accentColor,
+        glassBorderOpacity: preset.glassBorderOpacity ?? 0.55,
+        glassCornerRadius: preset.glassCornerRadius ?? 20,
+        glassGrainIntensity: preset.glassGrainIntensity ?? 0.35,
+        glassHeroFrame: preset.glassHeroFrame ?? false,
+        showCornerCalligraphyWatermark: preset.showCornerCalligraphyWatermark ?? false,
+        cornerWatermarkOpacity: preset.cornerWatermarkOpacity ?? 0.14,
+      };
+
+      // Only replace background photo source when user hasn't uploaded a custom photo
+      // or captured a frame from the video.
+      const hasUserBackground =
+        current.bgType === 'custom' || current.bgType === 'captured-frame';
+
+      if (scope === 'style') {
+        return {
+          pastThumbnailConfigs: nextPast,
+          futureThumbnailConfigs: [],
+          canUndoThumbnail: nextPast.length > 0,
+          canRedoThumbnail: false,
+          thumbnailConfig: {
+            ...current,
+            ...stylePatch,
+            ...(hasUserBackground
+              ? {}
+              : {
+                  bgType: preset.bgType ?? current.bgType,
+                  bgPresetUrl: preset.bgPresetUrl,
+                }),
+          },
+          statusMessage: `Applied ${preset.name} colors & finish (layout, alignment, text & photo kept)`,
+        };
+      }
+
+      const preservedCustomLayers = (current.customLayers || []).filter(
         (l) => !l.id.startsWith('preset_ornament_')
       );
       const nextCustomLayers: ThumbnailCustomLayer[] = preset.calligraphyOrnament
@@ -1478,56 +1727,78 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           ]
         : preservedCustomLayers;
 
+      if (scope === 'design') {
+        return {
+          pastThumbnailConfigs: nextPast,
+          futureThumbnailConfigs: [],
+          canUndoThumbnail: nextPast.length > 0,
+          canRedoThumbnail: false,
+          thumbnailConfig: {
+            ...current,
+            ...stylePatch,
+            ...(hasUserBackground
+              ? {}
+              : {
+                  bgType: preset.bgType ?? 'gradient',
+                  bgPresetUrl: preset.bgPresetUrl,
+                }),
+            layoutMode: preset.layoutMode,
+            titleTextAlign: preset.titleTextAlign ?? 'auto',
+            titleVerticalAlign: preset.titleVerticalAlign ?? 'center',
+            layerTransforms: preserveVisibilityOnlyTransforms(current.layerTransforms),
+            customLayers: nextCustomLayers,
+            showSurahCalligraphy: preset.showSurahCalligraphy ?? current.showSurahCalligraphy,
+            calligraphyMedallion: preset.calligraphyMedallion ?? false,
+            showReciterPortrait:
+              preset.showReciterPortrait ?? (preset.layoutMode === 'reciter-focus'),
+            reciterPortraitPosition: preset.reciterPortraitPosition ?? current.reciterPortraitPosition,
+            reciterPortraitFrameStyle:
+              preset.reciterPortraitFrameStyle ?? current.reciterPortraitFrameStyle,
+            reciterPortraitFeatherWidth:
+              preset.reciterPortraitFeatherWidth ?? current.reciterPortraitFeatherWidth,
+            reciterPortraitScale: preset.reciterPortraitScale ?? current.reciterPortraitScale,
+            titleFontFamily: preset.titleFontFamily ?? current.titleFontFamily,
+            arabicFontFamily: preset.arabicFontFamily ?? current.arabicFontFamily,
+            titleFontSizeMultiplier: preset.titleFontSizeMultiplier ?? current.titleFontSizeMultiplier,
+            ayahQuoteStyle: preset.ayahQuoteStyle ?? current.ayahQuoteStyle,
+            channelLogoPosition: preset.channelLogoPosition ?? current.channelLogoPosition,
+          },
+          statusMessage: `Applied ${preset.name} layout & style (your text, ratio & custom photo kept)`,
+        };
+      }
+
+      const nextAspect = preset.recommendedAspectRatio ?? current.aspectRatio;
+      const nextDimensions =
+        nextAspect === '9:16'
+          ? { aspectRatio: '9:16' as const, width: 1080, height: 1920 }
+          : nextAspect === '1:1'
+          ? { aspectRatio: '1:1' as const, width: 1080, height: 1080 }
+          : { aspectRatio: '16:9' as const, width: 1280, height: 720 };
+
       return {
         pastThumbnailConfigs: nextPast,
         futureThumbnailConfigs: [],
         canUndoThumbnail: nextPast.length > 0,
         canRedoThumbnail: false,
         thumbnailConfig: {
-          ...state.thumbnailConfig,
+          ...current,
           ...nextDimensions,
-          preset: preset.id,
+          ...stylePatch,
           layoutMode: preset.layoutMode,
+          titleTextAlign: preset.titleTextAlign ?? 'auto',
+          titleVerticalAlign: preset.titleVerticalAlign ?? 'center',
           layerTransforms: {},
           customLayers: nextCustomLayers,
-          accentThemeColor: preset.accentColor,
-          surahCalligraphyColor: preset.accentColor,
           showSurahCalligraphy: preset.showSurahCalligraphy ?? true,
           calligraphyMedallion: preset.calligraphyMedallion ?? true,
           hookTitleText: preset.hookTitle,
           hookTitleSubtitle: preset.hookSubtitle,
-          hookTitleColor: preset.secondaryColor,
-          hookTitleBgStyle: preset.hookTitleBgStyle ?? 'glass-card',
           bgType: preset.bgType ?? 'gradient',
-          bgSceneStyle: preset.bgSceneStyle ?? 'mosque-bokeh',
           bgPresetUrl: preset.bgPresetUrl,
-          bgGradientFrom: preset.bgGradientFrom ?? '#060a14',
-          bgGradientTo: preset.bgGradientTo ?? '#141a2b',
-          bgGradientAngle: preset.bgGradientAngle ?? 135,
-          bgOverlayOpacity: preset.bgOverlayOpacity,
-          bgOverlayColor: preset.bgOverlayColor,
-          bgBlur: preset.bgBlur ?? 0,
-          bgColorGrade: preset.bgColorGrade ?? 'natural',
           bgExposure: 1.0,
           bgContrast: 1.0,
           bgSaturation: 1.0,
-          bgFilmGrain: preset.bgFilmGrain ?? 0,
-          geometricLatticeOpacity: preset.geometricLatticeOpacity ?? 0,
-          mushafBorderStyle: preset.mushafBorderStyle ?? 'none',
-          showIslamicArchFrame: preset.showArchFrame,
-          showArabesqueCorners: preset.showArabesqueCorners,
-          showSunRays: preset.showSunRays,
-          showGoldenSparks: preset.showGoldenSparks,
           badgeCustomText: preset.badgeText,
-          goldGradientText: preset.goldGradientText,
-          titleMetallicGold: preset.goldGradientText,
-          titleMaterialFinish:
-            preset.titleMaterialFinish ?? (preset.goldGradientText ? 'liquid-gold' : 'pure-white'),
-          titleTextStyle: preset.titleTextStyle
-            ? cloneTextStyleConfig(preset.titleTextStyle)
-            : resolveLegacyFinishToTextStyle(
-                preset.titleMaterialFinish ?? (preset.goldGradientText ? 'liquid-gold' : 'pure-white')
-              ),
           titleFontFamily: preset.titleFontFamily ?? 'Hind Siliguri',
           arabicFontFamily: preset.arabicFontFamily ?? 'Amiri',
           titleFontSizeMultiplier: preset.titleFontSizeMultiplier ?? 1.0,
@@ -1538,9 +1809,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           reciterPortraitScale: preset.reciterPortraitScale ?? 1.15,
           reciterPortraitOffsetX: 0,
           reciterPortraitOffsetY: 0,
-          reciterPortraitGlow: preset.reciterPortraitGlow ?? false,
-          reciterPortraitWarmth: preset.reciterPortraitWarmth ?? 0,
-          reciterPortraitRimColor: preset.reciterPortraitRimColor,
           reciterPortraitExposure: 1.0,
           reciterPortraitContrast: 1.0,
           reciterPortraitSaturation: 1.0,
@@ -1552,10 +1820,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               ? preset.showHookTitle
               : preset.layoutMode !== 'reciter-focus',
           activeBadge: preset.activeBadge ?? 'none',
-          directionalShadowRamp:
-            preset.directionalShadowRamp !== undefined ? preset.directionalShadowRamp : true,
-          directionalShadowOpacity: preset.directionalShadowOpacity ?? 0.88,
-          directionalShadowWidth: preset.directionalShadowWidth ?? 0.62,
           showReciterPortrait:
             preset.showReciterPortrait ?? (preset.layoutMode === 'reciter-focus'),
           showAyahQuote: preset.showAyahQuote ?? false,
@@ -1563,56 +1827,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           ayahQuoteShowTranslation: preset.ayahQuoteShowTranslation ?? true,
           showChannelLogo: preset.showChannelLogo ?? false,
           channelLogoPosition: preset.channelLogoPosition ?? 'top-left',
-          glassStyle: preset.glassStyle ?? 'deep-glass',
-          glassBlur: preset.glassBlur ?? 22,
-          glassOpacity: preset.glassOpacity ?? 0.42,
-          glassTintColor: preset.glassTintColor ?? preset.accentColor,
-          glassBorderOpacity: preset.glassBorderOpacity ?? 0.55,
-          glassCornerRadius: preset.glassCornerRadius ?? 20,
-          glassGrainIntensity: preset.glassGrainIntensity ?? 0.35,
-          glassHeroFrame: preset.glassHeroFrame ?? false,
-          showCornerCalligraphyWatermark: preset.showCornerCalligraphyWatermark ?? false,
-          cornerWatermarkOpacity: preset.cornerWatermarkOpacity ?? 0.14,
           showAyahRangeBadge: preset.layoutMode !== 'reciter-focus',
           showTranslationBadge: preset.layoutMode !== 'reciter-focus',
         },
+        statusMessage: `Applied full ${preset.name} thumbnail preset`,
       };
     });
   },
   setCurrentFrame: (currentFrame) => set({ currentFrame }),
   setIsPlaying: (isPlaying) => set({ isPlaying }),
 
-  updateConfig: (partial) => {
-    const stylePresetKeys: Array<keyof VideoTemplateConfig> = [
-      'selectedQuranFont',
-      'arabicTextColor',
-      'arabicActiveColor',
-      'arabicActiveGlow',
-      'arabicHighlightStyle',
-      'arabicActiveScale',
-      'arabicShadowStrength',
-      'arabicSurfaceEffect',
-      'arabicPlateStyle',
-      'ayahEndMarkerStyle',
-      'textScaleMultiplier',
-      'showTranslationContainer',
-      'subtitleTextEffect',
-      'animationIn',
-      'animationOut',
-      'showWaveform',
-      'waveformType',
-      'waveformColor',
-      'waveformColorSecondary',
-      'overlayOpacity',
-      'vignetteIntensity',
-      'kenBurnsMotion',
-      'kenBurnsIntensity',
-      'ambientEffect',
-      'bgBreathPulse',
-      'readingProgressBar',
-      'aspectRatio',
-    ];
-    const touchesStylePreset = stylePresetKeys.some((k) => partial[k] !== undefined);
+  updateConfig: (partial, options) => {
+    const activeScope = get().activeVideoPresetScope;
+    const scopeKeys = getVideoPresetScopeKeys(activeScope);
+    const touchesStylePreset =
+      !options?.preservePreset && scopeKeys.some((k) => partial[k] !== undefined);
 
     const now = Date.now();
     const prevConfig = get().config;
@@ -1839,6 +2068,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     variantHistoryStacks.C = { past: [], future: [] };
     const seoDraft = opened.data.seoDraft;
 
+    let validatedCustomTimestamp: UnifiedTimestampManifest | null = null;
+    if (opened.data.customTimestamp) {
+      const reParsed = validateAndParseTimestampJson(opened.data.customTimestamp);
+      validatedCustomTimestamp = reParsed.success && reParsed.data ? reParsed.data : opened.data.customTimestamp;
+    }
+    if (validatedCustomTimestamp) {
+      mergedConfig.hasCustomTimestamp = true;
+      if (!isSalatJammatManifest(validatedCustomTimestamp)) {
+        const pInfo = inspectManifestPreamble(validatedCustomTimestamp);
+        if (pInfo.bismillahLocation === 'ayah-1' && mergedConfig.fromAyah === 1) {
+          mergedConfig.includeBismillah = false;
+        }
+      }
+    }
+
     set((state) => ({
       config: mergedConfig,
       thumbnailConfig: mergedThumb,
@@ -1858,7 +2102,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       seoOptions: seoDraft?.seoOptions
         ? { ...DEFAULT_DESCRIPTION_OPTIONS, ...seoDraft.seoOptions }
         : state.seoOptions,
-      customTimestamp: opened.data.customTimestamp ?? null,
+      customTimestamp: validatedCustomTimestamp,
       pastConfigs: [...state.pastConfigs, state.config].slice(-30),
       futureConfigs: [],
       canUndo: true,
@@ -1902,6 +2146,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           ...state.config,
           recitationMode: 'salat-jammat',
           recitationSourceMode: 'custom-file',
+          recitationAudioMode: state.config.customAudioPath ? 'full-surah-file' : state.config.recitationAudioMode,
           salatSegments: manifest.segments,
           surahNumber: firstSeg ? firstSeg.surah_number : state.config.surahNumber,
           fromAyah: firstSeg ? firstSeg.start_ayah : state.config.fromAyah,
@@ -1922,17 +2167,20 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         message: `Successfully loaded Salat Jama'ah (${manifest.segments.length} segments, ${totalAyahs} ayahs) from ${fileName}`,
       };
     } else {
-      const hasBasmala = Boolean(manifest.preamble?.has_basmala);
-      const hasIstiadha = Boolean(manifest.preamble?.has_istiadha);
+      const preambleInfo = inspectManifestPreamble(manifest);
+      const hasSeparateBasmala = preambleInfo.bismillahLocation === 'preamble';
+      const isFatihahAyah1Bismillah =
+        preambleInfo.bismillahLocation === 'ayah-1' && manifest.start_ayah === 1;
+      const hasIstiadha = preambleInfo.hasIstiadha;
       set((state) => {
         const hasCustomBismillah =
           state.config.bismillahAudioSource === 'custom-audio' &&
           Boolean(state.config.bismillahCustomAudioPath);
-        const nextBismillahSource = hasBasmala
+        const nextBismillahSource = hasSeparateBasmala
           ? 'embedded'
           : state.config.bismillahAudioSource === 'embedded'
-          ? 'specific-qari'
-          : state.config.bismillahAudioSource || 'specific-qari';
+          ? 'main-qari'
+          : state.config.bismillahAudioSource || 'main-qari';
 
         const hasCustomTaawwudh =
           state.config.taawwudhAudioSource === 'custom-audio' &&
@@ -1951,18 +2199,29 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             ...state.config,
             recitationMode: 'single-surah',
             recitationSourceMode: 'custom-file',
+            recitationAudioMode: state.config.customAudioPath
+              ? 'full-surah-file'
+              : state.config.recitationAudioMode,
             salatSegments: undefined,
             surahNumber: manifest.surah_number,
             fromAyah: manifest.start_ayah,
             toAyah: manifest.end_ayah,
             customTimestampPath: filePath || fileName,
             hasCustomTimestamp: true,
-            includeBismillah: hasBasmala ? true : hasCustomBismillah ? state.config.includeBismillah : false,
+            includeBismillah: hasSeparateBasmala
+              ? true
+              : isFatihahAyah1Bismillah
+              ? false
+              : hasCustomBismillah
+              ? state.config.includeBismillah
+              : false,
             bismillahAudioSource: nextBismillahSource,
             includeTaawwudh: hasIstiadha ? true : hasCustomTaawwudh ? state.config.includeTaawwudh : false,
             taawwudhAudioSource: nextTaawwudhSource,
           },
-          statusMessage: `Loaded Whisper alignment for Surah ${manifest.surah_name_en} (${manifest.start_ayah}–${manifest.end_ayah})`,
+          statusMessage: `Loaded Whisper alignment for Surah ${manifest.surah_name_en} (${manifest.start_ayah}–${manifest.end_ayah})${
+            isFatihahAyah1Bismillah ? ' • Bismillah in Ayah 1' : ''
+          }`,
         };
       });
 
@@ -2036,17 +2295,53 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     const fileName = filePath.split(/[/\\]/).pop() || 'recitation.mp3';
 
-    set((state) => ({
-      config: {
-        ...state.config,
-        customAudioPath: filePath,
-        recitationSourceMode: 'custom-file',
-        recitationAudioMode: 'full-surah-file',
-        customAudioDurationSeconds: probedDuration > 0 ? probedDuration : undefined,
-        customAudioFileName: fileName,
-      },
-      statusMessage: `Selected full recitation audio: ${fileName}`,
-    }));
+    set((state) => {
+      // Clear any auto-loaded Studio Library timestamp manifest when switching to a custom audio file
+      // so the new file is never silently synced to the previous library reciter's JSON timestamps.
+      const isLeavingAutoLibrary = state.config.recitationSourceMode !== 'custom-file';
+      const shouldClearLibraryTimestamp = isLeavingAutoLibrary && Boolean(state.customTimestamp);
+
+      return {
+        ...(shouldClearLibraryTimestamp
+          ? {
+              customTimestamp: null,
+              customTimestampPath: null,
+              customTimestampError: null,
+            }
+          : {}),
+        config: {
+          ...state.config,
+          customAudioPath: filePath,
+          recitationSourceMode: 'custom-file',
+          recitationAudioMode: 'full-surah-file',
+          customAudioDurationSeconds: probedDuration > 0 ? probedDuration : undefined,
+          customAudioFileName: fileName,
+          ...(shouldClearLibraryTimestamp
+            ? {
+                recitationMode: 'single-surah',
+                salatSegments: undefined,
+                customTimestampPath: undefined,
+                hasCustomTimestamp: false,
+                bismillahAudioSource:
+                  state.config.bismillahAudioSource === 'embedded'
+                    ? 'main-qari'
+                    : state.config.bismillahAudioSource,
+                taawwudhAudioSource:
+                  state.config.taawwudhAudioSource === 'embedded'
+                    ? 'qari'
+                    : state.config.taawwudhAudioSource,
+                includeTaawwudh:
+                  state.config.taawwudhAudioSource === 'embedded'
+                    ? false
+                    : state.config.includeTaawwudh,
+              }
+            : {}),
+        },
+        statusMessage: shouldClearLibraryTimestamp
+          ? `Selected custom audio: ${fileName} (cleared Studio Library sync — import matching JSON)`
+          : `Selected full recitation audio: ${fileName}`,
+      };
+    });
 
     await get().refreshAyahSequence();
   },
@@ -3358,18 +3653,33 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
       // 1. Optional Ta'awwudh (A'uzu Billah / Isti'adhah) Opening Preface (ayah = -1)
       const shouldAddTaawwudh = Boolean(config.includeTaawwudh);
+      const manifestPreambleInfo =
+        isCustomTimingActive && singleManifest ? inspectManifestPreamble(singleManifest) : null;
       const hasEmbeddedIstiadha = Boolean(
-        isCustomTimingActive &&
-          singleManifest?.preamble?.has_istiadha &&
-          singleManifest.preamble.istiadha
+        manifestPreambleInfo?.hasIstiadha && manifestPreambleInfo.istiadha
       );
       const hasEmbeddedBasmala = Boolean(
-        isCustomTimingActive &&
-          singleManifest?.preamble?.has_basmala &&
-          singleManifest.preamble.basmala
+        manifestPreambleInfo?.bismillahLocation === 'preamble' && manifestPreambleInfo.bismillah
       );
       const isAtRecordingStart =
         !isCustomTimingActive || config.fromAyah === (singleManifest?.start_ayah || 1);
+      // Surah 1 starting display at Ayah 2 while JSON includes Ayah 1 (Bismillah):
+      // allow reusing Ayah 1 timestamps as the embedded Bismillah preamble instead of CDN audio.
+      const fatihahAyah1BismillahItem =
+        isCustomTimingActive &&
+        config.surahNumber === 1 &&
+        config.fromAyah === 2 &&
+        manifestPreambleInfo?.bismillahLocation === 'ayah-1' &&
+        manifestPreambleInfo.bismillahAyah1
+          ? ayahTimingToPreambleItem(manifestPreambleInfo.bismillahAyah1)
+          : null;
+      const hasFatihahAyah1Bismillah = Boolean(fatihahAyah1BismillahItem);
+      const canUseEmbeddedBismillah = isAtRecordingStart || hasFatihahAyah1Bismillah;
+      const canUseEmbeddedIstiadha =
+        isAtRecordingStart ||
+        (hasFatihahAyah1Bismillah &&
+          config.includeBismillah !== false &&
+          (config.bismillahAudioSource === 'embedded' || !config.bismillahAudioSource));
 
       if (shouldAddTaawwudh) {
         try {
@@ -3398,14 +3708,27 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           let tPlaybackRate = 1.0;
           let tStartMs: number | undefined;
           let tEndMs: number | undefined;
+          let tShouldSkip = false;
 
           let tDurationInFrames = 0;
-          if (isAtRecordingStart && config.taawwudhAudioSource === 'embedded' && hasEmbeddedIstiadha && singleManifest?.preamble?.istiadha) {
-            const istiadha = singleManifest.preamble.istiadha;
-            const firstAyahTiming = singleManifest.ayahs.find((item) => item.ayah_number === config.fromAyah);
+          if (
+            canUseEmbeddedIstiadha &&
+            config.taawwudhAudioSource === 'embedded' &&
+            hasEmbeddedIstiadha &&
+            manifestPreambleInfo?.istiadha
+          ) {
+            const istiadha = manifestPreambleInfo.istiadha;
+            const firstAyahTiming = singleManifest?.ayahs.find(
+              (item) => item.ayah_number === config.fromAyah
+            );
             const nextAnchorMs =
-              hasEmbeddedBasmala && config.includeBismillah !== false && singleManifest.preamble?.basmala
-                ? singleManifest.preamble.basmala.start_ms
+              hasEmbeddedBasmala && config.includeBismillah !== false && manifestPreambleInfo.bismillah
+                ? manifestPreambleInfo.bismillah.start_ms
+                : hasFatihahAyah1Bismillah &&
+                  config.includeBismillah !== false &&
+                  (config.bismillahAudioSource === 'embedded' || !config.bismillahAudioSource) &&
+                  fatihahAyah1BismillahItem
+                ? fatihahAyah1BismillahItem.start_ms
                 : firstAyahTiming?.start_ms;
             const absEndMs =
               nextAnchorMs && nextAnchorMs > 0
@@ -3435,7 +3758,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             tStartMs = 0;
             tEndMs = absEndMs;
             hasEmbeddedIstiadhaPreceding = true;
-          } else if (isAtRecordingStart && config.taawwudhAudioSource === 'embedded' && isFullAudioMode) {
+          } else if (isAtRecordingStart && !isCustomTimingActive && config.taawwudhAudioSource === 'embedded' && isFullAudioMode) {
             const rawDurationSec = Math.max(1.0, config.taawwudhEmbeddedDurationSeconds || 4.5);
             mainOriginMs = 0;
             tEndMs = Math.round(rawDurationSec * 1000);
@@ -3455,6 +3778,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             tPlaybackRate = speed;
             tStartMs = 0;
             hasEmbeddedIstiadhaPreceding = true;
+          } else if (config.taawwudhAudioSource === 'embedded' && isCustomTimingActive) {
+            // Never silently fall back to downloading external CDN audio when user requested embedded Ta'awwudh
+            tShouldSkip = true;
           } else if (config.taawwudhAudioSource === 'custom-audio' && config.taawwudhCustomAudioPath) {
             let probed = config.taawwudhCustomAudioDurationSeconds || 0;
             if ((!probed || probed <= 0) && api.probeMediaDuration) {
@@ -3481,31 +3807,33 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             tPlaybackRate = tSpeed;
           }
 
-          totalFrames += tDurationInFrames;
-          if (tIsSeparate) {
-            separatePreambleFrames += tDurationInFrames;
-          }
+          if (!tShouldSkip && tDurationInFrames > 0) {
+            totalFrames += tDurationInFrames;
+            if (tIsSeparate) {
+              separatePreambleFrames += tDurationInFrames;
+            }
 
-          const localizedTaawwudh = getLocalizedHeader(config, config.surahNumber, -1);
-          sequence.push({
-            surah: config.surahNumber,
-            ayah: -1,
-            surahNameArabic: surahMeta.nameArabic,
-            surahNameTransliterated: surahMeta.nameTransliterated,
-            surahNameLocalized: localizedTaawwudh.surahName,
-            ayahLabelLocalized: localizedTaawwudh.ayahLabel,
-            words: taawwudhWords,
-            primaryTranslation: tPrimaryTranslation,
-            secondaryTranslation: tSecondaryTranslation,
-            audioUrl: tAudioUrl,
-            durationInFrames: tDurationInFrames,
-            segments: tScaledSegments,
-            audioStartMs: tStartMs,
-            audioEndMs: tEndMs,
-            preambleType: 'taawwudh',
-            isSeparatePreambleAudio: tIsSeparate,
-            preamblePlaybackRate: tPlaybackRate,
-          });
+            const localizedTaawwudh = getLocalizedHeader(config, config.surahNumber, -1);
+            sequence.push({
+              surah: config.surahNumber,
+              ayah: -1,
+              surahNameArabic: surahMeta.nameArabic,
+              surahNameTransliterated: surahMeta.nameTransliterated,
+              surahNameLocalized: localizedTaawwudh.surahName,
+              ayahLabelLocalized: localizedTaawwudh.ayahLabel,
+              words: taawwudhWords,
+              primaryTranslation: tPrimaryTranslation,
+              secondaryTranslation: tSecondaryTranslation,
+              audioUrl: tAudioUrl,
+              durationInFrames: tDurationInFrames,
+              segments: tScaledSegments,
+              audioStartMs: tStartMs,
+              audioEndMs: tEndMs,
+              preambleType: 'taawwudh',
+              isSeparatePreambleAudio: tIsSeparate,
+              preamblePlaybackRate: tPlaybackRate,
+            });
+          }
         } catch (tErr) {
           console.warn("Failed to prepend Ta'awwudh:", tErr);
         }
@@ -3563,16 +3891,22 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           let bPlaybackRate = 1.0;
 
           let bDurationInFrames = 0;
+          let bShouldSkip = false;
+          const embeddedBasmalaItem = hasEmbeddedBasmala
+            ? manifestPreambleInfo?.bismillah || null
+            : fatihahAyah1BismillahItem;
+          const hasAnyEmbeddedBasmala = Boolean(embeddedBasmalaItem);
           const wantsEmbeddedBasmala =
-            isAtRecordingStart &&
-            ((hasEmbeddedBasmala &&
+            canUseEmbeddedBismillah &&
+            ((hasAnyEmbeddedBasmala &&
               (config.bismillahAudioSource === 'embedded' || !config.bismillahAudioSource)) ||
-              (isFullAudioMode && config.bismillahAudioSource === 'embedded'));
+              (isAtRecordingStart && isFullAudioMode && config.bismillahAudioSource === 'embedded'));
 
-          if (wantsEmbeddedBasmala && hasEmbeddedBasmala && singleManifest?.preamble?.basmala) {
-            const basmala = singleManifest.preamble.basmala;
-            const firstAyahTiming = singleManifest.ayahs.find((item) => item.ayah_number === config.fromAyah);
-            const startBismillahAtPreambleMs = hasEmbeddedIstiadhaPreceding || hasEmbeddedIstiadha;
+          if (wantsEmbeddedBasmala && hasAnyEmbeddedBasmala && embeddedBasmalaItem) {
+            const basmala = embeddedBasmalaItem;
+            const firstAyahTiming = singleManifest?.ayahs.find((item) => item.ayah_number === config.fromAyah);
+            const startBismillahAtPreambleMs =
+              hasEmbeddedIstiadhaPreceding || hasEmbeddedIstiadha || hasFatihahAyah1Bismillah;
             const baseOffsetMs = startBismillahAtPreambleMs ? basmala.start_ms : 0;
             const endAnchorMs =
               firstAyahTiming && firstAyahTiming.start_ms > baseOffsetMs
@@ -3603,7 +3937,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             bIsSeparate = false;
             bPlaybackRate = speed;
             hasEmbeddedBasmalaPreceding = true;
-          } else if (wantsEmbeddedBasmala && isFullAudioMode) {
+          } else if (isAtRecordingStart && !isCustomTimingActive && wantsEmbeddedBasmala && isFullAudioMode) {
             const rawDurationSec = Math.max(1.0, config.bismillahEmbeddedDurationSeconds || 5.0);
             if (mainOriginMs === null) {
               mainOriginMs = 0;
@@ -3626,6 +3960,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             bIsSeparate = false;
             bPlaybackRate = speed;
             hasEmbeddedBasmalaPreceding = true;
+          } else if (config.bismillahAudioSource === 'embedded' && isCustomTimingActive) {
+            // Never silently fall back to downloading external CDN Bismillah when user requested embedded Bismillah
+            bShouldSkip = true;
           } else if (config.bismillahAudioSource === 'custom-audio' && config.bismillahCustomAudioPath) {
             let probed = config.bismillahCustomAudioDurationSeconds || 0;
             if ((!probed || probed <= 0) && api.probeMediaDuration) {
@@ -3664,31 +4001,33 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             bPlaybackRate = bSpeed;
           }
 
-          totalFrames += bDurationInFrames;
-          if (bIsSeparate) {
-            separatePreambleFrames += bDurationInFrames;
-          }
+          if (!bShouldSkip && bDurationInFrames > 0) {
+            totalFrames += bDurationInFrames;
+            if (bIsSeparate) {
+              separatePreambleFrames += bDurationInFrames;
+            }
 
-          const localizedBismillah = getLocalizedHeader(config, config.surahNumber, 0);
-          sequence.push({
-            surah: config.surahNumber,
-            ayah: 0,
-            surahNameArabic: surahMeta.nameArabic,
-            surahNameTransliterated: surahMeta.nameTransliterated,
-            surahNameLocalized: localizedBismillah.surahName,
-            ayahLabelLocalized: localizedBismillah.ayahLabel,
-            words: bismillahWords,
-            primaryTranslation: bismillahPrimaryTranslation,
-            secondaryTranslation: bismillahSecondaryTranslation,
-            audioUrl: bAudioUrl,
-            durationInFrames: bDurationInFrames,
-            segments: scaledBismillahSegments,
-            audioStartMs: bStartMs,
-            audioEndMs: bEndMs,
-            preambleType: 'bismillah',
-            isSeparatePreambleAudio: bIsSeparate,
-            preamblePlaybackRate: bPlaybackRate,
-          });
+            const localizedBismillah = getLocalizedHeader(config, config.surahNumber, 0);
+            sequence.push({
+              surah: config.surahNumber,
+              ayah: 0,
+              surahNameArabic: surahMeta.nameArabic,
+              surahNameTransliterated: surahMeta.nameTransliterated,
+              surahNameLocalized: localizedBismillah.surahName,
+              ayahLabelLocalized: localizedBismillah.ayahLabel,
+              words: bismillahWords,
+              primaryTranslation: bismillahPrimaryTranslation,
+              secondaryTranslation: bismillahSecondaryTranslation,
+              audioUrl: bAudioUrl,
+              durationInFrames: bDurationInFrames,
+              segments: scaledBismillahSegments,
+              audioStartMs: bStartMs,
+              audioEndMs: bEndMs,
+              preambleType: 'bismillah',
+              isSeparatePreambleAudio: bIsSeparate,
+              preamblePlaybackRate: bPlaybackRate,
+            });
+          }
         } catch (bErr) {
           console.warn('Failed to prepend Bismillah:', bErr);
         }
@@ -4108,24 +4447,39 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           initialConfig.salatSegments = undefined;
           initialConfig.hasCustomTimestamp = true;
           initialConfig.customTimestampPath = restoredTimestampPath || initialConfig.customTimestampPath;
-          if (restoredManifest.preamble) {
-            if (restoredManifest.preamble.has_basmala) {
-              initialConfig.includeBismillah = true;
-              if (!initialConfig.bismillahAudioSource) {
-                initialConfig.bismillahAudioSource = 'embedded';
-              }
-            } else if (initialConfig.bismillahAudioSource === 'embedded') {
-              initialConfig.bismillahAudioSource = 'specific-qari';
-            }
+          const preambleInfo = inspectManifestPreamble(restoredManifest);
+          const hasCustomBismillah =
+            initialConfig.bismillahAudioSource === 'custom-audio' &&
+            Boolean(initialConfig.bismillahCustomAudioPath);
+          const hasCustomTaawwudh =
+            initialConfig.taawwudhAudioSource === 'custom-audio' &&
+            Boolean(initialConfig.taawwudhCustomAudioPath);
 
-            if (restoredManifest.preamble.has_istiadha) {
-              initialConfig.includeTaawwudh = true;
-              if (!initialConfig.taawwudhAudioSource) {
-                initialConfig.taawwudhAudioSource = 'embedded';
-              }
-            } else if (initialConfig.taawwudhAudioSource === 'embedded') {
-              initialConfig.taawwudhAudioSource = 'qari';
+          if (preambleInfo.bismillahLocation === 'preamble') {
+            initialConfig.includeBismillah = true;
+            if (!hasCustomBismillah && initialConfig.bismillahAudioSource !== 'specific-qari') {
+              initialConfig.bismillahAudioSource = 'embedded';
             }
+          } else if (
+            preambleInfo.bismillahLocation === 'ayah-1' &&
+            restoredManifest.start_ayah === 1
+          ) {
+            initialConfig.includeBismillah = false;
+            if (initialConfig.bismillahAudioSource === 'embedded') {
+              initialConfig.bismillahAudioSource = 'main-qari';
+            }
+          } else if (initialConfig.bismillahAudioSource === 'embedded') {
+            initialConfig.bismillahAudioSource = 'main-qari';
+          }
+
+          if (preambleInfo.hasIstiadha) {
+            initialConfig.includeTaawwudh = true;
+            if (!hasCustomTaawwudh) {
+              initialConfig.taawwudhAudioSource = 'embedded';
+            }
+          } else if (initialConfig.taawwudhAudioSource === 'embedded') {
+            initialConfig.taawwudhAudioSource = 'qari';
+            initialConfig.includeTaawwudh = false;
           }
         }
       }

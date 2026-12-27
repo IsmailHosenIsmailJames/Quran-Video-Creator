@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { useStudioStore } from '../../store/studio-store';
+import { useStudioStore, ThumbnailPresetScope } from '../../store/studio-store';
 import {
   THUMBNAIL_PRESET_OPTIONS,
   THUMBNAIL_HOOK_SUGGESTIONS,
@@ -28,6 +28,11 @@ import {
   getResolvedReciterDisplayName,
 } from '../../../shared/reciter-utils';
 import { getMediaUrl } from '../../../shared/media-url';
+import {
+  ISLAMIC_PRACTICE_PRESETS,
+  AUTHENTICITY_GRADE_META,
+  getIslamicPracticeById,
+} from '../../../shared/islamic-practices';
 import {
   Sparkles,
   Camera,
@@ -400,6 +405,25 @@ export const ThumbnailTab: React.FC = () => {
   const [lastPrimaryTab, setLastPrimaryTab] = useState<ThumbnailPrimaryTab>('design');
   const [menuSearch, setMenuSearch] = useState('');
   const [presetCategory, setPresetCategory] = useState<'all' | ThumbnailPresetCategory>('all');
+  const [thumbnailPresetScope, setThumbnailPresetScope] = useState<ThumbnailPresetScope>('design');
+  const [practiceApplyAccentColor, setPracticeApplyAccentColor] = useState(false);
+
+  const resetThumbnailLayerPositions = () => {
+    const existing = thumbnailConfig.layerTransforms || {};
+    const preserved: NonNullable<typeof thumbnailConfig.layerTransforms> = {};
+    for (const [id, tr] of Object.entries(existing)) {
+      if (tr?.hidden || tr?.locked) {
+        preserved[id] = {
+          offsetX: 0,
+          offsetY: 0,
+          scale: 1,
+          ...(tr.hidden ? { hidden: true } : {}),
+          ...(tr.locked ? { locked: true } : {}),
+        };
+      }
+    }
+    updateThumbnailConfig({ layerTransforms: preserved });
+  };
   const [isCapturingFrame, setIsCapturingFrame] = useState(false);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [isSamplingFilmstrip, setIsSamplingFilmstrip] = useState(false);
@@ -1830,11 +1854,143 @@ export const ThumbnailTab: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-gray-200">
-              Ready-to-Go Thumbnail Presets
-            </label>
-            <span className="text-[10px] text-amber-400 font-medium">1-Click Pro Design</span>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-gray-200">
+                Ready-to-Go Thumbnail Presets
+              </label>
+              <div className="flex items-center bg-gray-900 p-0.5 rounded-md border border-gray-800 text-[9px]">
+                {(
+                  [
+                    { id: 'design', label: 'Layout + Style' },
+                    { id: 'style', label: 'Style Only' },
+                    { id: 'full', label: 'Full Reset' },
+                  ] as Array<{ id: ThumbnailPresetScope; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setThumbnailPresetScope(opt.id)}
+                    className={`px-1.5 py-0.5 rounded font-semibold transition ${
+                      thumbnailPresetScope === opt.id
+                        ? 'bg-amber-500 text-black'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-[10px] text-gray-500 leading-tight">
+              {thumbnailPresetScope === 'design'
+                ? 'Applies the preset layout, portrait side, alignment, fonts & colors — keeps your text, aspect ratio & custom photo.'
+                : thumbnailPresetScope === 'style'
+                ? 'Updates colors, glass & glow only — keeps your layout, alignment, text, aspect ratio & photo.'
+                : 'Replaces everything including text, layout, language mode, aspect ratio & photo adjustments.'}
+            </p>
+
+            {/* Quick Alignment, Vertical Anchor & Ratio Bar */}
+            <div className="p-2 rounded-xl bg-gray-950/90 border border-gray-800/90 space-y-1.5">
+              <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                <div className="flex items-center gap-1">
+                  <span className="text-[9px] text-gray-500 font-semibold uppercase tracking-wide">Align</span>
+                  <div className="flex items-center bg-gray-900 p-0.5 rounded-md border border-gray-800 text-[9px]">
+                    {(['auto', 'left', 'center', 'right'] as const).map((al) => (
+                      <button
+                        key={al}
+                        type="button"
+                        onClick={() => updateThumbnailConfig({ titleTextAlign: al })}
+                        className={`px-1.5 py-0.5 rounded font-semibold capitalize transition ${
+                          (thumbnailConfig.titleTextAlign || 'auto') === al
+                            ? 'bg-amber-500 text-black'
+                            : 'text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        {al}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  <span className="text-[9px] text-gray-500 font-semibold uppercase tracking-wide">V-Pos</span>
+                  <div className="flex items-center bg-gray-900 p-0.5 rounded-md border border-gray-800 text-[9px]">
+                    {(['top', 'center', 'bottom'] as const).map((vp) => (
+                      <button
+                        key={vp}
+                        type="button"
+                        onClick={() => updateThumbnailConfig({ titleVerticalAlign: vp })}
+                        className={`px-1.5 py-0.5 rounded font-semibold capitalize transition ${
+                          (thumbnailConfig.titleVerticalAlign || 'center') === vp
+                            ? 'bg-amber-500 text-black'
+                            : 'text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        {vp === 'center' ? 'Mid' : vp}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                <div className="flex items-center gap-1">
+                  <span className="text-[9px] text-gray-500 font-semibold uppercase tracking-wide">Ratio</span>
+                  <div className="flex items-center bg-gray-900 p-0.5 rounded-md border border-gray-800 text-[9px]">
+                    {(
+                      [
+                        { id: '16:9', w: 1280, h: 720 },
+                        { id: '9:16', w: 1080, h: 1920 },
+                        { id: '1:1', w: 1080, h: 1080 },
+                      ] as const
+                    ).map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() =>
+                          updateThumbnailConfig({ aspectRatio: r.id, width: r.w, height: r.h })
+                        }
+                        className={`px-1.5 py-0.5 rounded font-mono font-semibold transition ${
+                          thumbnailConfig.aspectRatio === r.id
+                            ? 'bg-amber-500 text-black'
+                            : 'text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        {r.id}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  {(thumbnailConfig.layoutMode === 'reciter-focus' ||
+                    thumbnailConfig.layoutMode === 'split-glass-hero' ||
+                    thumbnailConfig.layoutMode === 'high-impact-focus') && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateThumbnailConfig({
+                          reciterPortraitPosition:
+                            (thumbnailConfig.reciterPortraitPosition || 'right') === 'right'
+                              ? 'left'
+                              : 'right',
+                        })
+                      }
+                      className="px-1.5 py-0.5 rounded bg-gray-900 hover:bg-gray-800 border border-gray-800 text-[9px] font-semibold text-amber-300 transition"
+                      title="Swap portrait and text column sides"
+                    >
+                      Swap Side
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={resetThumbnailLayerPositions}
+                    className="px-1.5 py-0.5 rounded bg-gray-900 hover:bg-gray-800 border border-gray-800 text-[9px] font-semibold text-gray-300 hover:text-white transition"
+                    title="Clear dragged offsets while keeping visibility, lock state, style & text"
+                  >
+                    Re-align
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Preset Category Filter Pills */}
@@ -1871,7 +2027,7 @@ export const ThumbnailTab: React.FC = () => {
                 <button
                   key={preset.id}
                   type="button"
-                  onClick={() => applyThumbnailPreset(preset.id)}
+                  onClick={() => applyThumbnailPreset(preset.id, { scope: thumbnailPresetScope })}
                   title={preset.description}
                   className={`p-2 rounded-xl border text-left transition flex flex-col gap-2 ${
                     isSelected
@@ -2670,6 +2826,60 @@ export const ThumbnailTab: React.FC = () => {
       {/* ========================================================= */}
       {activeSection === 'layout' && (
         <div className="space-y-4">
+          {/* Title Alignment, Vertical Position & Quick Reset */}
+          <div className="p-3.5 rounded-xl bg-gray-950/90 border border-gray-800 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-white">Title Alignment & Placement</span>
+              <button
+                type="button"
+                onClick={resetThumbnailLayerPositions}
+                className="px-2 py-0.5 rounded-md bg-gray-900 hover:bg-gray-800 border border-gray-700 text-[10px] font-semibold text-amber-300 transition"
+              >
+                Reset Positions
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <span className="text-[10px] text-gray-400">Horizontal Alignment</span>
+                <div className="grid grid-cols-4 gap-0.5 bg-gray-900 p-0.5 rounded-lg border border-gray-800 text-[10px]">
+                  {(['auto', 'left', 'center', 'right'] as const).map((al) => (
+                    <button
+                      key={al}
+                      type="button"
+                      onClick={() => updateThumbnailConfig({ titleTextAlign: al })}
+                      className={`py-1 rounded font-semibold capitalize transition ${
+                        (thumbnailConfig.titleTextAlign || 'auto') === al
+                          ? 'bg-amber-500 text-black'
+                          : 'text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      {al}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1">
+                <span className="text-[10px] text-gray-400">Vertical Position</span>
+                <div className="grid grid-cols-3 gap-0.5 bg-gray-900 p-0.5 rounded-lg border border-gray-800 text-[10px]">
+                  {(['top', 'center', 'bottom'] as const).map((vp) => (
+                    <button
+                      key={vp}
+                      type="button"
+                      onClick={() => updateThumbnailConfig({ titleVerticalAlign: vp })}
+                      className={`py-1 rounded font-semibold capitalize transition ${
+                        (thumbnailConfig.titleVerticalAlign || 'center') === vp
+                          ? 'bg-amber-500 text-black'
+                          : 'text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      {vp === 'center' ? 'Mid' : vp}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Glass Blur Effects Studio */}
           <div className="p-3.5 rounded-xl bg-gray-950/90 border border-gray-800 space-y-3">
             <div className="flex items-center justify-between">
@@ -2919,7 +3129,22 @@ export const ThumbnailTab: React.FC = () => {
               return (
                 <div
                   key={layout.id}
-                  onClick={() => updateThumbnailConfig({ layoutMode: layout.id })}
+                  onClick={() => {
+                    const existing = thumbnailConfig.layerTransforms || {};
+                    const preserved: NonNullable<typeof thumbnailConfig.layerTransforms> = {};
+                    for (const [id, tr] of Object.entries(existing)) {
+                      if (tr?.hidden || tr?.locked) {
+                        preserved[id] = {
+                          offsetX: 0,
+                          offsetY: 0,
+                          scale: 1,
+                          ...(tr.hidden ? { hidden: true } : {}),
+                          ...(tr.locked ? { locked: true } : {}),
+                        };
+                      }
+                    }
+                    updateThumbnailConfig({ layoutMode: layout.id, layerTransforms: preserved });
+                  }}
                   className={`p-3 rounded-xl border transition cursor-pointer flex flex-col justify-between ${
                     isSelected
                       ? 'bg-amber-500/15 border-amber-500/70 ring-1 ring-amber-500/40 shadow-sm'
@@ -4201,6 +4426,80 @@ export const ThumbnailTab: React.FC = () => {
       {/* ========================================================= */}
       {activeSection === 'badges' && (
         <div className="space-y-4">
+          {/* 1-Click Islamic Practice / Occasion Quick Apply */}
+          <div className="p-3.5 rounded-xl bg-gradient-to-br from-amber-500/10 via-gray-950/90 to-gray-950 border border-amber-500/30 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <label className="text-xs font-bold text-white block">
+                  Islamic Practice / Occasion Presets
+                </label>
+                <span className="text-[10px] text-gray-400">
+                  Sets practice badge, hook title & subtitle (keeps colors unless enabled below)
+                </span>
+              </div>
+              {getIslamicPracticeById(config.islamicPracticeId) && (
+                <span className="text-[9px] px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-semibold shrink-0">
+                  Synced
+                </span>
+              )}
+            </div>
+            <label className="flex items-center gap-2 text-[10px] text-gray-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={practiceApplyAccentColor}
+                onChange={(e) => setPracticeApplyAccentColor(e.target.checked)}
+                className="w-3.5 h-3.5 accent-amber-500 rounded cursor-pointer"
+              />
+              <span>Also apply recommended accent color</span>
+            </label>
+            <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-0.5 custom-scrollbar">
+              {ISLAMIC_PRACTICE_PRESETS.map((p) => {
+                const thumbLang =
+                  thumbnailConfig.titleLanguageMode === 'bengali'
+                    ? 'bn'
+                    : thumbnailConfig.titleLanguageMode === 'arabic'
+                    ? 'ar'
+                    : 'en';
+                const badgeObj = THUMBNAIL_BADGE_PRESETS.find((b) => b.id === p.recommendedBadgeId);
+                const isActive =
+                  thumbnailConfig.activeBadge === p.recommendedBadgeId &&
+                  thumbnailConfig.hookTitleText === p.hookTitle[thumbLang];
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() =>
+                      updateThumbnailConfig({
+                        activeBadge: p.recommendedBadgeId,
+                        badgeCustomText: badgeObj?.label || p.occasionLabel[thumbLang],
+                        showHookTitle: true,
+                        hookTitleText: p.hookTitle[thumbLang],
+                        hookTitleSubtitle: p.hookSubtitle[thumbLang],
+                        ...(practiceApplyAccentColor
+                          ? { accentThemeColor: p.recommendedThemeColor }
+                          : {}),
+                      })
+                    }
+                    className={`px-2 py-1.5 rounded-lg border text-left transition ${
+                      isActive
+                        ? 'bg-amber-500/20 border-amber-500 text-amber-200'
+                        : 'bg-gray-900/90 border-gray-800 text-gray-300 hover:border-amber-500/40'
+                    }`}
+                    title={p.authenticityNote.en}
+                  >
+                    <div className="text-[10px] font-bold truncate">{p.occasionLabel[thumbLang]}</div>
+                    <div className="flex items-center justify-between gap-1 text-[9px] text-gray-400 mt-0.5">
+                      <span className="truncate">S{p.surah}:{p.fromAyah}</span>
+                      <span className={`px-1 rounded border text-[8px] ${AUTHENTICITY_GRADE_META[p.authenticity].className}`}>
+                        {AUTHENTICITY_GRADE_META[p.authenticity].shortLabel}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Eye-Catching Status Badge */}
           <div className="p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 space-y-2.5">
             <label className="text-xs font-semibold text-white block">

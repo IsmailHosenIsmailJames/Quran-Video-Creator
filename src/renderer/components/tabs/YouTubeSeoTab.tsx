@@ -30,6 +30,11 @@ import {
   getPhoneticSearchVariants,
 } from '../../../shared/quran-seo-knowledge';
 import {
+  ISLAMIC_PRACTICE_PRESETS,
+  AUTHENTICITY_GRADE_META,
+  getIslamicPracticeById,
+} from '../../../shared/islamic-practices';
+import {
   generateSubtitlesFromTimeline,
   SubtitleFormat,
   SubtitleTrackMode,
@@ -94,6 +99,7 @@ export const YouTubeSeoTab: React.FC = () => {
     setSeoCustomTags,
     setSeoChapterLabelOverride,
     resetSeoManualEdits,
+    applyIslamicPractice,
     customTimestamp,
   } = useStudioStore(
     useShallow((s) => ({
@@ -118,6 +124,7 @@ export const YouTubeSeoTab: React.FC = () => {
       setSeoCustomTags: s.setSeoCustomTags,
       setSeoChapterLabelOverride: s.setSeoChapterLabelOverride,
       resetSeoManualEdits: s.resetSeoManualEdits,
+      applyIslamicPractice: s.applyIslamicPractice,
       customTimestamp: s.customTimestamp,
     }))
   );
@@ -677,6 +684,89 @@ export const YouTubeSeoTab: React.FC = () => {
 
       {/* 3. Language, Format & Style Controls */}
       <div className="p-3 rounded-2xl bg-gray-950 border border-gray-800 space-y-2.5">
+        {/* Target Islamic Practice / Occasion Quick Switcher */}
+        {!isSalat && (() => {
+          const activePractice = getIslamicPracticeById(config.islamicPracticeId);
+          return (
+            <div className="pb-2.5 border-b border-gray-800/80 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-gray-200 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                  Target Islamic Practice
+                </span>
+                {activePractice && (
+                  <span
+                    className={`text-[9px] px-1.5 py-0.5 rounded-full border font-semibold ${
+                      AUTHENTICITY_GRADE_META[activePractice.authenticity].className
+                    }`}
+                  >
+                    {AUTHENTICITY_GRADE_META[activePractice.authenticity].shortLabel}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={config.islamicPracticeId || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    applyIslamicPractice(val || undefined, {
+                      loadSurah: false,
+                      applyLook: false,
+                      syncThumbnail: false,
+                    });
+                  }}
+                  className="flex-1 min-w-0 bg-gray-900 border border-gray-800 rounded-lg px-2.5 py-1.5 text-[11px] text-gray-100 focus:outline-none focus:border-amber-500/60 cursor-pointer"
+                >
+                  <option value="">None (Standard Surah SEO)</option>
+                  {ISLAMIC_PRACTICE_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name[lang]} [{AUTHENTICITY_GRADE_META[p.authenticity].shortLabel}]
+                    </option>
+                  ))}
+                </select>
+                {activePractice && (
+                  <button
+                    type="button"
+                    onClick={() => applyIslamicPractice(undefined)}
+                    className="px-2 py-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 border border-gray-800 text-[10px] text-gray-300 shrink-0"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {activePractice && activePractice.surah !== config.surahNumber && (
+                <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[10px] text-amber-200">
+                  <span className="truncate">
+                    Current video is Surah {config.surahNumber}. Switch only if you want S{activePractice.surah}:{activePractice.fromAyah}–{activePractice.toAyah}.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyIslamicPractice(activePractice.id, {
+                        loadSurah: true,
+                        applyLook: false,
+                        syncThumbnail: false,
+                      })
+                    }
+                    className="px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 font-semibold shrink-0"
+                  >
+                    Load S{activePractice.surah}
+                  </button>
+                </div>
+              )}
+              {activePractice && (
+                <p className="text-[10px] text-gray-400 leading-snug">
+                  {activePractice.authenticity === 'popular-no-specific-hadith'
+                    ? activePractice.authenticityNote[lang]
+                    : `${activePractice.timing[lang]}${
+                        activePractice.hadithRef?.[lang] ? ` • ${activePractice.hadithRef[lang]}` : ''
+                      }`}
+                </p>
+              )}
+            </div>
+          );
+        })()}
+
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <Languages className="w-3.5 h-3.5 text-amber-400" />

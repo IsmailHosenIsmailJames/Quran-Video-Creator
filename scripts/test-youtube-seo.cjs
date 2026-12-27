@@ -11,7 +11,7 @@ if (!fs.existsSync(tempOutDir)) {
 
 // Transpile typescript modules for Node
 execSync(
-  `npx tsc src/shared/youtube-seo-generator.ts src/shared/surahs.ts src/shared/surah-localization.ts src/shared/quran-seo-knowledge.ts src/shared/subtitle-exporter.ts --outDir "${tempOutDir}" --module commonjs --target es2020 --skipLibCheck --moduleResolution node --resolveJsonModule --esModuleInterop`,
+  `npx tsc src/shared/youtube-seo-generator.ts src/shared/islamic-practices.ts src/shared/surahs.ts src/shared/surah-localization.ts src/shared/quran-seo-knowledge.ts src/shared/subtitle-exporter.ts --outDir "${tempOutDir}" --module commonjs --target es2020 --skipLibCheck --moduleResolution node --resolveJsonModule --esModuleInterop`,
   { stdio: 'inherit' }
 );
 
@@ -517,6 +517,58 @@ const extrasValid =
 console.log('  - Health Score: ' + health.score + '/100 (' + health.grade + ')');
 console.log('  - Extras & Trilingual Pack Valid: ' + (extrasValid ? '✅ PASS' : '❌ FAIL'));
 if (!extrasValid) allPassed = false;
+
+// 14. Test Islamic Practice / Occasion Mode (Authentic Friday Kahf vs Popular Morning Ya-Sin)
+console.log('\nTesting 14: Islamic Practice & Occasion Mode...');
+const {
+  ISLAMIC_PRACTICE_PRESETS,
+  getIslamicPracticeById,
+} = require(path.join(tempOutDir, 'islamic-practices.js'));
+const kahfConfig = {
+  ...mockConfig,
+  surahNumber: 18,
+  fromAyah: 1,
+  toAyah: 110,
+  islamicPracticeId: 'friday-kahf',
+};
+const kahfTitlesEn = generateYouTubeTitles(kahfConfig, mockReciter, { language: 'en' });
+const kahfDescEn = generateYouTubeDescription(kahfConfig, mockAyahs, mockReciter, {
+  ...DEFAULT_DESCRIPTION_OPTIONS,
+  language: 'en',
+  mode: 'detailed',
+  includeVirtues: true,
+});
+const kahfTagsEn = generateYouTubeTags(kahfConfig, mockReciter, { language: 'en' });
+const kahfHashtagsEn = generateYouTubeHashtags(kahfConfig, mockReciter, { language: 'en' });
+const kahfPinnedEn = generatePinnedComment(kahfConfig, mockAyahs, mockReciter, { language: 'en' });
+
+const yasinConfig = {
+  ...mockConfig,
+  surahNumber: 36,
+  fromAyah: 1,
+  toAyah: 83,
+  islamicPracticeId: 'morning-yasin',
+};
+const yasinDescEn = generateYouTubeDescription(yasinConfig, mockAyahs, mockReciter, {
+  ...DEFAULT_DESCRIPTION_OPTIONS,
+  language: 'en',
+  mode: 'detailed',
+  includeVirtues: true,
+});
+const practiceValid =
+  ISLAMIC_PRACTICE_PRESETS.length >= 18 &&
+  Boolean(getIslamicPracticeById('friday-kahf')) &&
+  kahfTitlesEn[0].text.includes('Friday') &&
+  kahfDescEn.includes('Sahih al-Jami') &&
+  kahfTagsEn.some((t) => t.toLowerCase().includes('friday')) &&
+  kahfTagsEn.join(', ').length <= 485 &&
+  kahfHashtagsEn.includes('#FridaySunnah') &&
+  kahfPinnedEn.toLowerCase().includes('salawat') &&
+  yasinDescEn.includes('Scholarly Note');
+console.log(`  - Catalog Size: ${ISLAMIC_PRACTICE_PRESETS.length} practices`);
+console.log(`  - Friday Kahf Title: ${kahfTitlesEn[0].text}`);
+console.log(`  - Practice SEO, Hadith & Honest Popular Note Valid: ${practiceValid ? '✅ PASS' : '❌ FAIL'}`);
+if (!practiceValid) allPassed = false;
 
 console.log('\n==================================================');
 if (allPassed) {
