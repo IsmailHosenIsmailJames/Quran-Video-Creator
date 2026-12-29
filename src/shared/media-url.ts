@@ -49,3 +49,20 @@ export function getMediaUrl(filePath?: string | null): string {
   const pathWithSlash = normalized.startsWith('/') ? normalized : `/${normalized}`;
   return `app-media://local${encodeURI(pathWithSlash).replace(/#/g, '%23').replace(/\?/g, '%3F')}`;
 }
+
+/**
+ * Returns a media URL for <Audio> elements with a distinct query parameter on
+ * local HTTP streaming URLs so concurrent <audio> and <video> tags reading the
+ * same file do not contend on Chromium's shared HTTP cache/range pipeline.
+ */
+export function getAudioMediaUrl(filePath?: string | null): string {
+  const url = getMediaUrl(filePath);
+  if (!url) return '';
+  if (
+    /^http:\/\/(127\.0\.0\.1|localhost):\d+\/media\?/.test(url) &&
+    !/[?&]track=/.test(url)
+  ) {
+    return `${url}&track=audio`;
+  }
+  return url;
+}

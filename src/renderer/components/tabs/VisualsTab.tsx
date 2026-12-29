@@ -330,7 +330,7 @@ export const VisualsTab: React.FC = () => {
           </div>
         </div>
 
-        {/* Bypass Notice when Recitation Video is active */}
+        {/* Bypass / Audio-only Notice when Recitation Video is active */}
         {config.useRecitationVideoAsBackground && config.recitationVideoPath && (
           <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 flex items-center gap-2.5 text-xs text-emerald-300">
             <Film className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -339,6 +339,16 @@ export const VisualsTab: React.FC = () => {
             </span>
           </div>
         )}
+        {!config.useRecitationVideoAsBackground &&
+          config.useRecitationVideoAudio &&
+          config.recitationVideoPath && (
+            <div className="p-3 rounded-xl bg-amber-950/25 border border-amber-500/30 flex items-center gap-2.5 text-xs text-amber-200">
+              <Volume2 className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                Audio-only mode: clips below are shown with audio from Recitation Video Footage.
+              </span>
+            </div>
+          )}
 
         {/* Upload Buttons & Presets */}
         <div className="space-y-2.5 pt-1">
@@ -552,10 +562,18 @@ export const VisualsTab: React.FC = () => {
               className={`flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-medium border ${
                 config.useRecitationVideoAsBackground
                   ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                  : config.useRecitationVideoAudio
+                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                   : 'bg-gray-800 text-gray-400 border-gray-700'
               }`}
             >
-              {config.useRecitationVideoAsBackground ? 'Active' : 'Standby'}
+              {config.useRecitationVideoAsBackground && config.useRecitationVideoAudio
+                ? 'Active'
+                : config.useRecitationVideoAsBackground
+                ? 'Bg Only'
+                : config.useRecitationVideoAudio
+                ? 'Audio Only'
+                : 'Standby'}
             </span>
           ) : (
             <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-800 text-gray-400 font-medium">
@@ -650,6 +668,7 @@ export const VisualsTab: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
               <label
+                title="Show this video as the visual background (independent from audio)"
                 className={`flex items-center justify-between p-2.5 rounded-lg border cursor-pointer transition select-none ${
                   config.useRecitationVideoAsBackground
                     ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
@@ -669,6 +688,7 @@ export const VisualsTab: React.FC = () => {
               </label>
 
               <label
+                title="Use this video's audio track (works with or without Use as Bg)"
                 className={`flex items-center justify-between p-2.5 rounded-lg border cursor-pointer transition select-none ${
                   config.useRecitationVideoAudio
                     ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
@@ -686,6 +706,16 @@ export const VisualsTab: React.FC = () => {
                   className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
                 />
               </label>
+            </div>
+
+            <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-gray-950/70 border border-gray-800/80 text-gray-400">
+              {config.useRecitationVideoAsBackground && config.useRecitationVideoAudio
+                ? 'Video backdrop + recitation audio are both active.'
+                : config.useRecitationVideoAsBackground
+                ? 'Video backdrop active; audio comes from your Audio tab source.'
+                : config.useRecitationVideoAudio
+                ? 'Audio-only mode: recitation audio plays over your Background Clips.'
+                : 'Both video backdrop and audio track are turned off.'}
             </div>
           </div>
         ) : (

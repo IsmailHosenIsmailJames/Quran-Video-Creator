@@ -24,6 +24,7 @@ interface BackgroundLayerProps {
   fps?: number;
   recitationVideoPath?: string;
   recitationVideoStartFromFrame?: number;
+  recitationVideoPlaybackRate?: number;
   colorGrade?: ColorGradePresetId;
   backgroundBlur?: number;
   backgroundFilmGrain?: number;
@@ -314,6 +315,7 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
   fps = 30,
   recitationVideoPath,
   recitationVideoStartFromFrame = 0,
+  recitationVideoPlaybackRate = 1.0,
   colorGrade = 'natural',
   backgroundBlur = 0,
   backgroundFilmGrain = 0,
@@ -401,9 +403,10 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
       <div style={{ width: '100%', height: '100%', position: 'relative' }}>
         {recitationVideoPath ? (
           <OffthreadVideo
+            key={`recitation-video-${recitationVideoPath}-${recitationVideoStartFromFrame}`}
             src={getMediaUrl(recitationVideoPath)}
             startFrom={recitationVideoStartFromFrame}
-            playbackRate={1.0}
+            playbackRate={recitationVideoPlaybackRate}
             pauseWhenBuffering
             muted
             toneMapped={true}

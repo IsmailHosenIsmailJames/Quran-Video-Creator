@@ -401,7 +401,9 @@ export const AudioTab: React.FC = () => {
                 </div>
                 <div className="text-[11px] text-gray-400 truncate">
                   {config.useRecitationVideoAudio
-                    ? '✓ Using native audio track from uploaded video'
+                    ? config.useRecitationVideoAsBackground
+                      ? '✓ Using native audio track from uploaded video'
+                      : '✓ Audio-only mode (using your Background Clips)'
                     : 'Video audio muted; using recitation source below'}
                 </div>
               </div>

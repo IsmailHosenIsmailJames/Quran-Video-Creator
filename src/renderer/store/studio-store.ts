@@ -2460,17 +2460,22 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
     const fileName = filePath.split(/[/\\]/).pop() || 'recitation_video.mp4';
 
-    set((state) => ({
-      config: {
-        ...state.config,
-        recitationVideoPath: filePath,
-        useRecitationVideoAsBackground: true,
-        useRecitationVideoAudio: state.config.useRecitationVideoAudio !== false,
-        recitationVideoDurationSeconds: probedDuration > 0 ? probedDuration : undefined,
-        recitationVideoFileName: fileName,
-      },
-      statusMessage: `Loaded recitation video background: ${fileName}`,
-    }));
+    set((state) => {
+      const hasSeparateCustomAudio = Boolean(state.config.customAudioPath);
+      return {
+        config: {
+          ...state.config,
+          recitationVideoPath: filePath,
+          useRecitationVideoAsBackground: true,
+          useRecitationVideoAudio: hasSeparateCustomAudio
+            ? Boolean(state.config.useRecitationVideoAudio)
+            : true,
+          recitationVideoDurationSeconds: probedDuration > 0 ? probedDuration : undefined,
+          recitationVideoFileName: fileName,
+        },
+        statusMessage: `Loaded recitation video: ${fileName}`,
+      };
+    });
 
     await get().refreshAyahSequence();
   },
@@ -2492,21 +2497,43 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   toggleRecitationVideoBackground: (enabled: boolean) => {
-    set((state) => ({
-      config: {
-        ...state.config,
-        useRecitationVideoAsBackground: enabled,
-      },
-    }));
+    set((state) => {
+      const usingAudio = Boolean(
+        state.config.useRecitationVideoAudio && state.config.recitationVideoPath
+      );
+      return {
+        config: {
+          ...state.config,
+          useRecitationVideoAsBackground: enabled,
+        },
+        statusMessage: enabled
+          ? usingAudio
+            ? 'Recitation video & audio active'
+            : 'Recitation video background enabled'
+          : usingAudio
+          ? 'Audio-only mode: playing recitation audio over Background Clips'
+          : 'Recitation video background disabled',
+      };
+    });
   },
 
   toggleRecitationVideoAudio: async (enabled: boolean) => {
-    set((state) => ({
-      config: {
-        ...state.config,
-        useRecitationVideoAudio: enabled,
-      },
-    }));
+    set((state) => {
+      const usingBg = Boolean(
+        state.config.useRecitationVideoAsBackground && state.config.recitationVideoPath
+      );
+      return {
+        config: {
+          ...state.config,
+          useRecitationVideoAudio: enabled,
+        },
+        statusMessage: enabled
+          ? usingBg
+            ? 'Using recitation video & audio'
+            : 'Audio-only mode: using recitation video audio over Background Clips'
+          : 'Recitation video audio muted',
+      };
+    });
     await get().refreshAyahSequence();
   },
 

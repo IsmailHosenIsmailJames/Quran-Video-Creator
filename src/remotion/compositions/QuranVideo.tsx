@@ -22,7 +22,7 @@ import { BrandingLayer } from './BrandingLayer';
 import { ProgrammaticIntro } from './ProgrammaticIntro';
 import { ProgrammaticOutro } from './ProgrammaticOutro';
 import { SurahTitleCard } from './SurahTitleCard';
-import { getMediaUrl } from '../../shared/media-url';
+import { getMediaUrl, getAudioMediaUrl } from '../../shared/media-url';
 
 interface IntroSequenceProps {
   videoPath: string;
@@ -378,6 +378,9 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
                   : undefined
               }
               recitationVideoStartFromFrame={fullAudioStartFromFrame}
+              recitationVideoPlaybackRate={
+                config.useRecitationVideoAudio ? config.recitationSpeed || 1.0 : 1.0
+              }
               colorGrade={config.backgroundColorGrade}
               backgroundBlur={config.backgroundBlur}
               backgroundFilmGrain={config.backgroundFilmGrain}
@@ -398,7 +401,7 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
               name="Main Full Recitation Audio"
             >
               <Audio
-                src={getMediaUrl(effectiveAudioPath)}
+                src={getAudioMediaUrl(effectiveAudioPath)}
                 startFrom={fullAudioStartFromFrame}
                 playbackRate={config.recitationSpeed || 1.0}
               />
@@ -447,7 +450,10 @@ export const QuranVideo: React.FC<QuranVideoCompositionProps> = ({
                 const useDedicatedPreambleAnim =
                   isPreamble && (config.preambleAnimationStyle || 'calligraphy-reveal') !== 'classic-verse';
                 const shouldPlayItemAudio = !isFullAudioMode || Boolean(ayahData.isSeparatePreambleAudio);
-                const audioSrc = shouldPlayItemAudio && ayahData.audioUrl ? getMediaUrl(ayahData.audioUrl) : '';
+                const audioSrc =
+                  shouldPlayItemAudio && ayahData.audioUrl
+                    ? getAudioMediaUrl(ayahData.audioUrl)
+                    : '';
                 const itemPlaybackRate =
                   ayahData.preamblePlaybackRate ?? (isPreamble ? 1.0 : config.recitationSpeed || 1.0);
 

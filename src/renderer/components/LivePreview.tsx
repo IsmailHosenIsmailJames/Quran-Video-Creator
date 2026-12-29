@@ -564,6 +564,7 @@ export const LivePreview: React.FC = () => {
               clickToPlay
               doubleClickToFullscreen
               spaceKeyToPlayOrPause={false}
+              numberOfSharedAudioTags={0}
               autoPlay={false}
               loop
             />
